@@ -66,26 +66,38 @@ func (s *Server) listApps(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, out)
 }
+
+// applicationErrorMessage names a validation problem, or returns fallback for anything else.
+func applicationErrorMessage(err error, fallback string) string {
+	switch {
+	case errors.Is(err, apps.ErrName):
+		return "name is required"
+	case errors.Is(err, apps.ErrPriority):
+		return "priority must be between 1 and 4"
+	case errors.Is(err, apps.ErrMaxInflight):
+		return "max_inflight cannot be negative"
+	}
+	return fallback
+}
+
 func (s *Server) createApp(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name            string `json:"name"`
 		GroupName       string `json:"group_name"`
 		Disabled        bool   `json:"disabled"`
 		AllowWorkspaces bool   `json:"allow_workspaces"`
+		MaxInflight     int    `json:"max_inflight"`
+		Priority        int    `json:"priority"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	if strings.TrimSpace(in.Name) == "" {
-		fail(w, r, 400, "invalid_application", "name is required", nil)
-		return
-	}
-	a := store.Application{ID: randomID(), Name: strings.TrimSpace(in.Name), Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces}
+	a := store.Application{ID: randomID(), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces, MaxInflight: in.MaxInflight, Priority: in.Priority}
 	if in.GroupName != "" {
 		a.GroupName = &in.GroupName
 	}
-	if err := apps.Create(r.Context(), s.Store, a); err != nil {
-		fail(w, r, 400, "invalid_application", "application could not be created", nil)
+	if err := apps.Create(r.Context(), s.Store, &a); err != nil {
+		fail(w, r, 400, "invalid_application", applicationErrorMessage(err, "application could not be created"), nil)
 		return
 	}
 	writeJSON(w, 201, a)

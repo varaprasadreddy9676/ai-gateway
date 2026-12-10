@@ -116,22 +116,20 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 		GroupName       string `json:"group_name"`
 		Disabled        bool   `json:"disabled"`
 		AllowWorkspaces bool   `json:"allow_workspaces"`
+		MaxInflight     int    `json:"max_inflight"`
+		Priority        int    `json:"priority"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	if strings.TrimSpace(in.Name) == "" {
-		fail(w, r, 400, "invalid_application", "name is required", nil)
-		return
-	}
-	a := store.Application{ID: chi.URLParam(r, "id"), Name: strings.TrimSpace(in.Name), Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces}
+	a := store.Application{ID: chi.URLParam(r, "id"), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces, MaxInflight: in.MaxInflight, Priority: in.Priority}
 	if in.GroupName != "" {
 		a.GroupName = &in.GroupName
 	}
-	ok, err := apps.Update(r.Context(), s.Store, a)
+	ok, err := apps.Update(r.Context(), s.Store, &a)
 	if err != nil {
-		if err == apps.ErrInvalid {
-			fail(w, r, 400, "invalid_application", "name is required", nil)
+		if msg := applicationErrorMessage(err, ""); msg != "" {
+			fail(w, r, 400, "invalid_application", msg, nil)
 			return
 		}
 		fail(w, r, 409, "application_update_conflict", "application could not be updated", nil)

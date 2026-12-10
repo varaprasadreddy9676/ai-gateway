@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/admission"
 	filedata "github.com/varaprasadreddy9676/ai-gateway/internal/files"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
@@ -178,6 +179,14 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	priority, e := admission.Admit(r.Context(), tx, app)
+	if e != nil {
+		if admissionFailure(w, r, e) {
+			return
+		}
+		fail(w, r, 500, "internal", "database error", nil)
+		return
+	}
 	fileIDs := in.Input.FileIDs
 	if fileIDs == nil {
 		fileIDs = []string{}
@@ -187,7 +196,7 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	if in.Input.Workspace != "" {
 		storedInput["workspace"] = in.Input.Workspace
 	}
-	inserted, e := tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash,file_ids,client_request_id,workspace) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8,$9,NULLIF($10,''),NULLIF($11,'')) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(storedInput), nullableJSON(in.OutputSchema), idem, hash[:], fileIDs, clientRequestID, in.Input.Workspace)
+	inserted, e := tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash,file_ids,client_request_id,workspace,priority) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8,$9,NULLIF($10,''),NULLIF($11,''),$12) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(storedInput), nullableJSON(in.OutputSchema), idem, hash[:], fileIDs, clientRequestID, in.Input.Workspace, priority)
 	if e != nil {
 		fail(w, r, 500, "internal", "task could not be created", nil)
 		return
@@ -221,7 +230,7 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 503, "queue_unavailable", "task queue is unavailable", nil)
 		return
 	}
-	job, e := s.River.InsertTx(r.Context(), tx, tasks.Args{TaskID: id}, &river.InsertOpts{Queue: "tasks"})
+	job, e := s.River.InsertTx(r.Context(), tx, tasks.Args{TaskID: id}, &river.InsertOpts{Queue: "tasks", Priority: priority})
 	if e != nil {
 		fail(w, r, 500, "queue_error", "task could not be queued", nil)
 		return

@@ -407,6 +407,9 @@ func (s *Server) usableModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"object": "list", "data": data})
 }
 func taskFailure(w http.ResponseWriter, r *http.Request, err error) {
+	if admissionFailure(w, r, err) {
+		return
+	}
 	var e *TaskError
 	if errors.As(err, &e) {
 		status := 502

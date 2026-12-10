@@ -6,25 +6,53 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
 
-var ErrInvalid = errors.New("invalid application")
+var (
+	ErrInvalid     = errors.New("invalid application")
+	ErrName        = fmt.Errorf("%w: name is required", ErrInvalid)
+	ErrPriority    = fmt.Errorf("%w: priority must be between 1 and 4", ErrInvalid)
+	ErrMaxInflight = fmt.Errorf("%w: max_inflight cannot be negative", ErrInvalid)
+)
 
 type CreatedKey struct{ ID, Key, Prefix string }
 
-func Create(ctx context.Context, s *store.Store, app store.Application) error {
-	if app.Name == "" {
-		return ErrInvalid
+// Create validates and normalizes app in place, then stores it.
+func Create(ctx context.Context, s *store.Store, app *store.Application) error {
+	if err := normalize(app); err != nil {
+		return err
 	}
-	return s.CreateApplication(ctx, app)
+	return s.CreateApplication(ctx, *app)
 }
-func Update(ctx context.Context, s *store.Store, app store.Application) (bool, error) {
-	if app.Name == "" {
-		return false, ErrInvalid
+
+// Update validates and normalizes app in place, then stores it.
+func Update(ctx context.Context, s *store.Store, app *store.Application) (bool, error) {
+	if err := normalize(app); err != nil {
+		return false, err
 	}
-	return s.UpdateApplication(ctx, app)
+	return s.UpdateApplication(ctx, *app)
+}
+
+// normalize trims the name, applies the default queue priority and checks the admission fields.
+func normalize(a *store.Application) error {
+	a.Name = strings.TrimSpace(a.Name)
+	if a.Name == "" {
+		return ErrName
+	}
+	if a.Priority == 0 {
+		a.Priority = 2
+	}
+	if a.Priority < 1 || a.Priority > 4 {
+		return ErrPriority
+	}
+	if a.MaxInflight < 0 {
+		return ErrMaxInflight
+	}
+	return nil
 }
 
 func CreateKey(ctx context.Context, s *store.Store, app string) (CreatedKey, error) {

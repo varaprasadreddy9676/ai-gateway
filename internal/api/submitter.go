@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/varaprasadreddy9676/ai-gateway/internal/admission"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
 )
 
@@ -33,15 +34,19 @@ func (d *DBSubmitter) Submit(ctx context.Context, appID, profile string, in Chat
 		return "", err
 	}
 	defer tx.Rollback(ctx)
+	priority, err := admission.Admit(ctx, tx, appID)
+	if err != nil {
+		return "", err
+	}
 	if _, err = tx.Exec(ctx,
-		`INSERT INTO tasks(id,application_id,profile,session_id,status,input) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5)`,
-		id, appID, profile, in.SessionID, input); err != nil {
+		`INSERT INTO tasks(id,application_id,profile,session_id,status,input,priority) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6)`,
+		id, appID, profile, in.SessionID, input, priority); err != nil {
 		return "", err
 	}
 	if err = nextSessionOrder(ctx, tx, appID, profile, in.SessionID, id); err != nil {
 		return "", err
 	}
-	job, err := d.River.InsertTx(ctx, tx, tasks.Args{TaskID: id}, &river.InsertOpts{Queue: "tasks"})
+	job, err := d.River.InsertTx(ctx, tx, tasks.Args{TaskID: id}, &river.InsertOpts{Queue: "tasks", Priority: priority})
 	if err != nil {
 		return "", err
 	}

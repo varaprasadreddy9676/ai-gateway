@@ -71,6 +71,10 @@ type Application struct {
 	GroupName       *string `json:"group_name"`
 	Disabled        bool    `json:"disabled"`
 	AllowWorkspaces bool    `json:"allow_workspaces"`
+	// MaxInflight caps queued+running tasks; 0 inherits GW_APP_MAX_INFLIGHT.
+	MaxInflight int `json:"max_inflight"`
+	// Priority is the queue priority, 1 (highest) to 4 (lowest).
+	Priority int `json:"priority"`
 }
 type Target struct {
 	Engine           string  `json:"engine"`
@@ -160,7 +164,7 @@ func (s *Store) CreateAccount(ctx context.Context, a Account) error {
 	return err
 }
 func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces FROM applications ORDER BY name`)
+	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,max_inflight,priority FROM applications ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +172,7 @@ func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
 	out := []Application{}
 	for rows.Next() {
 		var a Application
-		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.MaxInflight, &a.Priority); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -176,7 +180,7 @@ func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
 	return out, rows.Err()
 }
 func (s *Store) CreateApplication(ctx context.Context, a Application) error {
-	_, err := s.DB.Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled,allow_workspaces) VALUES($1,$2,NULLIF($3,''),$4,$5)`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces)
+	_, err := s.DB.Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled,allow_workspaces,max_inflight,priority) VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7)`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.MaxInflight, a.Priority)
 	return err
 }
 func (s *Store) ApplicationExists(ctx context.Context, id string) (bool, error) {

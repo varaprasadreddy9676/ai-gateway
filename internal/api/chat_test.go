@@ -15,10 +15,14 @@ type fakeTaskSubmitter struct {
 	input          ChatInput
 	task           Task
 	events         []Event
+	submitErr      error
 }
 
 func (f *fakeTaskSubmitter) Submit(_ context.Context, appID, profile string, input ChatInput) (string, error) {
 	f.appID, f.profile, f.input = appID, profile, input
+	if f.submitErr != nil {
+		return "", f.submitErr
+	}
 	return "task-1", nil
 }
 func (f *fakeTaskSubmitter) Wait(_ context.Context, _ string, _ time.Duration) (Task, error) {

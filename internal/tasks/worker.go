@@ -53,6 +53,18 @@ type Worker struct {
 
 func NewWorker(db *pgxpool.Pool, r *runner.Runner) *Worker { return &Worker{db: db, runner: r} }
 
+// taskWorkers is how many tasks this worker runs at once (GW_TASK_WORKERS, default 4).
+func taskWorkers() int {
+	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("GW_TASK_WORKERS")))
+	if err != nil || n < 1 {
+		return 4
+	}
+	if n > 10000 {
+		return 10000
+	}
+	return n
+}
+
 func (w *Worker) fileStore() (*filedata.Store, error) {
 	w.filesOnce.Do(func() {
 		cfg := filedata.Config{Dir: envOr("GW_FILES_DIR", "/data/files")}
@@ -79,7 +91,7 @@ func NewProducer(db *pgxpool.Pool) (*river.Client[pgx.Tx], error) {
 func (w *Worker) Client() (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &riverWorker{service: w})
-	c, err := river.NewClient(riverpgxv5.New(w.db), &river.Config{Queues: map[string]river.QueueConfig{"tasks": {MaxWorkers: 4}}, Workers: workers, JobTimeout: 24 * time.Hour, RescueStuckJobsAfter: 25 * time.Hour})
+	c, err := river.NewClient(riverpgxv5.New(w.db), &river.Config{Queues: map[string]river.QueueConfig{"tasks": {MaxWorkers: taskWorkers()}}, Workers: workers, JobTimeout: 24 * time.Hour, RescueStuckJobsAfter: 25 * time.Hour})
 	if err == nil {
 		w.client = c
 	}
@@ -106,15 +118,16 @@ func (w *Worker) RecoverStuckTasks(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT id, attempt FROM tasks
+	rows, err := tx.Query(ctx, `SELECT id, attempt, priority FROM tasks
 		WHERE status = 'running' AND heartbeat_at < now() - make_interval(secs => $1)
 		ORDER BY heartbeat_at FOR UPDATE SKIP LOCKED`, StaleTaskAfter.Seconds())
 	if err != nil {
 		return err
 	}
 	type stale struct {
-		id      string
-		attempt int
+		id       string
+		attempt  int
+		priority int
 	}
 	var found []stale
 	for rows.Next() {
@@ -135,7 +148,7 @@ func (w *Worker) RecoverStuckTasks(ctx context.Context) error {
 				WHERE id = $1 AND status = 'running' AND attempt = $2`, t.id, t.attempt); err != nil {
 				return err
 			}
-			if _, err = w.client.InsertTx(ctx, tx, Args{TaskID: t.id}, &river.InsertOpts{Queue: "tasks"}); err != nil {
+			if _, err = w.client.InsertTx(ctx, tx, Args{TaskID: t.id}, &river.InsertOpts{Queue: "tasks", Priority: t.priority}); err != nil {
 				return err
 			}
 			if _, err = tx.Exec(ctx, `INSERT INTO task_events(task_id, type, data) VALUES ($1, 'requeued', '{"reason":"worker_lost"}')`, t.id); err != nil {

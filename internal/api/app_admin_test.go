@@ -1,0 +1,56 @@
+package api
+
+import (
+	"net/http"
+	"testing"
+)
+
+func TestApplicationAdmissionFieldsRoundTrip(t *testing.T) {
+	ts, admin := testServer(t)
+	base := ts.URL
+
+	status, app := requestJSON(t, http.MethodPost, base+"/admin/v1/applications", admin, map[string]any{
+		"name": "admission-" + randomID(), "max_inflight": 3, "priority": 1,
+	})
+	if status != http.StatusCreated || app["max_inflight"] != float64(3) || app["priority"] != float64(1) {
+		t.Fatalf("create: status=%d body=%v", status, app)
+	}
+	id := app["id"].(string)
+
+	status, updated := requestJSON(t, http.MethodPut, base+"/admin/v1/applications/"+id, admin, map[string]any{
+		"name": "admission-updated-" + randomID(), "max_inflight": 0, "priority": 4,
+	})
+	if status != http.StatusOK || updated["max_inflight"] != float64(0) || updated["priority"] != float64(4) {
+		t.Fatalf("update: status=%d body=%v", status, updated)
+	}
+
+	status, details := requestJSON(t, http.MethodGet, base+"/admin/v1/applications/"+id+"/details", admin, nil)
+	if status != http.StatusOK {
+		t.Fatalf("details: status=%d body=%v", status, details)
+	}
+	stored := details["application"].(map[string]any)
+	if stored["max_inflight"] != float64(0) || stored["priority"] != float64(4) {
+		t.Fatalf("details application=%v", stored)
+	}
+
+	status, _ = requestJSON(t, http.MethodPut, base+"/admin/v1/applications/"+id, admin, map[string]any{
+		"name": "admission-invalid", "priority": 5,
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("priority 5 accepted: status=%d", status)
+	}
+
+	status, _ = requestJSON(t, http.MethodPost, base+"/admin/v1/applications", admin, map[string]any{
+		"name": "admission-negative-" + randomID(), "max_inflight": -1,
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("negative max_inflight accepted: status=%d", status)
+	}
+
+	status, defaults := requestJSON(t, http.MethodPost, base+"/admin/v1/applications", admin, map[string]any{
+		"name": "admission-default-" + randomID(),
+	})
+	if status != http.StatusCreated || defaults["priority"] != float64(2) || defaults["max_inflight"] != float64(0) {
+		t.Fatalf("defaults: status=%d body=%v", status, defaults)
+	}
+}
