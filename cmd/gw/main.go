@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -74,10 +75,15 @@ func main() {
 		}
 		go heartbeatLoop(ctx, s, "gateway", env("GW_VERSION", "dev"), started, 15*time.Second)
 		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: (&api.Server{Store: s, AdminToken: path, River: producer, Tasks: &api.DBSubmitter{DB: s.DB, River: producer}, Logins: loginService, ModelGW: models, Sessions: sessions.New(s.DB, nil)}).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
-		log.Printf("gw serving on %s", srv.Addr)
-		if e = srv.ListenAndServe(); e != nil && e != http.ErrServerClosed {
+		listener, listenErr := net.Listen("tcp", srv.Addr)
+		if listenErr != nil {
+			log.Fatal(listenErr)
+		}
+		log.Printf("gw serving on %s", listener.Addr())
+		if e = serveHTTP(ctx, srv, listener, shutdownTimeout()); e != nil {
 			log.Fatal(e)
 		}
+		log.Print("gw stopped")
 	case "worker":
 		runnerClient, err := runner.NewFromEnv()
 		if err != nil {
@@ -115,7 +121,15 @@ func main() {
 		if err = client.Start(ctx); err != nil {
 			log.Fatal(err)
 		}
-		defer client.Stop(context.Background())
+		// Stop waits for in-flight jobs, but only as long as the shutdown timeout: the task
+		// recovery loop re-queues anything a hard exit leaves behind.
+		defer func() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout())
+			defer cancel()
+			if err := client.Stop(stopCtx); err != nil {
+				log.Printf("worker stop: %v", err)
+			}
+		}()
 		if err = worker.RecoverStuckTasks(ctx); err != nil {
 			log.Printf("task recovery at start-up: %v", err)
 		}
