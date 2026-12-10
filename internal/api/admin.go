@@ -82,17 +82,18 @@ func applicationErrorMessage(err error, fallback string) string {
 
 func (s *Server) createApp(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name            string `json:"name"`
-		GroupName       string `json:"group_name"`
-		Disabled        bool   `json:"disabled"`
-		AllowWorkspaces bool   `json:"allow_workspaces"`
-		MaxInflight     int    `json:"max_inflight"`
-		Priority        int    `json:"priority"`
+		Name                 string `json:"name"`
+		GroupName            string `json:"group_name"`
+		Disabled             bool   `json:"disabled"`
+		AllowWorkspaces      bool   `json:"allow_workspaces"`
+		AllowWorkspaceWrites bool   `json:"allow_workspace_writes"`
+		MaxInflight          int    `json:"max_inflight"`
+		Priority             int    `json:"priority"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	a := store.Application{ID: randomID(), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces, MaxInflight: in.MaxInflight, Priority: in.Priority}
+	a := store.Application{ID: randomID(), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces, AllowWorkspaceWrites: in.AllowWorkspaceWrites, MaxInflight: in.MaxInflight, Priority: in.Priority}
 	if in.GroupName != "" {
 		a.GroupName = &in.GroupName
 	}

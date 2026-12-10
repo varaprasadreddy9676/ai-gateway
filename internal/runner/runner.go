@@ -36,6 +36,7 @@ type Request struct {
 	Speed                      string
 	Instructions               string
 	Workspace                  string
+	WorkspaceWritable          bool
 	Files                      []File
 	OutputSchema               json.RawMessage
 	StateVolume                string
@@ -120,7 +121,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	filesMountTarget := "/workspace"
 	workspaceMountSource := filesDir
 	if req.Workspace != "" {
-		resolvedWorkspace, wsErr := ResolveWorkspace(env("GW_WORKSPACE_ROOT", ""), req.Workspace)
+		resolvedWorkspace, wsErr := ResolveWorkspaceFor(env("GW_WORKSPACE_ROOT", ""), env("GW_WORKSPACE_RW_ROOT", ""), req.Workspace, req.WorkspaceWritable)
 		if wsErr != nil {
 			return result, wsErr
 		}
@@ -205,8 +206,11 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		containerConfig.OpenStdin = true
 		containerConfig.StdinOnce = true
 	}
+	// The workspace is read-only unless the task explicitly asked to write it. With no
+	// workspace, this mount is the temporary input directory and stays read-only.
+	workspaceReadOnly := req.Workspace == "" || !req.WorkspaceWritable
 	mounts := []mount.Mount{
-		{Type: mount.TypeBind, Source: workspaceMountSource, Target: "/workspace", ReadOnly: true},
+		{Type: mount.TypeBind, Source: workspaceMountSource, Target: "/workspace", ReadOnly: workspaceReadOnly},
 	}
 	if req.Workspace != "" {
 		mounts = append(mounts, mount.Mount{Type: mount.TypeBind, Source: filesDir, Target: "/inputs", ReadOnly: true})

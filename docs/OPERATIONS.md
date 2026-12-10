@@ -85,6 +85,22 @@ When an application has a webhook URL, terminal task events go to a separate `we
 to five times; other `4xx` responses stop. The receiver should be idempotent on `task_id` and
 `event`. See [API.md](API.md#webhooks) for the payload and headers.
 
+## Workspace mounts
+
+Agent tasks can mount a host directory at `/workspace` instead of copying files in.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `GW_WORKSPACE_ROOT` | empty (off) | Root for read-only workspace mounts. |
+| `GW_WORKSPACE_RW_ROOT` | empty (writes off) | Root for writable mounts; requires `allow_workspace_writes` on the application. |
+
+Set the same absolute host path on the host, in `gw` (read-only is enough) and in `gw-worker`
+(read-write for the writable root), because the worker passes bind sources to the Docker daemon.
+Directories must be readable by UID 1000, and writable by it for writable mounts. A read
+request falls back from the read-only root to the writable root; a writable request resolves
+only under the writable root. Treat the writable root as disposable working copies, not as a
+backup or the only checkout.
+
 ## Data retention
 
 The worker prunes history at startup and hourly, in batches of 1000 rows, so a large backlog

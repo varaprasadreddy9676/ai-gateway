@@ -59,11 +59,15 @@ services:
       # To enable read-only workspace mounts (off by default), set GW_WORKSPACE_ROOT to the same
       # absolute host path on both gw and gw-worker and bind-mount it read-only in both:
       # GW_WORKSPACE_ROOT: /tmp/ai-gateway-workspaces
+      # Writable mounts use a separate root, validated here read-only and mounted read-write in
+      # gw-worker. See docs/OPERATIONS.md.
+      # GW_WORKSPACE_RW_ROOT: /tmp/ai-gateway-workspaces-rw
     secrets: [admin_token, master_key]
     # Uploaded files and task artifacts; shared with the worker.
     volumes:
       - gwfiles:/data/files
       # - "/tmp/ai-gateway-workspaces:/tmp/ai-gateway-workspaces:ro"
+      # - "/tmp/ai-gateway-workspaces-rw:/tmp/ai-gateway-workspaces-rw:ro"
     ports: ["127.0.0.1:8080:8080"]
     # Readiness covers PostgreSQL (and the worker, when required), so orchestrators only
     # send traffic to a usable gateway.
@@ -93,6 +97,8 @@ services:
       # To enable read-only workspace mounts (off by default), set GW_WORKSPACE_ROOT to an absolute
       # host path (empty = feature off) and uncomment the matching read-only bind mount below.
       # GW_WORKSPACE_ROOT: /tmp/ai-gateway-workspaces
+      # Writable root: mount read-write in the worker (the only service that starts sandboxes).
+      # GW_WORKSPACE_RW_ROOT: /tmp/ai-gateway-workspaces-rw
     secrets: [master_key]
     # The worker is the only service with Docker access. It runs as root inside its container so it can
     # use the Docker socket; agent sandboxes it starts run as uid 1000 with no Docker access.
@@ -110,6 +116,7 @@ services:
       # inside gw for submit-time validation), e.g. /path/on/host:/path/on/host:ro rather than a
       # container-only ./workspaces:/workspaces:ro bind unless /workspaces is also the host path.
       # - "/tmp/ai-gateway-workspaces:/tmp/ai-gateway-workspaces:ro"
+      # - "/tmp/ai-gateway-workspaces-rw:/tmp/ai-gateway-workspaces-rw"
       - "gwfiles:/data/files"
     networks: [default]
     depends_on:

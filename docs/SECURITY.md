@@ -22,11 +22,28 @@ Known trade-off: subscription accounts need internet access, and each run holds 
 
 ## Workspace mounts
 
-Tasks can optionally mount an existing directory under `GW_WORKSPACE_ROOT` read-only at `/workspace` instead of copying repository files into the task. This feature is off by default (`GW_WORKSPACE_ROOT` empty) and requires per-application opt-in (`allow_workspaces: true`, default `false`); otherwise requests fail with `403 workspace_not_allowed`.
+Tasks can mount a host directory at `/workspace` instead of copying files in. There are two
+roots:
 
-Submitted `input.workspace` paths must be relative with no `..` segments and resolve via `filepath.EvalSymlinks` to an existing directory inside `GW_WORKSPACE_ROOT`. Both `gw` at submit time and `gw-worker` right before starting the container enforce this check.
+- `GW_WORKSPACE_ROOT`: read-only mounts. Empty disables them unless a writable root is set.
+- `GW_WORKSPACE_RW_ROOT`: writable mounts, opt-in per application with `allow_workspace_writes`.
 
-The resolved directory is bind-mounted read-only (`ReadOnly: true`) at `/workspace`, while inline/uploaded files and the output schema are placed in a separate read-only mount and `/out` stays writable. Codex still runs with `--sandbox danger-full-access` because the container is the sandbox; the Docker read-only bind mount is what protects the checkout from modification. Ensure files under `GW_WORKSPACE_ROOT` are readable by UID 1000 and contain nothing an allowed application should not read.
+A read request resolves under the read-only root first and then under the writable root, so a
+working copy there can also be read. A writable request (`input.workspace_write`) resolves only
+under the writable root, so it can never point at the read-only root. Paths must be relative,
+contain no `..`, and resolve via `filepath.EvalSymlinks` to a directory inside the chosen root;
+`gw` checks at submit time and the runner checks again before starting the container.
+
+The bind is mounted read-only unless the task explicitly asked to write and the application is
+permitted to. With no workspace, `/workspace` is the temporary input directory and is always
+read-only.
+
+Writable mounts are a real risk: a prompt-injected agent can modify or delete anything the
+container user can reach under that directory, including files that other processes trust. Use
+a dedicated writable root containing disposable working copies, not your only checkout and not
+a directory holding secrets or credentials. Ensure UID 1000 can write it. Prefer having the
+agent return changes as `/out` artifacts and applying them in the application. The rest of the
+container remains read-only, capability-free and non-root.
 
 ## Webhooks
 

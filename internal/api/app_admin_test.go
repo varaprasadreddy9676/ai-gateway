@@ -63,3 +63,34 @@ func TestApplicationAdmissionFieldsRoundTrip(t *testing.T) {
 		t.Fatalf("defaults: status=%d body=%v", status, defaults)
 	}
 }
+
+func TestApplicationWorkspaceFlagsRoundTrip(t *testing.T) {
+	ts, admin := testServer(t)
+	base := ts.URL
+
+	status, app := requestJSON(t, http.MethodPost, base+"/admin/v1/applications", admin, map[string]any{
+		"name": "workspace-" + randomID(), "allow_workspaces": true, "allow_workspace_writes": true,
+	})
+	if status != http.StatusCreated || app["allow_workspaces"] != true || app["allow_workspace_writes"] != true {
+		t.Fatalf("create: status=%d body=%v", status, app)
+	}
+	id := app["id"].(string)
+
+	// Renaming the app must not silently revoke workspace access.
+	status, partial := requestJSON(t, http.MethodPut, base+"/admin/v1/applications/"+id, admin, map[string]any{"name": "workspace-renamed-" + randomID()})
+	if status != http.StatusOK || partial["allow_workspaces"] != true || partial["allow_workspace_writes"] != true {
+		t.Fatalf("partial update: status=%d body=%v", status, partial)
+	}
+
+	status, updated := requestJSON(t, http.MethodPut, base+"/admin/v1/applications/"+id, admin, map[string]any{
+		"name": "workspace-updated-" + randomID(), "allow_workspaces": true, "allow_workspace_writes": false,
+	})
+	if status != http.StatusOK || updated["allow_workspace_writes"] != false {
+		t.Fatalf("explicit update: status=%d body=%v", status, updated)
+	}
+
+	status, defaults := requestJSON(t, http.MethodPost, base+"/admin/v1/applications", admin, map[string]any{"name": "workspace-default-" + randomID()})
+	if status != http.StatusCreated || defaults["allow_workspaces"] != false || defaults["allow_workspace_writes"] != false {
+		t.Fatalf("defaults: status=%d body=%v", status, defaults)
+	}
+}

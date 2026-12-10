@@ -115,25 +115,28 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name            string `json:"name"`
-		GroupName       string `json:"group_name"`
-		Disabled        bool   `json:"disabled"`
-		AllowWorkspaces bool   `json:"allow_workspaces"`
-		MaxInflight     *int   `json:"max_inflight"`
-		Priority        *int   `json:"priority"`
+		Name                 string `json:"name"`
+		GroupName            string `json:"group_name"`
+		Disabled             bool   `json:"disabled"`
+		AllowWorkspaces      *bool  `json:"allow_workspaces"`
+		AllowWorkspaceWrites *bool  `json:"allow_workspace_writes"`
+		MaxInflight          *int   `json:"max_inflight"`
+		Priority             *int   `json:"priority"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	a := store.Application{ID: chi.URLParam(r, "id"), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces}
+	a := store.Application{ID: chi.URLParam(r, "id"), Name: in.Name, Disabled: in.Disabled}
 	if in.GroupName != "" {
 		a.GroupName = &in.GroupName
 	}
 	// Omitted admission fields keep their stored value, so a client that only renames an
 	// application (such as an older console) cannot silently reset its limits.
-	if in.MaxInflight == nil || in.Priority == nil {
+	if in.MaxInflight == nil || in.Priority == nil || in.AllowWorkspaces == nil || in.AllowWorkspaceWrites == nil {
 		var maxInflight, priority int
-		if err := s.Store.DB.QueryRow(r.Context(), `SELECT max_inflight, priority FROM applications WHERE id=$1`, a.ID).Scan(&maxInflight, &priority); err != nil {
+		var allowWorkspaces, allowWorkspaceWrites bool
+		if err := s.Store.DB.QueryRow(r.Context(), `SELECT max_inflight, priority, allow_workspaces, allow_workspace_writes FROM applications WHERE id=$1`, a.ID).
+			Scan(&maxInflight, &priority, &allowWorkspaces, &allowWorkspaceWrites); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				fail(w, r, 404, "not_found", "application not found", nil)
 				return
@@ -147,12 +150,24 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 		if in.Priority == nil {
 			a.Priority = priority
 		}
+		if in.AllowWorkspaces == nil {
+			a.AllowWorkspaces = allowWorkspaces
+		}
+		if in.AllowWorkspaceWrites == nil {
+			a.AllowWorkspaceWrites = allowWorkspaceWrites
+		}
 	}
 	if in.MaxInflight != nil {
 		a.MaxInflight = *in.MaxInflight
 	}
 	if in.Priority != nil {
 		a.Priority = *in.Priority
+	}
+	if in.AllowWorkspaces != nil {
+		a.AllowWorkspaces = *in.AllowWorkspaces
+	}
+	if in.AllowWorkspaceWrites != nil {
+		a.AllowWorkspaceWrites = *in.AllowWorkspaceWrites
 	}
 	ok, err := apps.Update(r.Context(), s.Store, &a)
 	if err != nil {

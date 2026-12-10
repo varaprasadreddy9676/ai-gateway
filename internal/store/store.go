@@ -66,11 +66,12 @@ type Account struct {
 }
 
 type Application struct {
-	ID              string  `json:"id"`
-	Name            string  `json:"name"`
-	GroupName       *string `json:"group_name"`
-	Disabled        bool    `json:"disabled"`
-	AllowWorkspaces bool    `json:"allow_workspaces"`
+	ID                   string  `json:"id"`
+	Name                 string  `json:"name"`
+	GroupName            *string `json:"group_name"`
+	Disabled             bool    `json:"disabled"`
+	AllowWorkspaces      bool    `json:"allow_workspaces"`
+	AllowWorkspaceWrites bool    `json:"allow_workspace_writes"`
 	// MaxInflight caps queued+running tasks; 0 inherits GW_APP_MAX_INFLIGHT.
 	MaxInflight int `json:"max_inflight"`
 	// Priority is the queue priority, 1 (highest) to 4 (lowest).
@@ -167,7 +168,7 @@ func (s *Store) CreateAccount(ctx context.Context, a Account) error {
 	return err
 }
 func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,max_inflight,priority,webhook_url,webhook_secret_enc IS NOT NULL FROM applications ORDER BY name`)
+	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,allow_workspace_writes,max_inflight,priority,webhook_url,webhook_secret_enc IS NOT NULL FROM applications ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +176,7 @@ func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
 	out := []Application{}
 	for rows.Next() {
 		var a Application
-		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.MaxInflight, &a.Priority, &a.WebhookURL, &a.WebhookSecretSet); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.AllowWorkspaceWrites, &a.MaxInflight, &a.Priority, &a.WebhookURL, &a.WebhookSecretSet); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -183,7 +184,7 @@ func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
 	return out, rows.Err()
 }
 func (s *Store) CreateApplication(ctx context.Context, a Application) error {
-	_, err := s.DB.Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled,allow_workspaces,max_inflight,priority) VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7)`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.MaxInflight, a.Priority)
+	_, err := s.DB.Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled,allow_workspaces,allow_workspace_writes,max_inflight,priority) VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8)`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.AllowWorkspaceWrites, a.MaxInflight, a.Priority)
 	return err
 }
 func (s *Store) ApplicationExists(ctx context.Context, id string) (bool, error) {

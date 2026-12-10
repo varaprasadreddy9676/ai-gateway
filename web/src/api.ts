@@ -5,6 +5,7 @@ export type Application = {
   group_name?: string | null
   disabled: boolean
   allow_workspaces?: boolean
+  allow_workspace_writes?: boolean
   max_inflight?: number
   priority?: number
 }

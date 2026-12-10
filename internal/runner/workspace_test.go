@@ -63,3 +63,37 @@ func TestResolveWorkspace(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveWorkspaceForPolicy(t *testing.T) {
+	readRoot, writeRoot := t.TempDir(), t.TempDir()
+	for _, dir := range []string{filepath.Join(readRoot, "read-repo"), filepath.Join(writeRoot, "write-repo")} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := ResolveWorkspaceFor(readRoot, writeRoot, "read-repo", false); err != nil {
+		t.Fatalf("read-only repo failed: %v", err)
+	}
+	// A read-only request may read a working copy that lives under the writable root.
+	got, err := ResolveWorkspaceFor(readRoot, writeRoot, "write-repo", false)
+	if err != nil {
+		t.Fatalf("read fallback to the writable root failed: %v", err)
+	}
+	if want, _ := filepath.EvalSymlinks(filepath.Join(writeRoot, "write-repo")); got != want {
+		t.Fatalf("fallback got %q, want %q", got, want)
+	}
+	// Writable requests resolve only under the writable root.
+	if _, err := ResolveWorkspaceFor(readRoot, writeRoot, "write-repo", true); err != nil {
+		t.Fatalf("writable repo failed: %v", err)
+	}
+	if _, err := ResolveWorkspaceFor(readRoot, writeRoot, "read-repo", true); !errors.Is(err, ErrInvalidWorkspace) {
+		t.Fatalf("writable path outside the writable root err=%v, want ErrInvalidWorkspace", err)
+	}
+	if _, err := ResolveWorkspaceFor(readRoot, "", "write-repo", true); !errors.Is(err, ErrWorkspaceNotAllowed) {
+		t.Fatalf("writable with no writable root err=%v, want ErrWorkspaceNotAllowed", err)
+	}
+	if _, err := ResolveWorkspaceFor("", writeRoot, "write-repo", false); err != nil {
+		t.Fatalf("read with only a writable root failed: %v", err)
+	}
+}
