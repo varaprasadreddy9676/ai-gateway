@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -148,7 +149,8 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		fakeAuthDisabled := configured && !fakeAuthEnabled
 		network := "none"
 		if authMethod == "subscription" {
-			network = "gw-agents"
+			// Sign-in accounts talk to their vendor directly, so they need a network with internet access.
+			network = envOr("GW_AGENT_NETWORK", "gw-agents")
 		}
 		res, runErr := w.runner.Run(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Instructions: input.Instructions, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled}, func(e engines.Event) { _ = w.event(ctx, id, attempt, e.Type, e.Data) })
 		if ctx.Err() != nil {
@@ -359,4 +361,11 @@ func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, r *runner.Runner) erro
 		}
 	}
 	return nil
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
 }

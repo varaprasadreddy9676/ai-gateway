@@ -103,6 +103,7 @@ func TestMain(m *testing.M) {
 	appServer = (&api.Server{Store: s, AdminToken: "", River: producer}).Handler()
 	os.Setenv("GW_RUNNER_IMAGE", "gw-fakecli:test")
 	os.Setenv("GW_RUNNER_NETWORK", "none")
+	os.Setenv("GW_AGENT_NETWORK", "none")
 	code := m.Run()
 	_ = producer.Stop(context.Background())
 	dockerClient.Close()
