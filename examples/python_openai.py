@@ -22,8 +22,11 @@ def main() -> None:
     print("Usable profiles:", [m.id for m in models.data])
 
     # 2. Non-streaming chat completion using a profile name as `model`.
-    # Note: the gateway decodes chat requests strictly (only `model`, `messages`,
-    # and `stream` are accepted; unsupported extra fields return 400 invalid_request).
+    # Note: the gateway accepts model, messages, stream, max_tokens, user, tools,
+    # tool_choice, parallel_tool_calls, response_format, temperature, top_p, stop,
+    # seed and stream_options. Unknown fields return 400 invalid_request.
+    # tools and a structured response_format require a profile backed by a model
+    # engine; CLI-agent profiles reject them with 400 unsupported_feature.
     try:
         completion = client.chat.completions.create(
             model="chat-fast",
