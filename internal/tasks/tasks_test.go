@@ -182,6 +182,9 @@ func startWorker(t *testing.T) (*river.Client[pgx.Tx], *tasks.Worker, *runner.Ru
 	if err != nil {
 		t.Fatal(err)
 	}
+	if r.Instance, err = tasks.InstanceID(context.Background(), testDB); err != nil {
+		t.Fatal(err)
+	}
 	w := tasks.NewWorker(testDB, r)
 	c, err := w.Client()
 	if err != nil {
@@ -748,25 +751,41 @@ func TestStaleWorkerWriteRejected(t *testing.T) {
 	}
 }
 
+func startLabelled(t *testing.T, r *runner.Runner, task, instance string) {
+	t.Helper()
+	created, err := r.Docker.ContainerCreate(context.Background(), &containertypes.Config{Image: "gw-fakecli:test", Cmd: []string{"sleep", "30"}, Labels: map[string]string{"gw.task": task, "gw.attempt": "1", "gw.instance": instance}}, &containertypes.HostConfig{}, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = r.Docker.ContainerRemove(context.Background(), created.ID, containertypes.RemoveOptions{Force: true})
+	})
+	if err = r.Docker.ContainerStart(context.Background(), created.ID, containertypes.StartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLeftoverContainersRemovedOnStart(t *testing.T) {
 	r, err := runner.NewFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer r.Docker.Close()
-	id := "leftover-" + fmt.Sprint(time.Now().UnixNano())
-	created, err := r.Docker.ContainerCreate(context.Background(), &containertypes.Config{Image: "gw-fakecli:test", Cmd: []string{"sleep", "30"}, Labels: map[string]string{"gw.task": id, "gw.attempt": "1"}}, &containertypes.HostConfig{}, nil, nil, "")
-	if err != nil {
+	if r.Instance, err = tasks.InstanceID(context.Background(), testDB); err != nil {
 		t.Fatal(err)
 	}
-	if err = r.Docker.ContainerStart(context.Background(), created.ID, containertypes.StartOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	ours := "leftover-" + fmt.Sprint(time.Now().UnixNano())
+	theirs := "other-gateway-" + fmt.Sprint(time.Now().UnixNano())
+	startLabelled(t, r, ours, r.Instance)
+	startLabelled(t, r, theirs, "another-gateway-instance")
 	if err = tasks.RemoveOrphans(context.Background(), testDB, r); err != nil {
 		t.Fatal(err)
 	}
-	if cs := taskContainers(t, r.Docker, id); len(cs) != 0 {
+	if cs := taskContainers(t, r.Docker, ours); len(cs) != 0 {
 		t.Fatalf("leftover remains: %+v", cs)
+	}
+	if cs := taskContainers(t, r.Docker, theirs); len(cs) != 1 {
+		t.Fatalf("another gateway's container was removed: %+v", cs)
 	}
 }
 

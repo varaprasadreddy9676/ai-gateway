@@ -457,8 +457,20 @@ func engineConfigDir(engine string) string {
 	}
 }
 
+// InstanceID returns this gateway database's instance ID (see migration 011).
+func InstanceID(ctx context.Context, db *pgxpool.Pool) (string, error) {
+	var id string
+	err := db.QueryRow(ctx, `SELECT id FROM gateway_instance`).Scan(&id)
+	return id, err
+}
+
+// RemoveOrphans removes this gateway's task containers whose attempt is no longer running.
+// Containers from other gateways on the same Docker host are left alone.
 func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, r *runner.Runner) error {
-	containers, err := r.Docker.ContainerList(ctx, containertypes.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", "gw.task"))})
+	if r.Instance == "" {
+		return errors.New("runner instance ID is not set")
+	}
+	containers, err := r.Docker.ContainerList(ctx, containertypes.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", "gw.task"), filters.Arg("label", "gw.instance="+r.Instance))})
 	if err != nil {
 		return err
 	}

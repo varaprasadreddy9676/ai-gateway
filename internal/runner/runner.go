@@ -54,6 +54,8 @@ type EventFunc func(engines.Event)
 type Runner struct {
 	Docker *client.Client
 	Image  string
+	// Instance labels every task container (gw.instance) so cleanup only touches this gateway's containers.
+	Instance string
 }
 
 func NewFromEnv() (*Runner, error) {
@@ -144,7 +146,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	if req.ResumeSessionID != "" {
 		args = adapter.Resume(spec, req.ResumeSessionID)
 	}
-	containerConfig := &containertypes.Config{Image: r.Image, Cmd: args, Env: env, WorkingDir: "/workspace", User: "1000:1000", Labels: map[string]string{"gw.task": req.TaskID, "gw.attempt": fmt.Sprint(req.Attempt)}}
+	containerConfig := &containertypes.Config{Image: r.Image, Cmd: args, Env: env, WorkingDir: "/workspace", User: "1000:1000", Labels: map[string]string{"gw.task": req.TaskID, "gw.attempt": fmt.Sprint(req.Attempt), "gw.instance": r.Instance}}
 	if req.Engine == "codex" {
 		containerConfig.OpenStdin = true
 		containerConfig.StdinOnce = true

@@ -84,6 +84,9 @@ func main() {
 			log.Fatal(err)
 		}
 		defer runnerClient.Docker.Close()
+		if runnerClient.Instance, err = tasks.InstanceID(ctx, s.DB); err != nil {
+			log.Fatal("gateway instance ID: ", err)
+		}
 		sessionService := sessions.New(s.DB, runnerClient.Docker)
 		if err = tasks.RemoveOrphans(ctx, s.DB, runnerClient); err != nil {
 			log.Fatal("initial runner cleanup: ", err)
