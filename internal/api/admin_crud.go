@@ -10,6 +10,39 @@ import (
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
 
+func (s *Server) getApplicationAccounts(w http.ResponseWriter, r *http.Request) {
+	app := chi.URLParam(r, "id")
+	exists, err := s.Store.ApplicationExists(r.Context(), app)
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	if !exists {
+		fail(w, r, 404, "not_found", "application not found", nil)
+		return
+	}
+	rows, err := s.Store.DB.Query(r.Context(), "SELECT account_id FROM application_accounts WHERE application_id=$1 ORDER BY account_id", app)
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			internalError(w, r)
+			return
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		internalError(w, r)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string][]string{"account_ids": ids})
+}
+
 type accountRequest struct {
 	Name           string         `json:"name"`
 	Engine         string         `json:"engine"`
