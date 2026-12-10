@@ -11,3 +11,4 @@ web/dist/
 !web/dist/
 web/dist/*
 !web/dist/NOT_BUILT.txt
+web/test-results/
