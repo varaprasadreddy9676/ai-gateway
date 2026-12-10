@@ -182,7 +182,7 @@ Model requests use OpenAI-compatible endpoints where `model` is a **gateway prof
 | Field / Header | Type | Required | Notes |
 |---|---|---|---|
 | `model` | `string` | Yes | Configured profile name. |
-| `messages` | `array` | Yes | Non-empty list of `{"role": "system" \| "user" \| "assistant" \| "developer" \| "tool", "content": "..."}`. Assistant messages may carry `tool_calls`; tool results carry `tool_call_id` (and optionally `name`). |
+| `messages` | `array` | Yes | Non-empty list of `{"role": "system" \| "user" \| "assistant" \| "developer" \| "tool", "content": "..."}`. `content` may be a string or an array of OpenAI content blocks, which are forwarded unchanged to model engines (this is how `cache_control` prompt-cache markers are passed). Assistant messages may carry `tool_calls`; tool results carry `tool_call_id` (and optionally `name`). |
 | `stream` | `boolean` | No | Default `false`. When `true`, streams `text/event-stream` chunks ending with `data: [DONE]`. |
 | `max_tokens` | `integer` | No | Forwarded to Bifrost for model engines; ignored on agent task execution. |
 | `tools` | `array` | No | OpenAI function tools, forwarded to Bifrost. Requires a model-engine target. |
@@ -192,8 +192,10 @@ Model requests use OpenAI-compatible endpoints where `model` is a **gateway prof
 | `temperature`, `top_p`, `stop`, `seed`, `stream_options` | passthrough | No | Forwarded to Bifrost for model engines. |
 | `user` | `string` | No | Fallback session ID for direct agent execution when `X-Session-Id` is not set. |
 | `X-Session-Id` (header) | `string` | No | Session ID for direct agent execution (takes precedence over `user`). |
+| `x-bf-prompt-cache-auto-inject` (header) | `boolean` | No | `true` or `false`; overrides Bifrost's per-provider prompt-cache auto-injection for this request. Only effective when the account's provider has a `prompt_cache` configuration. |
 
 - Tool calls are returned as OpenAI `choices[].message.tool_calls` with `finish_reason: "tool_calls"`; when streaming, fragments arrive as `choices[].delta.tool_calls` and the final chunk carries `finish_reason: "tool_calls"`.
+- Prompt caching: content blocks and `cache_control` markers are forwarded to Bifrost, and cache counters come back in `usage.prompt_tokens_details` as `cached_read_tokens` and `cached_write_tokens`. Agent targets accept text content only; a non-text block returns `400 unsupported_content`.
 - Tools and structured response formats need a model-engine target. If the profile only resolves to a CLI agent, the request returns `400 unsupported_feature` rather than silently ignoring them.
 - When a model engine fails with HTTP `429`, `5xx`, or a transport error (before streaming bytes are written), the gateway puts that account in cooldown and retries the next eligible target, including falling back to an agent target if configured in the profile.
 - Agent execution waits up to 10 minutes. `usage` is omitted when token counts are not reported.

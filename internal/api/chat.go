@@ -26,9 +26,22 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_request", "model and messages are required", nil)
 		return
 	}
+	autoInject := strings.TrimSpace(r.Header.Get("x-bf-prompt-cache-auto-inject"))
+	if autoInject != "" && autoInject != "true" && autoInject != "false" {
+		fail(w, r, 400, "invalid_request", "x-bf-prompt-cache-auto-inject must be true or false", nil)
+		return
+	}
 	for _, m := range in.Messages {
 		if m.Role != "system" && m.Role != "user" && m.Role != "assistant" && m.Role != "developer" && m.Role != "tool" {
 			fail(w, r, 400, "invalid_request", "message role must be system, user, assistant, developer, or tool", nil)
+			return
+		}
+		if len(m.Content) == 0 && len(m.ToolCalls) == 0 {
+			fail(w, r, 400, "invalid_request", "message content is required", nil)
+			return
+		}
+		if len(m.Content) > 0 && !validChatContent(m.Content) {
+			fail(w, r, 400, "invalid_request", "message content must be a string or an array of content parts", nil)
 			return
 		}
 	}
@@ -51,12 +64,16 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if s.Store != nil && s.Store.DB != nil {
 		candidate, _, routeErr := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, nil)
 		if routeErr == nil && isModelEngine(candidate.Engine) {
-			s.modelChat(w, r, in, candidate)
+			s.modelChat(w, r, in, candidate, autoInject)
 			return
 		}
 	}
 	if modelOnlyFeatures(in) {
 		fail(w, r, 400, "unsupported_feature", "tools and structured response formats require a model-engine target", nil)
+		return
+	}
+	if messagesHaveNonText(in.Messages) {
+		fail(w, r, 400, "unsupported_content", "agent targets support text message content only", nil)
 		return
 	}
 	if s.Tasks == nil {
@@ -70,7 +87,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		prompt.WriteString(m.Role)
 		prompt.WriteString(": ")
-		prompt.WriteString(m.Content)
+		prompt.WriteString(chatContentText(m.Content))
 	}
 	sessionID := chatSessionID(r, in)
 	if sessionID != "" && s.Store != nil {
@@ -105,20 +122,20 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		s.taskFailure(w, r, err)
 		return
 	}
-	result := chatResponse{ID: completionID(), Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: task.Text}, FinishReason: stringPtr("stop")}}, Usage: reportedUsage(task)}
+	result := chatResponse{ID: completionID(), Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatOutMessage{Role: "assistant", Content: task.Text}, FinishReason: stringPtr("stop")}}, Usage: reportedUsage(task)}
 	writeJSON(w, 200, result)
 }
 
-func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatRequest, candidate router.Candidate) {
+func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatRequest, candidate router.Candidate, autoInject string) {
 	if s.ModelGW == nil {
 		fail(w, r, 503, "model_unavailable", "model engines are unavailable because Bifrost is not configured", nil)
 		return
 	}
 	messages := make([]modelgw.Message, len(in.Messages))
 	for i, m := range in.Messages {
-		messages[i] = modelgw.Message{Role: m.Role, Content: m.Content, ToolCalls: m.ToolCalls, ToolCallID: m.ToolCallID, Name: m.Name}
+		messages[i] = modelgw.Message{Role: m.Role, Content: chatContentText(m.Content), ContentRaw: m.Content, ToolCalls: m.ToolCalls, ToolCallID: m.ToolCallID, Name: m.Name}
 	}
-	options := chatOptions(in)
+	options := chatOptions(in, autoInject)
 	tried := map[string]bool{}
 	for {
 		if !isModelEngine(candidate.Engine) {
@@ -202,7 +219,7 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 		if finish == "" {
 			finish = "stop"
 		}
-		writeJSON(w, 200, chatResponse{ID: result.ID, Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls}, FinishReason: &finish}}, Usage: u})
+		writeJSON(w, 200, chatResponse{ID: result.ID, Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatOutMessage{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls}, FinishReason: &finish}}, Usage: u})
 		return
 	}
 }
@@ -210,6 +227,10 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 func (s *Server) agentFallback(w http.ResponseWriter, r *http.Request, in chatRequest) {
 	if modelOnlyFeatures(in) {
 		fail(w, r, 400, "unsupported_feature", "tools and structured response formats require a model-engine target", nil)
+		return
+	}
+	if messagesHaveNonText(in.Messages) {
+		fail(w, r, 400, "unsupported_content", "agent targets support text message content only", nil)
 		return
 	}
 	if s.Tasks == nil {
@@ -236,22 +257,23 @@ func (s *Server) agentFallback(w http.ResponseWriter, r *http.Request, in chatRe
 		s.taskFailure(w, r, err)
 		return
 	}
-	writeJSON(w, 200, chatResponse{ID: completionID(), Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: task.Text}, FinishReason: stringPtr("stop")}}, Usage: reportedUsage(task)})
+	writeJSON(w, 200, chatResponse{ID: completionID(), Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatOutMessage{Role: "assistant", Content: task.Text}, FinishReason: stringPtr("stop")}}, Usage: reportedUsage(task)})
 }
 
 // chatOptions turns the request's OpenAI-compatible options into the model gateway's options.
-func chatOptions(in chatRequest) modelgw.ChatOptions {
+func chatOptions(in chatRequest, promptCacheAutoInject string) modelgw.ChatOptions {
 	return modelgw.ChatOptions{
-		MaxTokens:         in.MaxTokens,
-		Temperature:       in.Temperature,
-		TopP:              in.TopP,
-		Stop:              in.Stop,
-		Seed:              in.Seed,
-		StreamOptions:     in.StreamOptions,
-		Tools:             in.Tools,
-		ToolChoice:        in.ToolChoice,
-		ParallelToolCalls: in.ParallelToolCalls,
-		ResponseFormat:    in.ResponseFormat,
+		PromptCacheAutoInject: promptCacheAutoInject,
+		MaxTokens:             in.MaxTokens,
+		Temperature:           in.Temperature,
+		TopP:                  in.TopP,
+		Stop:                  in.Stop,
+		Seed:                  in.Seed,
+		StreamOptions:         in.StreamOptions,
+		Tools:                 in.Tools,
+		ToolChoice:            in.ToolChoice,
+		ParallelToolCalls:     in.ParallelToolCalls,
+		ResponseFormat:        in.ResponseFormat,
 	}
 }
 
@@ -272,6 +294,77 @@ func modelOnlyFeatures(in chatRequest) bool {
 		return false
 	}
 	return format.Type == "json_object" || format.Type == "json_schema"
+}
+
+// chatContentText flattens a string or OpenAI content-block array to its text parts. Agent
+// targets only receive this text; model targets get the original blocks, including cache
+// markers.
+func chatContentText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, part := range parts {
+		if part.Type == "text" || part.Type == "input_text" {
+			b.WriteString(part.Text)
+		}
+	}
+	return b.String()
+}
+
+func validChatContent(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return true
+	}
+	var parts []json.RawMessage
+	if json.Unmarshal(raw, &parts) != nil {
+		return false
+	}
+	for _, part := range parts {
+		var object map[string]any
+		if json.Unmarshal(part, &object) != nil || object == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// messagesHaveNonText reports whether any message carries a non-text content part, which a
+// CLI agent cannot consume.
+func messagesHaveNonText(messages []chatMessage) bool {
+	for _, message := range messages {
+		var text string
+		if json.Unmarshal(message.Content, &text) == nil {
+			continue
+		}
+		var parts []struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(message.Content, &parts) != nil {
+			continue
+		}
+		for _, part := range parts {
+			if part.Type != "text" && part.Type != "input_text" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func chatSessionID(r *http.Request, in chatRequest) string {
@@ -300,7 +393,7 @@ func messagesPrompt(messages []chatMessage) string {
 		}
 		prompt.WriteString(m.Role)
 		prompt.WriteString(": ")
-		prompt.WriteString(m.Content)
+		prompt.WriteString(chatContentText(m.Content))
 	}
 	return prompt.String()
 }
@@ -339,7 +432,7 @@ func modelFailure(w http.ResponseWriter, r *http.Request, err error) {
 	fail(w, r, 502, "model_request_failed", "model provider request failed", nil)
 }
 func reportedModelUsage(u modelgw.Usage) *chatUsage {
-	if u.InputTokens == nil && u.OutputTokens == nil {
+	if u.InputTokens == nil && u.OutputTokens == nil && u.CachedReadTokens == nil && u.CachedWriteTokens == nil {
 		return nil
 	}
 	out := &chatUsage{}
@@ -350,6 +443,12 @@ func reportedModelUsage(u modelgw.Usage) *chatUsage {
 		out.CompletionTokens = *u.OutputTokens
 	}
 	out.TotalTokens = out.PromptTokens + out.CompletionTokens
+	if u.CachedReadTokens != nil || u.CachedWriteTokens != nil {
+		out.PromptTokensDetails = &chatPromptTokenDetails{
+			CachedReadTokens:  u.CachedReadTokens,
+			CachedWriteTokens: u.CachedWriteTokens,
+		}
+	}
 	return out
 }
 func (s *Server) recordModelUsage(r *http.Request, profile string, c router.Candidate, started time.Time, status string, runErr error, u modelgw.Usage, requestContent any, responseText string) {

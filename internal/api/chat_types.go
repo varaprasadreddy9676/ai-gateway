@@ -71,10 +71,18 @@ type chatRequest struct {
 }
 type chatMessage struct {
 	Role       string          `json:"role"`
-	Content    string          `json:"content"`
+	Content    json.RawMessage `json:"content"`
 	ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
 	Name       string          `json:"name,omitempty"`
+}
+
+// chatOutMessage is the assistant message in a response. The request type allows content
+// blocks; responses always carry plain text plus optional tool calls.
+type chatOutMessage struct {
+	Role      string          `json:"role"`
+	Content   string          `json:"content"`
+	ToolCalls json.RawMessage `json:"tool_calls,omitempty"`
 }
 type chatResponse struct {
 	ID      string       `json:"id"`
@@ -85,19 +93,24 @@ type chatResponse struct {
 	Usage   *chatUsage   `json:"usage,omitempty"`
 }
 type chatChoice struct {
-	Index        int          `json:"index"`
-	Message      *chatMessage `json:"message,omitempty"`
-	Delta        *chatDelta   `json:"delta,omitempty"`
-	FinishReason *string      `json:"finish_reason"`
+	Index        int             `json:"index"`
+	Message      *chatOutMessage `json:"message,omitempty"`
+	Delta        *chatDelta      `json:"delta,omitempty"`
+	FinishReason *string         `json:"finish_reason"`
 }
 type chatDelta struct {
 	Content   string          `json:"content,omitempty"`
 	ToolCalls json.RawMessage `json:"tool_calls,omitempty"`
 }
 type chatUsage struct {
-	PromptTokens     int64 `json:"prompt_tokens"`
-	CompletionTokens int64 `json:"completion_tokens"`
-	TotalTokens      int64 `json:"total_tokens"`
+	PromptTokens        int64                   `json:"prompt_tokens"`
+	CompletionTokens    int64                   `json:"completion_tokens"`
+	TotalTokens         int64                   `json:"total_tokens"`
+	PromptTokensDetails *chatPromptTokenDetails `json:"prompt_tokens_details,omitempty"`
+}
+type chatPromptTokenDetails struct {
+	CachedReadTokens  *int64 `json:"cached_read_tokens,omitempty"`
+	CachedWriteTokens *int64 `json:"cached_write_tokens,omitempty"`
 }
 
 func completionID() string {

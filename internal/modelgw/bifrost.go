@@ -51,6 +51,11 @@ func (b *Bifrost) Sync(ctx context.Context, a Account) error {
 	if a.Engine == "ollama" || a.Engine == "openai_compatible" {
 		provider["network_config"].(map[string]any)["allow_private_network"] = true
 	}
+	if cache, ok := cfg["prompt_cache"]; ok {
+		// Bifrost's automatic prompt-cache configuration for this provider. Caller-supplied
+		// cache markers in message content always win; this is the default they inherit.
+		provider["prompt_cache"] = cache
+	}
 	if base, ok := cfg["base_url"].(string); ok && base != "" {
 		network := provider["network_config"].(map[string]any)
 		base = strings.TrimRight(base, "/")
@@ -162,9 +167,25 @@ func chatBody(accountID, model string, messages []Message, opts ChatOptions, str
 }
 
 type bifrostUsage struct {
-	PromptTokens     *int64   `json:"prompt_tokens"`
-	CompletionTokens *int64   `json:"completion_tokens"`
-	Cost             *float64 `json:"cost,omitempty"`
+	PromptTokens        *int64   `json:"prompt_tokens"`
+	CompletionTokens    *int64   `json:"completion_tokens"`
+	Cost                *float64 `json:"cost,omitempty"`
+	PromptTokensDetails *struct {
+		CachedReadTokens  *int64 `json:"cached_read_tokens"`
+		CachedWriteTokens *int64 `json:"cached_write_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
+func usageFrom(raw bifrostUsage, extraCost *float64) Usage {
+	out := Usage{InputTokens: raw.PromptTokens, OutputTokens: raw.CompletionTokens, CostUSD: raw.Cost}
+	if out.CostUSD == nil {
+		out.CostUSD = extraCost
+	}
+	if raw.PromptTokensDetails != nil {
+		out.CachedReadTokens = raw.PromptTokensDetails.CachedReadTokens
+		out.CachedWriteTokens = raw.PromptTokensDetails.CachedWriteTokens
+	}
+	return out
 }
 
 type bifrostChatResponse struct {
@@ -189,7 +210,11 @@ func (b *Bifrost) Chat(ctx context.Context, accountID, model string, messages []
 		return Completion{}, err
 	}
 	var raw bifrostChatResponse
-	if err = b.request(ctx, http.MethodPost, "/v1/chat/completions", body, &raw); err != nil {
+	headers := map[string]string{}
+	if opts.PromptCacheAutoInject != "" {
+		headers["x-bf-prompt-cache-auto-inject"] = opts.PromptCacheAutoInject
+	}
+	if err = b.requestHeaders(ctx, http.MethodPost, "/v1/chat/completions", body, &raw, headers); err != nil {
 		return Completion{}, err
 	}
 	out := Completion{ID: raw.ID, Model: model}
@@ -200,10 +225,7 @@ func (b *Bifrost) Chat(ctx context.Context, accountID, model string, messages []
 			out.FinishReason = *raw.Choices[0].FinishReason
 		}
 	}
-	out.Usage = Usage{InputTokens: raw.Usage.PromptTokens, OutputTokens: raw.Usage.CompletionTokens, CostUSD: raw.Usage.Cost}
-	if out.Usage.CostUSD == nil {
-		out.Usage.CostUSD = raw.ExtraFields.Cost
-	}
+	out.Usage = usageFrom(raw.Usage, raw.ExtraFields.Cost)
 	return out, nil
 }
 
@@ -217,6 +239,9 @@ func (b *Bifrost) ChatStream(ctx context.Context, accountID, model string, messa
 		return Completion{}, false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if opts.PromptCacheAutoInject != "" {
+		req.Header.Set("x-bf-prompt-cache-auto-inject", opts.PromptCacheAutoInject)
+	}
 	resp, err := b.client.Do(req)
 	if err != nil {
 		return Completion{}, false, err
@@ -270,10 +295,7 @@ func (b *Bifrost) ChatStream(ctx context.Context, accountID, model string, messa
 				sent = true
 			}
 		}
-		out.Usage = Usage{InputTokens: chunk.Usage.PromptTokens, OutputTokens: chunk.Usage.CompletionTokens, CostUSD: chunk.Usage.Cost}
-		if out.Usage.CostUSD == nil {
-			out.Usage.CostUSD = chunk.ExtraFields.Cost
-		}
+		out.Usage = usageFrom(chunk.Usage, chunk.ExtraFields.Cost)
 	}
 	if err := sc.Err(); err != nil {
 		return out, sent, err
@@ -295,6 +317,10 @@ func (b *Bifrost) Embed(ctx context.Context, accountID, model string, input []st
 }
 
 func (b *Bifrost) request(ctx context.Context, method, path string, body []byte, out any) error {
+	return b.requestHeaders(ctx, method, path, body, out, nil)
+}
+
+func (b *Bifrost) requestHeaders(ctx context.Context, method, path string, body []byte, out any, headers map[string]string) error {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -308,6 +334,9 @@ func (b *Bifrost) request(ctx context.Context, method, path string, body []byte,
 	}
 	if strings.HasPrefix(path, "/api/") {
 		b.authManagement(req)
+	}
+	for key, value := range headers {
+		req.Header.Set(key, value)
 	}
 	resp, err := b.client.Do(req)
 	if err != nil {

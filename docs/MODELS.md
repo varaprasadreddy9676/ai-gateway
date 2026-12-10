@@ -42,6 +42,31 @@ Create accounts with `POST /admin/v1/accounts`; set a keyed account credential w
 
 Profiles keep their existing ordered `targets` list. Model targets use the engine name and upstream model ID, such as `{"engine":"ollama","model":"qwen3:8b"}` or `{"engine":"openai_compatible","model":"mock-ok"}`. The application must be allowed to use the account. Profiles can mix model and agent targets; a retryable model failure cools that account and allows the task router to continue to the next eligible target. Streaming fallback stops once any response content has been sent.
 
+### Prompt caching
+
+Bifrost can inject provider prompt-cache breakpoints and translate caller-supplied markers. The
+gateway forwards both sides:
+
+- **Provider auto-injection.** Put a `prompt_cache` block in the account's `config` and it is sent
+  to Bifrost when the account is created or updated:
+
+  ```json
+  {"name": "Claude", "engine": "anthropic", "auth_method": "api_key",
+   "config": {"prompt_cache": {"auto_inject": true, "ttl": "1h"}}}
+  ```
+
+  `cache_control_injection_points` (for example `[{"location":"message","role":"system"},
+  {"location":"message","role":"user","index":-1}]`) is forwarded unchanged. It is off by
+  default; Bifrost only injects for models that support explicit caching.
+- **Caller markers.** A message `content` may be a string or an array of content blocks. Blocks
+  such as `{"type":"text","text":"...","cache_control":{"type":"ephemeral"}}` are passed through
+  unchanged, and caller markers always win over auto-injection.
+- **Per-request override.** Send `x-bf-prompt-cache-auto-inject: true|false` to flip auto-injection
+  for one request (only when the provider has a `prompt_cache` block configured).
+- **Verification.** Responses carry `usage.prompt_tokens_details.cached_read_tokens` and
+  `cached_write_tokens`. The first turn usually reports a write; later turns report reads. Agent
+  CLI targets are not part of Bifrost's caching path; they manage their own context.
+
 OpenAI-compatible request options are forwarded to Bifrost for model targets: `tools`, `tool_choice`, `parallel_tool_calls`, `response_format`, `temperature`, `top_p`, `stop`, `seed` and `stream_options`. Tool calls come back in `message.tool_calls` (or streamed `delta.tool_calls`) with `finish_reason: "tool_calls"`. These features require a model-engine target; an agent-only profile returns `400 unsupported_feature`.
 
 Use the profile name as the OpenAI-compatible `model` value:

@@ -12,9 +12,27 @@ var ErrUnavailable = errors.New("model gateway unavailable")
 type Message struct {
 	Role       string          `json:"role"`
 	Content    string          `json:"content"`
+	ContentRaw json.RawMessage `json:"-"`
 	ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
 	Name       string          `json:"name,omitempty"`
+}
+
+// MarshalJSON forwards ContentRaw verbatim when set (content blocks, cache_control markers)
+// and falls back to the plain string content otherwise.
+func (m Message) MarshalJSON() ([]byte, error) {
+	type wire struct {
+		Role       string          `json:"role"`
+		Content    any             `json:"content"`
+		ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
+		ToolCallID string          `json:"tool_call_id,omitempty"`
+		Name       string          `json:"name,omitempty"`
+	}
+	var content any = m.Content
+	if len(m.ContentRaw) > 0 {
+		content = m.ContentRaw
+	}
+	return json.Marshal(wire{Role: m.Role, Content: content, ToolCalls: m.ToolCalls, ToolCallID: m.ToolCallID, Name: m.Name})
 }
 
 // ChatOptions carries the OpenAI-compatible request options the gateway forwards. Raw fields
@@ -30,6 +48,8 @@ type ChatOptions struct {
 	ToolChoice        json.RawMessage
 	ParallelToolCalls *bool
 	ResponseFormat    json.RawMessage
+	// PromptCacheAutoInject is the x-bf-prompt-cache-auto-inject value ("true" or "false").
+	PromptCacheAutoInject string
 }
 
 // StreamDelta is one streamed chunk: text, tool-call fragments, or both.
@@ -39,9 +59,11 @@ type StreamDelta struct {
 }
 
 type Usage struct {
-	InputTokens  *int64
-	OutputTokens *int64
-	CostUSD      *float64
+	InputTokens       *int64
+	OutputTokens      *int64
+	CachedReadTokens  *int64
+	CachedWriteTokens *int64
+	CostUSD           *float64
 }
 
 type Completion struct {

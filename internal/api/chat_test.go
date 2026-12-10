@@ -100,7 +100,7 @@ func TestChatFallbackKeepsSession(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	r.Header.Set("X-Session-Id", "fallback-session")
 	r = r.WithContext(context.WithValue(r.Context(), appContextKey{}, "app-1"))
-	(&Server{Tasks: fake}).agentFallback(httptest.NewRecorder(), r, chatRequest{Model: "chat-fast", Messages: []chatMessage{{Role: "user", Content: "continue"}}})
+	(&Server{Tasks: fake}).agentFallback(httptest.NewRecorder(), r, chatRequest{Model: "chat-fast", Messages: []chatMessage{{Role: "user", Content: json.RawMessage(`"continue"`)}}})
 	if fake.input.SessionID != "fallback-session" {
 		t.Fatalf("fallback session id=%q", fake.input.SessionID)
 	}

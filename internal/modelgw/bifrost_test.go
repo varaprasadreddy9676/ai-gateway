@@ -194,3 +194,77 @@ func TestBifrostChatStreamForwardsToolCallDeltas(t *testing.T) {
 		t.Fatalf("finish reason = %q", out.FinishReason)
 	}
 }
+
+func TestBifrostSyncForwardsPromptCacheConfig(t *testing.T) {
+	var createBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/config" && r.Method == http.MethodPut:
+			w.WriteHeader(200)
+		case r.URL.Path == "/api/providers/acct-anthropic-1" && r.Method == http.MethodGet:
+			http.NotFound(w, r)
+		case r.URL.Path == "/api/providers" && r.Method == http.MethodPost:
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &createBody)
+			w.WriteHeader(201)
+		case r.URL.Path == "/api/providers/acct-anthropic-1/keys" && r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `{"keys":[]}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	b, err := NewBifrost(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := Account{ID: "anthropic-1", Engine: "anthropic", AuthMethod: "api_key",
+		Config: json.RawMessage(`{"prompt_cache":{"auto_inject":true,"ttl":"1h"}}`)}
+	if err = b.Sync(context.Background(), account); err != nil {
+		t.Fatal(err)
+	}
+	cache, ok := createBody["prompt_cache"].(map[string]any)
+	if !ok || cache["auto_inject"] != true || cache["ttl"] != "1h" {
+		t.Fatalf("prompt_cache not forwarded: %v", createBody["prompt_cache"])
+	}
+}
+
+func TestBifrostChatPromptCachePassthrough(t *testing.T) {
+	var gotBody map[string]any
+	var gotHeader string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHeader = r.Header.Get("x-bf-prompt-cache-auto-inject")
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &gotBody)
+		_, _ = io.WriteString(w, `{"id":"c1","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],`+
+			`"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_read_tokens":80,"cached_write_tokens":0}}}`)
+	}))
+	defer srv.Close()
+	b, err := NewBifrost(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := json.RawMessage(`[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]`)
+	out, err := b.Chat(context.Background(), "account-1", "claude", []Message{{Role: "user", ContentRaw: blocks}}, ChatOptions{PromptCacheAutoInject: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotHeader != "true" {
+		t.Fatalf("prompt cache header = %q", gotHeader)
+	}
+	messages, _ := gotBody["messages"].([]any)
+	if len(messages) != 1 {
+		t.Fatalf("messages = %v", gotBody["messages"])
+	}
+	content, _ := messages[0].(map[string]any)["content"].([]any)
+	if len(content) != 1 {
+		t.Fatalf("content blocks not forwarded: %v", messages[0])
+	}
+	if _, ok := content[0].(map[string]any)["cache_control"]; !ok {
+		t.Fatalf("cache_control marker lost: %v", content[0])
+	}
+	if out.Usage.CachedReadTokens == nil || *out.Usage.CachedReadTokens != 80 || out.Usage.CachedWriteTokens == nil {
+		t.Fatalf("cached usage = %+v", out.Usage)
+	}
+}
