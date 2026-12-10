@@ -6,7 +6,7 @@ A self-hosted gateway that lets any application use AI models and CLI agents (Co
 
 What has been tested against the real thing: Codex and Claude Code accounts signed in through their official flows, tasks with uploaded files and artifacts, sessions, routing and fallback, and a crash and restart suite (`scripts/reliability.sh`). Not yet tested with live accounts: Antigravity (agy) and the API-provider engines (OpenAI, Anthropic, Gemini through Bifrost); those are covered by mocks and local models only. There is no multi-user login for the admin console yet: one admin token.
 
-**Use only accounts you own or are authorised to use.** The gateway signs in through each vendor's official CLI and never copies, shares or extracts credentials. Check your plan's terms before running automated or shared workloads on a subscription.
+**Use only accounts you own or are authorised to use.** The gateway signs in through each vendor's official CLI and never asks for or stores your account password. Subscription sign-in state stays in the CLI's own files inside a per-account volume, and each run receives a temporary copy inside its sandbox; model-engine API keys are stored encrypted with the master key. See [docs/SECURITY.md](docs/SECURITY.md). Check your plan's terms before running automated or shared workloads on a subscription, and do not pool one subscription across unrelated users.
 
 Report security problems privately through GitHub's "Report a vulnerability" on this repository.
 

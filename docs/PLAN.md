@@ -56,7 +56,7 @@ A self-hosted gateway that lets any application use AI models and CLI agents wit
 **No paid API credits.** Validation uses your existing subscriptions, Ollama and the mock provider.
 
 ## Status
-- **Repository:** private on a personal account.
+- **Repository:** public on GitHub, on a personal account.
 - **Licence:** Apache-2.0.
 - **Name:** to be decided.
-- **Going public:** making the repository public waits for an explicit decision.
+- **Going public:** done; the repository is public.
