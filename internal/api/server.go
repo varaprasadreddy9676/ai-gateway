@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
+	webconsole "github.com/varaprasadreddy9676/ai-gateway/web"
 	"net/http"
 	"os"
 	"strings"
@@ -35,6 +36,10 @@ type apiError struct {
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(requestID)
+	r.Get("/console", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/console/", http.StatusTemporaryRedirect)
+	})
+	r.Handle("/console/*", webconsole.Handler())
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, http.StatusNotFound, "not_found", "route not found", nil)
 	})
@@ -52,7 +57,9 @@ func (s *Server) Handler() http.Handler {
 		r.Put("/applications/{id}", s.updateApp)
 		r.Delete("/applications/{id}", s.deleteApp)
 		r.Post("/applications/{id}/keys", s.createKey)
+		r.Get("/applications/{id}/keys", s.listKeys)
 		r.Delete("/keys/{id}", s.revokeKey)
+		r.Get("/applications/{id}/accounts", s.getApplicationAccounts)
 		r.Put("/applications/{id}/accounts", s.allowAccounts)
 		r.Post("/profiles", s.createProfile)
 		r.Get("/profiles", s.listProfiles)

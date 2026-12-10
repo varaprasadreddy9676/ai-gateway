@@ -97,6 +97,38 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 201, map[string]string{"id": k.ID, "key": k.Key, "prefix": k.Prefix})
 }
+func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
+	app := chi.URLParam(r, "id")
+	exists, err := s.Store.ApplicationExists(r.Context(), app)
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	if !exists {
+		fail(w, r, 404, "not_found", "application not found", nil)
+		return
+	}
+	rows, err := s.Store.DB.Query(r.Context(), "SELECT id,prefix FROM app_keys WHERE application_id=$1 AND revoked_at IS NULL ORDER BY id", app)
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	defer rows.Close()
+	keys := []map[string]string{}
+	for rows.Next() {
+		var id, prefix string
+		if err := rows.Scan(&id, &prefix); err != nil {
+			internalError(w, r)
+			return
+		}
+		keys = append(keys, map[string]string{"id": id, "prefix": prefix})
+	}
+	if err := rows.Err(); err != nil {
+		internalError(w, r)
+		return
+	}
+	writeJSON(w, http.StatusOK, keys)
+}
 func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 	ok, err := s.Store.RevokeAppKey(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {

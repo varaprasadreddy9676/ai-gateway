@@ -8,9 +8,10 @@ Early development. See [docs/PLAN.md](docs/PLAN.md).
 
 Requirements: Docker Compose, `curl`, `jq`, and OpenSSL.
 
-From the repository root, initialize the local admin token and start PostgreSQL and the gateway:
+From the repository root, build the embedded admin console, initialize the local admin token and start PostgreSQL and the gateway:
 
 ```sh
+make web
 ./scripts/init-admin-token.sh
 docker compose -f deploy/compose/compose.yaml up -d --build --wait
 ```
@@ -18,6 +19,11 @@ docker compose -f deploy/compose/compose.yaml up -d --build --wait
 The init script creates `deploy/compose/admin-token` with mode `0600` the first time it runs. Compose exposes it only
 to `gw` as `GW_ADMIN_TOKEN_FILE=/run/secrets/admin_token`; `gw-worker` receives the Docker socket, while `gw` does
 not. Keep the token file private. The API listens at `http://localhost:8080`.
+
+Build the admin console with `make web` (requires Node.js 22.12 or newer and npm). Then open
+[`http://localhost:8080/console/`](http://localhost:8080/console/) and sign in with the admin token. The console keeps
+that token in the browser tab's `sessionStorage` and sends it as a Bearer token to admin routes. Key values created
+for applications are shown once; copy and store them securely when they are issued.
 
 Use the token to create an account, an application and an application key, then grant the app its permitted accounts
 and create a profile with ordered targets. The key value is returned once at creation:
