@@ -95,8 +95,16 @@ func (w *Worker) execute(parent context.Context, id string) error {
 	if err = w.db.QueryRow(parent, "SELECT timeout_s FROM profiles WHERE name=$1", profile).Scan(&timeout); err != nil {
 		return err
 	}
-	candidate, skips, err := router.Select(parent, w.db, app, profile, nil)
+	candidate, skips, err := w.selectTaskCandidate(parent, id, app, profile) // sessions:
+	if err == nil {
+		defer w.releaseTaskSession(context.Background(), id)
+	} // sessions:
 	if err != nil {
+		if errors.Is(err, errSessionAccountUnavailable) {
+			data, _ := json.Marshal(map[string]string{"type": "session_account_unavailable", "message": "the account pinned to this session is unavailable"})
+			_, _ = w.db.Exec(parent, `UPDATE tasks SET status='failed',error=$2,finished_at=now() WHERE id=$1 AND status='queued'`, id, data)
+			return nil
+		} // sessions:
 		if errors.Is(err, router.ErrNoEligibleAccount) {
 			raw, _ := json.Marshal(skips)
 			data, _ := json.Marshal(map[string]string{"message": fmt.Sprintf("no eligible account: %s", raw)})
@@ -146,7 +154,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		cpus := int64From(config["nano_cpus"], 2_000_000_000)
 		fakeAuthEnabled, configured := config["fakecli_auth_failure"].(bool)
 		fakeAuthDisabled := configured && !fakeAuthEnabled
-		res, runErr := w.runner.Run(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Instructions: input.Instructions, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, FakeCLIAuthFailureDisabled: fakeAuthDisabled}, func(e engines.Event) { _ = w.event(ctx, id, attempt, e.Type, e.Data) })
+		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Instructions: input.Instructions, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, FakeCLIAuthFailureDisabled: fakeAuthDisabled}, func(e engines.Event) { _ = w.event(ctx, id, attempt, e.Type, e.Data) }) // sessions:
 		if ctx.Err() != nil {
 			break
 		}

@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,12 +22,15 @@ import (
 	dockertypes "github.com/docker/docker/api/types"
 	containertypes "github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
+	"github.com/docker/docker/api/types/mount"
+	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/api"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/sessions"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
 )
@@ -100,7 +105,7 @@ func TestMain(m *testing.M) {
 	_, _ = testDB.Exec(ctx, "INSERT INTO applications(id,name) VALUES('test-app','test app')")
 	sum := sha256.Sum256([]byte(appKey))
 	_, _ = testDB.Exec(ctx, "INSERT INTO app_keys(id,application_id,prefix,key_hash) VALUES('test-key','test-app',$2, $1)", sum[:], appKey[:12])
-	appServer = (&api.Server{Store: s, AdminToken: "", River: producer}).Handler()
+	appServer = (&api.Server{Store: s, AdminToken: "", River: producer, Sessions: sessions.New(testDB, dockerClient)}).Handler()
 	os.Setenv("GW_RUNNER_IMAGE", "gw-fakecli:test")
 	os.Setenv("GW_RUNNER_NETWORK", "none")
 	code := m.Run()
@@ -224,6 +229,74 @@ func taskContainers(t *testing.T, d *client.Client, id string) []dockertypes.Con
 	return cs
 }
 
+func createTestSession(t *testing.T, s seeded) (string, string) {
+	t.Helper()
+	id := fmt.Sprintf("session-%d", time.Now().UnixNano())
+	vol := "gw-ses-" + id
+	if _, err := dockerClient.VolumeCreate(context.Background(), volume.CreateOptions{Name: vol}); err != nil {
+		t.Fatal(err)
+	}
+	volumeCommand(t, []mount.Mount{{Type: mount.TypeVolume, Source: vol, Target: "/state"}}, []string{"sh", "-c", "mkdir -p /state && chown -R 1000:1000 /state"})
+	if _, err := testDB.Exec(context.Background(), `INSERT INTO sessions(id,application_id,profile,engine,volume,last_used_at) VALUES($1,$2,$3,'',$4,now())`, id, s.app, s.profile, vol); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = testDB.Exec(context.Background(), `DELETE FROM sessions WHERE id=$1`, id)
+		_ = dockerClient.VolumeRemove(context.Background(), vol, true)
+	})
+	return id, vol
+}
+
+func submitInSession(t *testing.T, s seeded, sessionID, instructions string) string {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"profile": s.profile, "session_id": sessionID, "input": map[string]any{"instructions": instructions}})
+	req := httptest.NewRequest(http.MethodPost, "/v1/tasks", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	var out map[string]any
+	_ = json.Unmarshal(res.Body.Bytes(), &out)
+	if res.Code != 200 && res.Code != 202 {
+		t.Fatalf("session task submit %d: %v", res.Code, out)
+	}
+	return taskID(t, out)
+}
+
+func volumeCommand(t *testing.T, volumes []mount.Mount, command []string) {
+	t.Helper()
+	cfg := &containertypes.Config{Image: "gw-fakecli:test", Cmd: command, User: "0:0"}
+	host := &containertypes.HostConfig{NetworkMode: "none", Mounts: volumes}
+	c, err := dockerClient.ContainerCreate(context.Background(), cfg, host, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = dockerClient.ContainerStart(context.Background(), c.ID, containertypes.StartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	wait, errs := dockerClient.ContainerWait(context.Background(), c.ID, containertypes.WaitConditionNotRunning)
+	select {
+	case err = <-errs:
+	case status := <-wait:
+		if status.StatusCode != 0 {
+			err = fmt.Errorf("volume helper exited %d", status.StatusCode)
+		}
+	case <-time.After(10 * time.Second):
+		err = fmt.Errorf("volume helper timed out")
+	}
+	if err != nil {
+		logs, _ := dockerClient.ContainerLogs(context.Background(), c.ID, containertypes.LogsOptions{ShowStdout: true, ShowStderr: true})
+		if logs != nil {
+			b, _ := io.ReadAll(logs)
+			t.Logf("volume helper logs: %s", b)
+			logs.Close()
+		}
+	}
+	_ = dockerClient.ContainerRemove(context.Background(), c.ID, containertypes.RemoveOptions{Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestIdempotentTaskSubmitConcurrent(t *testing.T) {
 	s := seed(t, 30)
 	const n = 20
@@ -261,6 +334,232 @@ func TestIdempotentTaskSubmitConcurrent(t *testing.T) {
 	}
 	if taskCount != 1 || jobCount != 1 {
 		t.Fatalf("tasks=%d jobs=%d", taskCount, jobCount)
+	}
+}
+
+func TestSessionPinsAccount(t *testing.T) {
+	s := seed(t, 30, "pin-a", "pin-b")
+	sid, _ := createTestSession(t, s)
+	_, _, _ = startWorker(t)
+	id1 := submitInSession(t, s, sid, "first turn")
+	waitStatus(t, id1, "succeeded", 20*time.Second)
+	var pinned string
+	if err := testDB.QueryRow(context.Background(), `SELECT account_id FROM sessions WHERE id=$1`, sid).Scan(&pinned); err != nil {
+		t.Fatal(err)
+	}
+	id2 := submitInSession(t, s, sid, "second turn")
+	waitStatus(t, id2, "succeeded", 20*time.Second)
+	var used string
+	if err := testDB.QueryRow(context.Background(), `SELECT account_id FROM tasks WHERE id=$1`, id2).Scan(&used); err != nil {
+		t.Fatal(err)
+	}
+	if used != pinned {
+		t.Fatalf("session account changed from %s to %s", pinned, used)
+	}
+}
+
+func TestSessionAccountUnavailable(t *testing.T) {
+	s := seed(t, 30, "offline-a", "offline-b")
+	sid, _ := createTestSession(t, s)
+	_, _, _ = startWorker(t)
+	id1 := submitInSession(t, s, sid, "first turn")
+	waitStatus(t, id1, "succeeded", 20*time.Second)
+	var pinned string
+	_ = testDB.QueryRow(context.Background(), `SELECT account_id FROM sessions WHERE id=$1`, sid).Scan(&pinned)
+	_, _ = testDB.Exec(context.Background(), `UPDATE accounts SET enabled=false WHERE id=$1`, pinned)
+	body, _ := json.Marshal(map[string]any{"profile": s.profile, "session_id": sid, "input": map[string]any{"instructions": "must stay pinned"}})
+	req := httptest.NewRequest(http.MethodPost, "/v1/tasks", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	if res.Code != http.StatusServiceUnavailable || !strings.Contains(res.Body.String(), "session_account_unavailable") {
+		t.Fatalf("unexpected unavailable response %d: %s", res.Code, res.Body.String())
+	}
+}
+
+func TestSessionTurnsSerialised(t *testing.T) {
+	s := seed(t, 30)
+	_, _ = testDB.Exec(context.Background(), `UPDATE accounts SET max_concurrency=1 WHERE id=$1`, s.accounts[0])
+	sid, _ := createTestSession(t, s)
+	_, _, _ = startWorker(t)
+	id1 := submitInSession(t, s, sid, "SLEEP_2 first")
+	id2 := submitInSession(t, s, sid, "second")
+	waitStatus(t, id1, "succeeded", 25*time.Second)
+	waitStatus(t, id2, "succeeded", 25*time.Second)
+	var firstFinished, secondStarted time.Time
+	if err := testDB.QueryRow(context.Background(), `SELECT finished_at FROM tasks WHERE id=$1`, id1).Scan(&firstFinished); err != nil {
+		t.Fatal(err)
+	}
+	if err := testDB.QueryRow(context.Background(), `SELECT started_at FROM tasks WHERE id=$1`, id2).Scan(&secondStarted); err != nil {
+		t.Fatal(err)
+	}
+	if secondStarted.Before(firstFinished) {
+		t.Fatalf("second turn started before first finished: %s < %s", secondStarted, firstFinished)
+	}
+}
+
+func TestResumeUsesCLISessionID(t *testing.T) {
+	s := seed(t, 30)
+	sid, _ := createTestSession(t, s)
+	_, _, _ = startWorker(t)
+	id1 := submitInSession(t, s, sid, "first turn")
+	waitStatus(t, id1, "succeeded", 20*time.Second)
+	var cliID string
+	if err := testDB.QueryRow(context.Background(), `SELECT agent_session_id FROM sessions WHERE id=$1`, sid).Scan(&cliID); err != nil {
+		t.Fatal(err)
+	}
+	if cliID != "fake-thread" {
+		t.Fatalf("CLI session id=%q", cliID)
+	}
+	id2 := submitInSession(t, s, sid, "resume turn")
+	waitStatus(t, id2, "succeeded", 20*time.Second)
+	var raw []byte
+	_ = testDB.QueryRow(context.Background(), `SELECT result FROM tasks WHERE id=$1`, id2).Scan(&raw)
+	if !strings.Contains(string(raw), "resume fake-thread") {
+		t.Fatalf("resume command did not use CLI session id: %s", raw)
+	}
+}
+
+func TestCredentialRefreshCopiedBack(t *testing.T) {
+	s := seed(t, 30)
+	sid, sesVol := createTestSession(t, s)
+	accountVol := ""
+	_ = testDB.QueryRow(context.Background(), `SELECT state_volume FROM accounts WHERE id=$1`, s.accounts[0]).Scan(&accountVol)
+	volumeCommand(t, []mount.Mount{{Type: mount.TypeVolume, Source: accountVol, Target: "/state"}}, []string{"sh", "-c", "chown -R 1000:1000 /state"})
+	volumeCommand(t, []mount.Mount{{Type: mount.TypeVolume, Source: accountVol, Target: "/state"}}, []string{"sh", "-c", "printf credential >/state/auth.json"})
+	_, _, _ = startWorker(t)
+	id := submitInSession(t, s, sid, "refresh creds")
+	waitStatus(t, id, "succeeded", 20*time.Second)
+	volumeCommand(t, []mount.Mount{{Type: mount.TypeVolume, Source: accountVol, Target: "/account", ReadOnly: true}, {Type: mount.TypeVolume, Source: sesVol, Target: "/session", ReadOnly: true}}, []string{"sh", "-c", "cmp /account/auth.json /session/auth.json"})
+}
+
+func TestSessionDeleteRemovesVolume(t *testing.T) {
+	s := seed(t, 30)
+	sid, vol := createTestSession(t, s)
+	svc := sessions.New(testDB, dockerClient)
+	if err := svc.Delete(context.Background(), s.app, sid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dockerClient.VolumeInspect(context.Background(), vol); err == nil {
+		t.Fatal("session volume still exists")
+	}
+}
+
+func TestSessionAPICreateReadDelete(t *testing.T) {
+	s := seed(t, 30)
+	req := httptest.NewRequest(http.MethodPost, "/v1/sessions", strings.NewReader(`{"profile":"`+s.profile+`"}`))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	created := httptest.NewRecorder()
+	appServer.ServeHTTP(created, req)
+	var body map[string]string
+	_ = json.Unmarshal(created.Body.Bytes(), &body)
+	if created.Code != http.StatusCreated || body["id"] == "" {
+		t.Fatalf("create session %d: %s", created.Code, created.Body.String())
+	}
+	get := httptest.NewRequest(http.MethodGet, "/v1/sessions/"+body["id"], nil)
+	get.Header.Set("Authorization", "Bearer "+s.key)
+	read := httptest.NewRecorder()
+	appServer.ServeHTTP(read, get)
+	var detail map[string]any
+	_ = json.Unmarshal(read.Body.Bytes(), &detail)
+	if read.Code != 200 || detail["profile"] != s.profile {
+		t.Fatalf("read session %d: %s", read.Code, read.Body.String())
+	}
+	del := httptest.NewRequest(http.MethodDelete, "/v1/sessions/"+body["id"], nil)
+	del.Header.Set("Authorization", "Bearer "+s.key)
+	removed := httptest.NewRecorder()
+	appServer.ServeHTTP(removed, del)
+	if removed.Code != http.StatusNoContent {
+		t.Fatalf("delete session %d: %s", removed.Code, removed.Body.String())
+	}
+}
+
+func TestSessionVolumeCreatedByWorker(t *testing.T) {
+	s := seed(t, 30)
+	server := (&api.Server{Store: &store.Store{DB: testDB}, River: producer, Tasks: &api.DBSubmitter{DB: testDB, River: producer}, Sessions: sessions.New(testDB, nil)}).Handler()
+	create := httptest.NewRequest(http.MethodPost, "/v1/sessions", strings.NewReader(`{"profile":"`+s.profile+`"}`))
+	create.Header.Set("Authorization", "Bearer "+s.key)
+	created := httptest.NewRecorder()
+	server.ServeHTTP(created, create)
+	var out map[string]string
+	_ = json.Unmarshal(created.Body.Bytes(), &out)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create %d: %s", created.Code, created.Body.String())
+	}
+	var vol string
+	_ = testDB.QueryRow(context.Background(), `SELECT volume FROM sessions WHERE id=$1`, out["id"]).Scan(&vol)
+	if _, err := dockerClient.VolumeInspect(context.Background(), vol); err == nil {
+		t.Fatal("API created the Docker volume instead of the worker")
+	}
+	_, _, _ = startWorker(t)
+	body, _ := json.Marshal(map[string]any{"profile": s.profile, "session_id": out["id"], "input": map[string]any{"instructions": "first turn"}})
+	req := httptest.NewRequest(http.MethodPost, "/v1/tasks", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	taskRes := httptest.NewRecorder()
+	server.ServeHTTP(taskRes, req)
+	var taskOut map[string]any
+	_ = json.Unmarshal(taskRes.Body.Bytes(), &taskOut)
+	id := taskID(t, taskOut)
+	waitStatus(t, id, "succeeded", 20*time.Second)
+	if _, err := dockerClient.VolumeInspect(context.Background(), vol); err != nil {
+		t.Fatalf("worker did not create session volume: %v", err)
+	}
+	del := httptest.NewRequest(http.MethodDelete, "/v1/sessions/"+out["id"], nil)
+	del.Header.Set("Authorization", "Bearer "+s.key)
+	deleted := httptest.NewRecorder()
+	server.ServeHTTP(deleted, del)
+	if deleted.Code != http.StatusAccepted {
+		t.Fatalf("delete status=%d body=%s", deleted.Code, deleted.Body.String())
+	}
+	if _, err := sessions.New(testDB, dockerClient).Cleanup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dockerClient.VolumeInspect(context.Background(), vol); err == nil {
+		t.Fatal("worker cleanup did not remove queued deletion")
+	}
+}
+
+func TestSessionCleanupRemovesExpiredVolume(t *testing.T) {
+	s := seed(t, 30)
+	sid, vol := createTestSession(t, s)
+	_, _ = testDB.Exec(context.Background(), `UPDATE sessions SET last_used_at=now()-interval '2 hours' WHERE id=$1`, sid)
+	svc := sessions.New(testDB, dockerClient)
+	svc.Retention = time.Hour
+	count, err := svc.Cleanup(context.Background())
+	if err != nil || count != 1 {
+		t.Fatalf("cleanup count=%d err=%v", count, err)
+	}
+	if _, err = dockerClient.VolumeInspect(context.Background(), vol); err == nil {
+		t.Fatal("expired session volume still exists")
+	}
+}
+
+func TestSessionDeleteWithoutMaterializedVolume(t *testing.T) {
+	s := seed(t, 30)
+	sid := fmt.Sprintf("unmaterialized-%d", time.Now().UnixNano())
+	vol := "gw-ses-" + sid
+	if _, err := testDB.Exec(context.Background(), `INSERT INTO sessions(id,application_id,profile,engine,volume,last_used_at) VALUES($1,$2,$3,'',$4,now())`, sid, s.app, s.profile, vol); err != nil {
+		t.Fatal(err)
+	}
+	apiSide := sessions.New(testDB, nil)
+	if err := apiSide.Delete(context.Background(), s.app, sid); !errors.Is(err, sessions.ErrDeleteQueued) {
+		t.Fatalf("delete result: %v", err)
+	}
+	if n, err := sessions.New(testDB, dockerClient).Cleanup(context.Background()); err != nil || n != 1 {
+		t.Fatalf("cleanup count=%d err=%v", n, err)
+	}
+}
+
+func TestSessionOtherAppForbidden(t *testing.T) {
+	s := seed(t, 30)
+	sid, _ := createTestSession(t, s)
+	other := seed(t, 30)
+	req := httptest.NewRequest(http.MethodGet, "/v1/sessions/"+sid, nil)
+	req.Header.Set("Authorization", "Bearer "+other.key)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("cross-application session status=%d body=%s", res.Code, res.Body.String())
 	}
 }
 func uniqueID(m map[string]bool) string {

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -62,6 +63,16 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_profile", "unknown profile", nil)
 		return
 	}
+	if e := validateSession(r.Context(), s.Store.DB, appID(r), in.Profile, in.SessionID); errors.Is(e, pgx.ErrNoRows) {
+		fail(w, r, 404, "not_found", "session not found", nil)
+		return
+	} else if errors.Is(e, errSessionUnavailable) {
+		fail(w, r, 503, "session_account_unavailable", "the account pinned to this session is unavailable", nil)
+		return
+	} else if e != nil {
+		internalError(w, r)
+		return
+	} // sessions:
 	body, _ := json.Marshal(in)
 	hash := sha256.Sum256(body)
 	id := randomID()
@@ -120,6 +131,10 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if e = nextSessionOrder(r.Context(), tx, app, in.Profile, in.SessionID, id); e != nil {
+		fail(w, r, 404, "not_found", "session not found", nil)
+		return
+	} // sessions:
 	if s.River == nil {
 		fail(w, r, 503, "queue_unavailable", "task queue is unavailable", nil)
 		return

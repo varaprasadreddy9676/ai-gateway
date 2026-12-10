@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/sessions"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 	webconsole "github.com/varaprasadreddy9676/ai-gateway/web"
 	"net/http"
@@ -24,6 +25,7 @@ type Server struct {
 	Tasks      TaskSubmitter
 	River      *river.Client[pgx.Tx]
 	Logins     *logins.Service
+	Sessions   *sessions.Service
 }
 type envelope struct {
 	Error apiError `json:"error"`
@@ -80,6 +82,9 @@ func (s *Server) Handler() http.Handler {
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(s.appAuth)
 		r.Post("/tasks", s.submitTask)
+		r.Post("/sessions", s.createSession)
+		r.Get("/sessions/{id}", s.getSession)
+		r.Delete("/sessions/{id}", s.deleteSession)
 		r.Get("/tasks/{id}", s.getTask)
 		r.Get("/tasks/{id}/events", s.events)
 		r.Delete("/tasks/{id}", s.cancelTask)

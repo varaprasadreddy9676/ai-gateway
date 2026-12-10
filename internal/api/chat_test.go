@@ -68,6 +68,29 @@ func TestChatCompletionsViaAgent(t *testing.T) {
 	}
 }
 
+func TestChatCompletionForwardsSessionID(t *testing.T) {
+	fake := &fakeTaskSubmitter{task: Task{Status: "succeeded", Text: "continued"}}
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"chat-fast","messages":[{"role":"user","content":"continue"}]}`))
+	r.Header.Set("X-Session-Id", "session-header")
+	r = r.WithContext(context.WithValue(r.Context(), appContextKey{}, "app-1"))
+	w := httptest.NewRecorder()
+	(&Server{Tasks: fake}).chatCompletions(w, r)
+	if fake.input.SessionID != "session-header" {
+		t.Fatalf("session id=%q", fake.input.SessionID)
+	}
+}
+
+func TestChatCompletionUsesUserAsSessionID(t *testing.T) {
+	fake := &fakeTaskSubmitter{task: Task{Status: "succeeded", Text: "continued"}}
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"chat-fast","user":"session-user","messages":[{"role":"user","content":"continue"}]}`))
+	r = r.WithContext(context.WithValue(r.Context(), appContextKey{}, "app-1"))
+	w := httptest.NewRecorder()
+	(&Server{Tasks: fake}).chatCompletions(w, r)
+	if fake.input.SessionID != "session-user" {
+		t.Fatalf("session id=%q", fake.input.SessionID)
+	}
+}
+
 func TestErrorEnvelope(t *testing.T) {
 	s := &Server{}
 	w := httptest.NewRecorder()

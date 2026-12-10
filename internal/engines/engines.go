@@ -21,6 +21,7 @@ type Event struct {
 }
 type Result struct {
 	Text         string `json:"text"`
+	SessionID    string `json:"session_id,omitempty"`
 	Structured   any    `json:"structured,omitempty"`
 	InputTokens  int64  `json:"input_tokens,omitempty"`
 	OutputTokens int64  `json:"output_tokens,omitempty"`
@@ -71,8 +72,12 @@ func (Agy) Env(_ Spec, a Account) map[string]string { return map[string]string{"
 func (Codex) Resume(s Spec, id string) []string {
 	return append([]string{"codex", "exec", "resume", id, "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-m", s.Model}, "-")
 }
-func (ClaudeCode) Resume(_ Spec, id string) []string { return []string{"claude", "--resume", id} }
-func (Agy) Resume(_ Spec, id string) []string        { return []string{"agy", "--resume", id} }
+func (ClaudeCode) Resume(s Spec, id string) []string {
+	return []string{"claude", "-p", "--resume", id, "--", s.Instructions}
+}
+func (Agy) Resume(s Spec, id string) []string {
+	return []string{"agy", "--conversation", id, "-p", s.Instructions, "--output-format", "stream-json"}
+}
 
 func parseLines(raw []byte, fn func(map[string]any)) error {
 	sc := bufio.NewScanner(bytes.NewReader(raw))
@@ -101,6 +106,9 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 		switch engine {
 		case "codex":
 			typ := textAt(m["type"])
+			if typ == "thread.started" {
+				out.SessionID = textAt(m["thread_id"])
+			}
 			if typ == "item.completed" {
 				item, _ := m["item"].(map[string]any)
 				if item["type"] == "agent_message" {
@@ -120,6 +128,9 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 			}
 		case "claude_code":
 			typ := textAt(m["type"])
+			if typ == "system" && textAt(m["subtype"]) == "init" {
+				out.SessionID = textAt(m["session_id"])
+			}
 			if typ == "assistant" {
 				msg, _ := m["message"].(map[string]any)
 				for _, c := range anySlice(msg["content"]) {
@@ -141,6 +152,12 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 				emit(Event{"usage", u})
 			}
 		case "agy":
+			if out.SessionID == "" {
+				out.SessionID = textAt(m["session_id"])
+				if out.SessionID == "" {
+					out.SessionID = textAt(m["conversation_id"])
+				}
+			}
 			if textAt(m["type"]) == "result" || m["is_final"] == true {
 				out.Text = textAt(m["result"])
 				if out.Text == "" {
