@@ -15,6 +15,14 @@ type Spec struct {
 	Speed        string
 	OutputSchema string
 	Instructions string
+	Policy       Policy
+}
+
+// Policy is an optional execution policy for CLI agents. Sandbox applies to Codex; AllowedTools
+// applies to Claude Code. An empty policy keeps the previous defaults.
+type Policy struct {
+	Sandbox      string   `json:"sandbox,omitempty"`
+	AllowedTools []string `json:"allowed_tools,omitempty"`
 }
 type Account struct{ StateVolume string }
 type Event struct {
@@ -53,8 +61,22 @@ func IsModel(engine string) bool {
 func (Codex) Engine() string      { return "codex" }
 func (ClaudeCode) Engine() string { return "claude_code" }
 func (Agy) Engine() string        { return "agy" }
+func codexSandbox(p Policy) string {
+	if p.Sandbox != "" {
+		return p.Sandbox
+	}
+	return "danger-full-access"
+}
+
+func claudeTools(p Policy) string {
+	if len(p.AllowedTools) > 0 {
+		return strings.Join(p.AllowedTools, ",")
+	}
+	return "Read,Glob,Grep"
+}
+
 func (Codex) Command(s Spec) []string {
-	a := []string{"codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "danger-full-access", "-c", `approval_policy="never"`, "-m", s.Model}
+	a := []string{"codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", codexSandbox(s.Policy), "-c", `approval_policy="never"`, "-m", s.Model}
 	if s.Effort != "" {
 		a = append(a, "-c", fmt.Sprintf(`model_reasoning_effort=%q`, s.Effort))
 	}
@@ -67,7 +89,7 @@ func (Codex) Command(s Spec) []string {
 	return append(a, "-")
 }
 func (ClaudeCode) Command(s Spec) []string {
-	a := []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--model", s.Model, "--allowedTools", "Read,Glob,Grep"}
+	a := []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--model", s.Model, "--allowedTools", claudeTools(s.Policy)}
 	if s.Effort != "" {
 		a = append(a, "--effort", s.Effort)
 	}
@@ -100,7 +122,7 @@ func (Agy) Env(_ Spec, a Account) map[string]string { return map[string]string{"
 // Resume continues a CLI conversation with the same safety flags and output format as a first turn.
 // `codex exec resume` has no --sandbox flag, so the sandbox mode is passed as a config override.
 func (Codex) Resume(s Spec, id string) []string {
-	a := []string{"codex", "exec", "resume", "--json", "--skip-git-repo-check", "-c", `sandbox_mode="danger-full-access"`, "-c", `approval_policy="never"`, "-m", s.Model}
+	a := []string{"codex", "exec", "resume", "--json", "--skip-git-repo-check", "-c", fmt.Sprintf(`sandbox_mode=%q`, codexSandbox(s.Policy)), "-c", `approval_policy="never"`, "-m", s.Model}
 	if s.Effort != "" {
 		a = append(a, "-c", fmt.Sprintf(`model_reasoning_effort=%q`, s.Effort))
 	}
@@ -113,7 +135,7 @@ func (Codex) Resume(s Spec, id string) []string {
 	return append(a, id, "-")
 }
 func (ClaudeCode) Resume(s Spec, id string) []string {
-	a := []string{"claude", "-p", "--resume", id, "--output-format", "stream-json", "--verbose", "--model", s.Model, "--allowedTools", "Read,Glob,Grep"}
+	a := []string{"claude", "-p", "--resume", id, "--output-format", "stream-json", "--verbose", "--model", s.Model, "--allowedTools", claudeTools(s.Policy)}
 	if s.Effort != "" {
 		a = append(a, "--effort", s.Effort)
 	}

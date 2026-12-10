@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,7 +17,6 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/admission"
 	filedata "github.com/varaprasadreddy9676/ai-gateway/internal/files"
-	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
 )
 
@@ -46,47 +44,13 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_task", "profile and input.instructions are required", nil)
 		return
 	}
-	if in.Input.WorkspaceWrite && in.Input.Workspace == "" {
-		fail(w, r, 400, "invalid_task", "workspace_write requires input.workspace", nil)
+	if status, typ, message := s.validateWorkspaceRequest(r, appID(r), workspaceRequest{
+		Workspace: in.Input.Workspace,
+		Write:     in.Input.WorkspaceWrite,
+		Copy:      in.Input.WorkspaceCopy,
+	}, "invalid_task"); status != 0 {
+		fail(w, r, status, typ, message, nil)
 		return
-	}
-	if in.Input.WorkspaceCopy && in.Input.Workspace == "" {
-		fail(w, r, 400, "invalid_task", "workspace_copy requires input.workspace", nil)
-		return
-	}
-	if in.Input.WorkspaceCopy && in.Input.WorkspaceWrite {
-		fail(w, r, 400, "invalid_task", "workspace_copy and workspace_write are mutually exclusive", nil)
-		return
-	}
-	if in.Input.Workspace != "" {
-		readRoot := strings.TrimSpace(os.Getenv("GW_WORKSPACE_ROOT"))
-		writeRoot := strings.TrimSpace(os.Getenv("GW_WORKSPACE_RW_ROOT"))
-		var allowRead, allowWrite bool
-		err := s.Store.DB.QueryRow(r.Context(), `SELECT allow_workspaces, allow_workspace_writes FROM applications WHERE id=$1`, appID(r)).Scan(&allowRead, &allowWrite)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			internalError(w, r)
-			return
-		}
-		if (readRoot == "" && writeRoot == "") || !allowRead {
-			fail(w, r, 403, "workspace_not_allowed", "workspace mounts are not allowed", nil)
-			return
-		}
-		if in.Input.WorkspaceWrite && (writeRoot == "" || !allowWrite) {
-			fail(w, r, 403, "workspace_write_not_allowed", "writable workspace mounts are not allowed", nil)
-			return
-		}
-		if in.Input.WorkspaceCopy && !allowWrite {
-			fail(w, r, 403, "workspace_write_not_allowed", "workspace copy mode requires allow_workspace_writes", nil)
-			return
-		}
-		if _, err = runner.ResolveWorkspaceFor(readRoot, writeRoot, in.Input.Workspace, in.Input.WorkspaceWrite); err != nil {
-			if errors.Is(err, runner.ErrWorkspaceNotAllowed) {
-				fail(w, r, 403, "workspace_not_allowed", "workspace mounts are not allowed", nil)
-			} else {
-				fail(w, r, 400, "invalid_workspace", "invalid workspace path", nil)
-			}
-			return
-		}
 	}
 	total := 0
 	fileNames := map[string]bool{}
@@ -200,6 +164,35 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		if e != pgx.ErrNoRows {
 			fail(w, r, 500, "internal", "idempotency lookup failed", nil)
 			return
+		}
+	}
+	if in.SessionID != "" {
+		var sessionWorkspace string
+		var sessionWrite, sessionCopy bool
+		e = tx.QueryRow(r.Context(), `SELECT COALESCE(workspace,''), workspace_writable, workspace_copy FROM sessions WHERE id=$1 FOR UPDATE`, in.SessionID).
+			Scan(&sessionWorkspace, &sessionWrite, &sessionCopy)
+		if e != nil {
+			fail(w, r, 500, "internal", "session lookup failed", nil)
+			return
+		}
+		if in.Input.Workspace == "" && sessionWorkspace != "" {
+			// Record the inherited workspace on the task so traces and responses show what ran.
+			in.Input.Workspace = sessionWorkspace
+			in.Input.WorkspaceWrite = sessionWrite
+			in.Input.WorkspaceCopy = sessionCopy
+		}
+		if in.Input.Workspace != "" {
+			if sessionWorkspace == "" {
+				// Pin the session's working directory on its first turn.
+				if _, e = tx.Exec(r.Context(), `UPDATE sessions SET workspace=$2, workspace_writable=$3, workspace_copy=$4 WHERE id=$1`,
+					in.SessionID, in.Input.Workspace, in.Input.WorkspaceWrite, in.Input.WorkspaceCopy); e != nil {
+					fail(w, r, 500, "internal", "session workspace could not be stored", nil)
+					return
+				}
+			} else if sessionWorkspace != in.Input.Workspace || sessionWrite != in.Input.WorkspaceWrite || sessionCopy != in.Input.WorkspaceCopy {
+				fail(w, r, 400, "workspace_session_mismatch", "workspace must match the session's workspace", nil)
+				return
+			}
 		}
 	}
 	priority, e := admission.Admit(r.Context(), tx, app)

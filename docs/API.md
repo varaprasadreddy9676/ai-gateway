@@ -114,11 +114,13 @@ Sessions keep multi-turn CLI agent conversations on the same pinned engine, acco
 
 | Method | Path | Description | Success Status |
 |---|---|---|---|
-| `POST` | `/v1/sessions` | Create a session for a `profile` | `201 Created` (`{"id": "..."}`) |
-| `GET` | `/v1/sessions/{id}` | Inspect session state (`engine`, `account_id`, `agent_session_id`, timestamps) | `200 OK` |
+| `POST` | `/v1/sessions` | Create a session for a `profile`, optionally pinning a `workspace` | `201 Created` (`{"id": "..."}`) |
+| `GET` | `/v1/sessions/{id}` | Inspect session state (`engine`, `account_id`, `agent_session_id`, `workspace`, timestamps) | `200 OK` |
 | `DELETE` | `/v1/sessions/{id}` | Queue volume cleanup (`202`) or delete immediately (`204`) | `202 Accepted` or `204 No Content` |
 
+- **Create body:** `profile` is required. `workspace`, `workspace_write` and `workspace_copy` pin the working directory the conversation runs over, with the same rules and permissions as a task's `input.workspace` (`allow_workspaces`, plus `allow_workspace_writes` for write/copy; `workspace_copy` and `workspace_write` are mutually exclusive).
 - **Running turns:** Pass `session_id` to `POST /v1/tasks` (with the same `profile`), or pass `X-Session-Id` / `user` to `POST /v1/chat/completions` when targeting an agent profile. The first turn pins `engine`, `account_id`, and `agent_session_id`.
+- **Workspace inheritance:** a task with a session but no `input.workspace` uses the session's workspace, and stores the effective workspace on the task (visible in task traces). A task may supply the workspace on the first turn, which pins it to the session. Later turns that name a different workspace fail with `400 workspace_session_mismatch`; omit the field to inherit.
 - **Deletion:** In the standard `gw serve` process (which has no Docker socket), `DELETE /v1/sessions/{id}` marks the session for removal and returns `202 Accepted` with `{"status": "deleting"}` while the worker cleans up the volume on its 5-second loop. Returns `404 not_found` if missing, owned by another application, or busy with active tasks.
 - **Retention:** Idle sessions expire after `GW_SESSION_RETENTION` (default `168h` / 7 days).
 
@@ -349,6 +351,21 @@ curl -fsS -X PUT http://localhost:8080/admin/v1/applications/APP_ID/webhook \
 | `PUT` | `/admin/v1/profiles/{id}` | Replace a profile and its `targets` | `200 OK` |
 | `DELETE` | `/admin/v1/profiles/{id}` | Delete a profile | `204 No Content` |
 
+A profile can carry an optional agent execution policy, making it an agent preset as well as a routing preset:
+
+| Field | Values | Effect |
+| --- | --- | --- |
+| `policy.sandbox` | `""`, `read-only`, `workspace-write`, `danger-full-access` | Codex sandbox mode. Empty keeps the default `danger-full-access` inside the task container. |
+| `policy.allowed_tools` | array of tool names, at most 32 | Claude Code `--allowedTools`. Empty keeps the default `Read,Glob,Grep`. |
+
+The policy is validated on save (unknown fields are rejected) and forwarded to the CLI agent. An update that omits `policy` keeps the stored one. The container remains the isolation boundary either way. Example:
+
+```json
+{"name":"review-safe","kind":"agent","timeout_s":900,
+ "policy":{"sandbox":"read-only","allowed_tools":["Read","Glob","Grep"]},
+ "targets":[{"engine":"codex","model":"gpt-5-codex"}]}
+```
+
 Each profile target can set `effort`, `speed` (`standard` or `fast`), and `allow_custom_model` (Claude Code only). When a catalog exists for an engine, profiles are checked against its models, supported efforts, and speed tiers. Successful sign-in triggers a catalog refresh; catalogs are also refreshed daily and on request. Failed refreshes preserve the last successful catalog and expose the error through the account models endpoint.
 
 ### Usage, Requests, Tasks, Activity & Overview
@@ -402,7 +419,7 @@ Every HTTP response includes an `X-Request-ID` header (32 hex characters). JSON 
 
 Common error statuses and types:
 
-- `400`: `invalid_request` (malformed JSON or unknown fields via `DisallowUnknownFields`), `invalid_task`, `invalid_wait`, `invalid_profile`, `invalid_session`, `invalid_account`, `invalid_application`, `invalid_credentials`, `invalid_accounts`, `invalid_filter`, `invalid_multipart`, `invalid_file`, `duplicate_file_name`, `missing_files`, `invalid_workspace`, `invalid_webhook`, `unsupported_capability`.
+- `400`: `invalid_request` (malformed JSON or unknown fields via `DisallowUnknownFields`), `invalid_task`, `invalid_wait`, `invalid_profile`, `invalid_session`, `invalid_account`, `invalid_application`, `invalid_credentials`, `invalid_accounts`, `invalid_filter`, `invalid_multipart`, `invalid_file`, `duplicate_file_name`, `missing_files`, `invalid_workspace`, `workspace_session_mismatch`, `invalid_webhook`, `unsupported_capability`.
 - `401`: `unauthorized`.
 - `403`: `workspace_not_allowed`, `workspace_write_not_allowed`.
 - `404`: `not_found` (missing resource, wrong owning application, or router 404).

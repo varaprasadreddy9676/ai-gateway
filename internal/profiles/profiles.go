@@ -1,12 +1,15 @@
 package profiles
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
+	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
 
@@ -64,6 +67,11 @@ func Save(ctx context.Context, s *store.Store, p store.Profile, create bool) err
 	if !json.Valid(p.Defaults) {
 		return invalid("defaults must be valid JSON")
 	}
+	policy, err := ParsePolicy(p.Policy)
+	if err != nil {
+		return invalid("policy: %s", err)
+	}
+	p.Policy = mustPolicyJSON(policy)
 	return s.SaveProfile(ctx, p, create)
 }
 
@@ -89,4 +97,52 @@ func validCapability(v string) bool {
 }
 func Usable(ctx context.Context, s *store.Store, app string) ([]string, error) {
 	return s.ListUsableProfiles(ctx, app)
+}
+
+// ParsePolicy validates and normalizes an agent execution policy. Unknown fields are rejected so
+// a typo cannot silently leave the default (wider) behavior in place.
+func ParsePolicy(raw json.RawMessage) (engines.Policy, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return engines.Policy{}, nil
+	}
+	var policy engines.Policy
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&policy); err != nil {
+		return engines.Policy{}, fmt.Errorf("invalid policy: %s", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return engines.Policy{}, errors.New("invalid policy: trailing data")
+	}
+	switch policy.Sandbox {
+	case "", "read-only", "workspace-write", "danger-full-access":
+	default:
+		return engines.Policy{}, errors.New("sandbox must be read-only, workspace-write, or danger-full-access")
+	}
+	if len(policy.AllowedTools) > 32 {
+		return engines.Policy{}, errors.New("allowed_tools may list at most 32 tools")
+	}
+	tools := make([]string, 0, len(policy.AllowedTools))
+	seen := map[string]bool{}
+	for _, tool := range policy.AllowedTools {
+		tool = strings.TrimSpace(tool)
+		if tool == "" || len(tool) > 64 {
+			return engines.Policy{}, errors.New("allowed_tools entries must be 1-64 characters")
+		}
+		if seen[tool] {
+			continue
+		}
+		seen[tool] = true
+		tools = append(tools, tool)
+	}
+	policy.AllowedTools = tools
+	return policy, nil
+}
+
+func mustPolicyJSON(policy engines.Policy) json.RawMessage {
+	encoded, err := json.Marshal(policy)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return encoded
 }

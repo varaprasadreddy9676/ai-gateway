@@ -51,6 +51,23 @@ task directory; a crashed worker can leave it under `GW_RUNNER_TMP_DIR` until cl
 copy mode over writable mounts for any application you do not fully trust. The rest of the
 container remains read-only, capability-free and non-root.
 
+## Agent execution policy
+
+A profile may carry a `policy` (`sandbox`, `allowed_tools`) that is forwarded to the CLI agent.
+It changes what the agent may do **inside** the task container; the container remains the
+isolation boundary:
+
+- `sandbox` selects Codex's own sandbox mode (`read-only`, `workspace-write`,
+  `danger-full-access`). The default stays `danger-full-access` because the container is the
+  boundary; narrower modes are useful to reduce accidental writes in the task workspace, and
+  `read-only` will make agents that need to write fail.
+- `allowed_tools` replaces Claude Code's default `Read,Glob,Grep`. Widening it (for example
+  `Bash`, `Edit`, `Write`) gives the model more power inside the container; only do that for
+  profiles and applications you trust.
+- Approval prompts are never interactive: execution is unattended, so the approval policy stays
+  `never`. The policy cannot escape the container, mount additional host paths, or widen the
+  network; workspace mounts remain governed by `allow_workspaces`/`allow_workspace_writes`.
+
 ## Webhooks
 
 Webhook targets are administrator-configured, so the operator is trusted; the gateway still

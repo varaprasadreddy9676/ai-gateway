@@ -7,24 +7,27 @@ import (
 
 // AdminSession is the administrator view of a CLI conversation session.
 type AdminSession struct {
-	ID              string     `json:"id"`
-	ApplicationID   string     `json:"application_id"`
-	Application     string     `json:"application"`
-	Profile         string     `json:"profile"`
-	Engine          string     `json:"engine"`
-	AccountID       *string    `json:"account_id,omitempty"`
-	Account         *string    `json:"account,omitempty"`
-	AgentSessionID  *string    `json:"agent_session_id,omitempty"`
-	BusyTaskID      *string    `json:"busy_task_id,omitempty"`
-	DeleteRequested bool       `json:"delete_requested"`
-	CreatedAt       time.Time  `json:"created_at"`
-	LastUsedAt      *time.Time `json:"last_used_at,omitempty"`
+	ID                string     `json:"id"`
+	ApplicationID     string     `json:"application_id"`
+	Application       string     `json:"application"`
+	Profile           string     `json:"profile"`
+	Engine            string     `json:"engine"`
+	AccountID         *string    `json:"account_id,omitempty"`
+	Account           *string    `json:"account,omitempty"`
+	AgentSessionID    *string    `json:"agent_session_id,omitempty"`
+	Workspace         string     `json:"workspace,omitempty"`
+	WorkspaceWritable bool       `json:"workspace_writable,omitempty"`
+	WorkspaceCopy     bool       `json:"workspace_copy,omitempty"`
+	BusyTaskID        *string    `json:"busy_task_id,omitempty"`
+	DeleteRequested   bool       `json:"delete_requested"`
+	CreatedAt         time.Time  `json:"created_at"`
+	LastUsedAt        *time.Time `json:"last_used_at,omitempty"`
 }
 
 // AdminSessions lists sessions across applications, newest activity first.
 func (s *Store) AdminSessions(ctx context.Context, application string, limit, offset int) ([]AdminSession, error) {
 	rows, err := s.DB.Query(ctx, `SELECT s.id, COALESCE(s.application_id,''), COALESCE(a.name,''), s.profile, s.engine,
-			s.account_id, ac.name, s.agent_session_id, s.busy_task_id, s.delete_requested, s.created_at, s.last_used_at
+			s.account_id, ac.name, s.agent_session_id, COALESCE(s.workspace,''), s.workspace_writable, s.workspace_copy, s.busy_task_id, s.delete_requested, s.created_at, s.last_used_at
 		FROM sessions s
 		LEFT JOIN applications a ON a.id = s.application_id
 		LEFT JOIN accounts ac ON ac.id = s.account_id
@@ -39,7 +42,7 @@ func (s *Store) AdminSessions(ctx context.Context, application string, limit, of
 	for rows.Next() {
 		var v AdminSession
 		if err := rows.Scan(&v.ID, &v.ApplicationID, &v.Application, &v.Profile, &v.Engine,
-			&v.AccountID, &v.Account, &v.AgentSessionID, &v.BusyTaskID, &v.DeleteRequested, &v.CreatedAt, &v.LastUsedAt); err != nil {
+			&v.AccountID, &v.Account, &v.AgentSessionID, &v.Workspace, &v.WorkspaceWritable, &v.WorkspaceCopy, &v.BusyTaskID, &v.DeleteRequested, &v.CreatedAt, &v.LastUsedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, v)

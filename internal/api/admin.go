@@ -236,6 +236,14 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.ID = chi.URLParam(r, "id")
+	// An omitted policy keeps the stored one, so an older client cannot silently widen the
+	// agent's execution policy back to the defaults.
+	if p.Policy == nil {
+		var existing []byte
+		if err := s.Store.DB.QueryRow(r.Context(), `SELECT policy FROM profiles WHERE id=$1`, p.ID).Scan(&existing); err == nil {
+			p.Policy = existing
+		}
+	}
 	if err := profiles.Save(r.Context(), s.Store, p, false); err != nil {
 		profileError(w, r, err)
 		return
@@ -248,6 +256,7 @@ func decodeProfile(w http.ResponseWriter, r *http.Request) (store.Profile, bool)
 		Kind       string          `json:"kind"`
 		Capability string          `json:"capability"`
 		Defaults   json.RawMessage `json:"defaults"`
+		Policy     json.RawMessage `json:"policy"`
 		Timeout    int             `json:"timeout_s"`
 		Targets    []store.Target  `json:"targets"`
 	}
@@ -260,11 +269,12 @@ func decodeProfile(w http.ResponseWriter, r *http.Request) (store.Profile, bool)
 	if len(in.Defaults) == 0 {
 		in.Defaults = json.RawMessage(`{}`)
 	}
+
 	if in.Capability != "" && (len(in.Capability) > 80 || strings.TrimSpace(in.Capability) != in.Capability) {
 		fail(w, r, 400, "invalid_profile", "invalid capability", nil)
 		return store.Profile{}, false
 	}
-	return store.Profile{Name: strings.TrimSpace(in.Name), Kind: in.Kind, Capability: optionalString(in.Capability), Defaults: in.Defaults, TimeoutS: in.Timeout, Targets: in.Targets}, true
+	return store.Profile{Name: strings.TrimSpace(in.Name), Kind: in.Kind, Capability: optionalString(in.Capability), Defaults: in.Defaults, Policy: in.Policy, TimeoutS: in.Timeout, Targets: in.Targets}, true
 }
 func profileError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, profiles.ErrInvalid) {

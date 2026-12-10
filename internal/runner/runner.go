@@ -38,6 +38,7 @@ type Request struct {
 	Workspace                  string
 	WorkspaceWritable          bool
 	WorkspaceCopy              bool
+	Policy                     engines.Policy
 	Files                      []File
 	OutputSchema               json.RawMessage
 	StateVolume                string
@@ -195,7 +196,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	if err != nil {
 		return result, err
 	}
-	spec := engines.Spec{Model: req.Model, Effort: req.Effort, Speed: req.Speed, Instructions: req.Instructions}
+	spec := engines.Spec{Model: req.Model, Effort: req.Effort, Speed: req.Speed, Instructions: req.Instructions, Policy: req.Policy}
 	if len(req.OutputSchema) > 0 {
 		schemaPath := filepath.Join(filesDir, ".gw-output-schema.json")
 		if err = os.WriteFile(schemaPath, req.OutputSchema, 0644); err != nil {
