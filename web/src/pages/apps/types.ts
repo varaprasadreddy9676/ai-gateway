@@ -18,6 +18,7 @@ export interface ParsedAppDetails {
   keys: AdminAppKeyRecord[]
   requestVolume7d?: Usage
   lastActivity: string | null
+  budgetSpentUsd?: number
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -43,6 +44,8 @@ export function parseAppDetails(raw: unknown): ParsedAppDetails {
   const volumeObj = (asRecord(root.request_volume_7d) ?? asRecord(root.request_volume)) as
     | Usage
     | undefined
+  const budgetSpentUsd =
+    typeof root.budget_spent_usd === 'number' ? root.budget_spent_usd : undefined
 
   const lastActivity = typeof root.last_activity === 'string' ? root.last_activity : null
 
@@ -52,5 +55,6 @@ export function parseAppDetails(raw: unknown): ParsedAppDetails {
     keys: keysRaw as AdminAppKeyRecord[],
     requestVolume7d: volumeObj,
     lastActivity,
+    budgetSpentUsd,
   }
 }

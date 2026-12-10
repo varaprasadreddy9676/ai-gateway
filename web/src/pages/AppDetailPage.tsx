@@ -185,7 +185,9 @@ export function AppDetailPage() {
             />
           )}
 
-          {tab === 'settings' && <AppSettingsTab app={app} api={api} />}
+          {tab === 'settings' && (
+            <AppSettingsTab app={app} api={api} budgetSpentUsd={parsed?.budgetSpentUsd} />
+          )}
         </div>
       )}
     </>

@@ -8,6 +8,8 @@ export type Application = {
   allow_workspace_writes?: boolean
   max_inflight?: number
   priority?: number
+  budget_usd?: number
+  budget_alert_pct?: number
   webhook_url?: string | null
   webhook_secret_set?: boolean
 }

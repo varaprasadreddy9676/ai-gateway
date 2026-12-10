@@ -25,15 +25,18 @@ const PRIORITY_OPTIONS = [
 export interface AppSettingsTabProps {
   app: Application
   api: Api
+  budgetSpentUsd?: number
 }
 
-export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
+export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [name, setName] = useState(app.name)
   const [group, setGroup] = useState(app.group_name ?? '')
   const [maxInflight, setMaxInflight] = useState(String(app.max_inflight ?? 0))
   const [priority, setPriority] = useState(String(app.priority ?? 2))
+  const [budget, setBudget] = useState(String(app.budget_usd ?? 0))
+  const [budgetAlert, setBudgetAlert] = useState(String(app.budget_alert_pct ?? 80))
   const [error, setError] = useState<unknown>(null)
   const [webhookUrl, setWebhookUrl] = useState(app.webhook_url ?? '')
   const [webhookSecret, setWebhookSecret] = useState('')
@@ -44,7 +47,9 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
     setGroup(app.group_name ?? '')
     setMaxInflight(String(app.max_inflight ?? 0))
     setPriority(String(app.priority ?? 2))
-  }, [app.id, app.name, app.group_name, app.max_inflight, app.priority])
+    setBudget(String(app.budget_usd ?? 0))
+    setBudgetAlert(String(app.budget_alert_pct ?? 80))
+  }, [app.id, app.name, app.group_name, app.max_inflight, app.priority, app.budget_usd, app.budget_alert_pct])
 
   useEffect(() => {
     setWebhookUrl(app.webhook_url ?? '')
@@ -58,12 +63,19 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
   const inflightValid = maxInflight.trim() !== '' && Number.isInteger(inflight) && inflight >= 0
   const storedInflight = app.max_inflight ?? 0
   const storedPriority = app.priority ?? 2
+  const budgetValue = Number(budget)
+  const budgetValid = budget.trim() !== '' && Number.isFinite(budgetValue) && budgetValue >= 0
+  const alertValue = Number(budgetAlert)
+  const alertValid =
+    budgetAlert.trim() !== '' && Number.isInteger(alertValue) && alertValue >= 1 && alertValue <= 100
   const isDirty =
     trimmedName !== app.name ||
     trimmedGroup !== (app.group_name ?? '') ||
     inflight !== storedInflight ||
-    Number(priority) !== storedPriority
-  const canSave = trimmedName.length > 0 && inflightValid && isDirty
+    Number(priority) !== storedPriority ||
+    budgetValue !== (app.budget_usd ?? 0) ||
+    alertValue !== (app.budget_alert_pct ?? 80)
+  const canSave = trimmedName.length > 0 && inflightValid && budgetValid && alertValid && isDirty
 
   const updateMutation = useMutation({
     mutationFn: (payload: {
@@ -72,6 +84,8 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
       disabled: boolean
       max_inflight?: number
       priority?: number
+      budget_usd?: number
+      budget_alert_pct?: number
     }) =>
       api.request<Application>(`/admin/v1/applications/${encodeURIComponent(app.id)}`, {
         method: 'PUT',
@@ -119,6 +133,8 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
       disabled: app.disabled,
       max_inflight: inflight,
       priority: Number(priority),
+      budget_usd: budgetValue,
+      budget_alert_pct: alertValue,
     })
   }
 
@@ -241,6 +257,45 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
                 value={priority}
                 onChange={setPriority}
                 options={PRIORITY_OPTIONS}
+              />
+            </Field>
+          </div>
+          <div className="g-form-row">
+            <Field
+              label="Monthly budget (USD)"
+              htmlFor="settings-budget"
+              hint={
+                budgetValid && budgetSpentUsd !== undefined
+                  ? `Spent this month: $${budgetSpentUsd.toFixed(2)} · 0 disables the budget`
+                  : '0 disables the budget'
+              }
+              error={budgetValid ? undefined : 'Enter 0 or more'}
+            >
+              <TextInput
+                id="settings-budget"
+                type="number"
+                min={0}
+                step="0.01"
+                value={budget}
+                invalid={!budgetValid}
+                onChange={(e) => setBudget(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Budget alert threshold (%)"
+              htmlFor="settings-budget-alert"
+              hint="One budget.alert webhook per month at this percentage"
+              error={alertValid ? undefined : 'Between 1 and 100'}
+            >
+              <TextInput
+                id="settings-budget-alert"
+                type="number"
+                min={1}
+                max={100}
+                step={1}
+                value={budgetAlert}
+                invalid={!alertValid}
+                onChange={(e) => setBudgetAlert(e.target.value)}
               />
             </Field>
           </div>
