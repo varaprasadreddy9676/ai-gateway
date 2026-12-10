@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          cache: true
+      - name: Build test images
+        run: |
+          docker build -t gw-fakecli:test test/fakecli
+          docker build -t gw-fakelogin:test test/fakelogin
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+
+  web:
+    name: Web
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck --if-present
+      - name: Vitest
+        run: npm run test --if-present
+      - name: Build
+        run: npm run build --if-present
+
+  e2e:
+    name: End-to-end
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run E2E
+        run: |
+          master_key_file=$(mktemp)
+          trap 'rm -f "$master_key_file"' EXIT
+          openssl rand -base64 32 > "$master_key_file"
+          chmod 644 "$master_key_file"
+          COMPOSE_PROJECT_NAME=gw-ci \
+          COMPOSE_FILE="$GITHUB_WORKSPACE/deploy/compose/compose.yaml:$GITHUB_WORKSPACE/scripts/compose.ci-local.yaml" \
+          GW_CI_MASTER_KEY_FILE="$master_key_file" \
+          GW_E2E_URL=http://127.0.0.1:18180 \
+            scripts/e2e.sh
+
+  security:
+    name: Security and licenses
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Check Go and web dependencies
+        run: scripts/security.sh

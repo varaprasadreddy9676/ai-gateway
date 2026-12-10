@@ -1,0 +1,7 @@
+services:
+  gw:
+    environment:
+      GW_MASTER_KEY_FILE: /run/secrets/master_key
+    volumes:
+      - "${GW_CI_MASTER_KEY_FILE:?GW_CI_MASTER_KEY_FILE must be set}:/run/secrets/master_key:ro"
+    ports: !override ["127.0.0.1:18180:8080"]
