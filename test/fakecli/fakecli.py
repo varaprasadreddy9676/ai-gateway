@@ -27,6 +27,10 @@ if "WRITE_WORKSPACE" in prompt:
         prompt += f" WORKSPACE_WRITE=err:{exc.errno}"
 if "FAIL_AUTH" in prompt and os.environ.get("FAKECLI_AUTH_FAILURE", "1") != "0":
     print("authentication expired", file=sys.stderr); sys.exit(42)
+if "FAIL_RATE" in prompt and os.environ.get("FAKECLI_AUTH_FAILURE", "1") != "0":
+    print("429 Too Many Requests", file=sys.stderr); sys.exit(1)
+if "FAIL_MODEL" in prompt:
+    print("the model is not supported for this account", file=sys.stderr); sys.exit(1)
 if "SLEEP_" in prompt:
     try: time.sleep(int(prompt.split("SLEEP_",1)[1].split()[0]))
     except Exception: time.sleep(600)

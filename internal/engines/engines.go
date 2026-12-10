@@ -239,6 +239,13 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 			case "result":
 				r, _ := m["result"].(map[string]any)
 				if status := textAt(r["status"]); status != "" && status != "SUCCESS" {
+					failure = textAt(r["error"])
+					if failure == "" {
+						failure = textAt(r["message"])
+					}
+					if failure == "" {
+						failure = status
+					}
 					emit(Event{"error", r})
 					return
 				}
@@ -268,10 +275,10 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 		}
 	})
 	if err == nil && failure != "" && strings.TrimSpace(out.Text) == "" {
-		err = fmt.Errorf("%s reported: %s", engine, failure)
+		err = NewFailure(engine, failure)
 	}
 	if err == nil && strings.TrimSpace(out.Text) == "" {
-		err = fmt.Errorf("%s output contained no final result", engine)
+		err = &Failure{Engine: engine, Kind: FailureEngine, Message: "output contained no final result"}
 	}
 	return
 }

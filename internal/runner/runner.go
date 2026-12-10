@@ -262,7 +262,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 			waitErr = errors.New(status.Error.Message)
 		}
 		if status.StatusCode != 0 {
-			waitErr = fmt.Errorf("CLI exited %d: %s", status.StatusCode, stderr.String())
+			waitErr = engines.NewFailure(req.Engine, fmt.Sprintf("CLI exited %d: %s", status.StatusCode, stderr.String()))
 		}
 	case <-runCtx.Done():
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -292,9 +292,11 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		parsed.Text += "\n[stdout truncated; showing the last captured bytes]"
 	}
 	if waitErr != nil {
-		if parseErr != nil && strings.TrimSpace(stderr.String()) == "" {
-			// Some CLIs (Codex) report the reason only in their JSON output.
-			waitErr = fmt.Errorf("%w%v", waitErr, parseErr)
+		// Some CLIs (Codex) report the reason only in their JSON output, and it is more precise
+		// than stderr. Keep the classified failure so the worker can decide on fallback.
+		var failure *engines.Failure
+		if parseErr != nil && errors.As(parseErr, &failure) && failure.Kind != engines.FailureUnknown && failure.Kind != engines.FailureEngine {
+			return result, failure
 		}
 		return result, waitErr
 	}

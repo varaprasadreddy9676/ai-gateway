@@ -347,15 +347,19 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		}
 		finalErr = runErr
 		state := "failed"
+		kind := engines.KindOf(runErr)
 		if errors.Is(runErr, runner.ErrTimeout) {
 			status = "timed_out"
 			state = "timed_out"
-		} else if isAccountFailure(runErr) {
+			kind = engines.FailureTimeout
+		} else if kind == engines.FailureAuth || kind == engines.FailureRateLimited {
+			// Only account faults cool the account down and try the next candidate; a bad
+			// model name or an invalid request would fail identically everywhere.
 			state = "account_failure"
 			_ = router.RecordFailure(ctx, w.db, accountID, 0)
 		}
 		candidates = append(candidates, attemptInfo{accountID, engine, model, state})
-		_ = w.event(ctx, id, attempt, "attempt_failed", map[string]any{"account_id": accountID, "error": runErr.Error()})
+		_ = w.event(ctx, id, attempt, "attempt_failed", map[string]any{"account_id": accountID, "error": runErr.Error(), "kind": string(kind)})
 		if state != "account_failure" || len(tried) > 5 {
 			break
 		}
@@ -507,10 +511,6 @@ func nullJSON(e error) any {
 	}
 	b, _ := json.Marshal(map[string]string{"message": logins.Redact(e.Error())})
 	return b
-}
-func isAccountFailure(e error) bool {
-	s := strings.ToLower(e.Error())
-	return strings.Contains(s, "auth") || strings.Contains(s, "expired") || strings.Contains(s, "unauthorized") || strings.Contains(s, "login")
 }
 func int64From(v any, d int64) int64 {
 	switch x := v.(type) {

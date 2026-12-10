@@ -86,7 +86,7 @@ Tasks run instructions against a named routing profile, either asynchronously or
 
 - **Admission:** an application's `max_inflight` caps queued plus running tasks. At the cap, submission returns `429 rate_limited` with `Retry-After`; idempotent replays still return their existing task.
 - **Idempotency:** Passing `Idempotency-Key` scopes deduplication to `(application_id, idempotency_key)`. Reusing the same key with an identical body returns the existing task (`200 OK`, or `202 Accepted` if `?wait=` expires while still active). Reusing the key with a different body returns `409 idempotency_conflict`.
-- **Events (`GET /v1/tasks/{id}/events`):** Streams `queued`, `attempt_started`, `delta`, `message`, `usage`, `attempt_failed`, `requeued`, `result`, `failed`, `timed_out`, and `cancelled` events until the client disconnects.
+- **Events (`GET /v1/tasks/{id}/events`):** Streams `queued`, `attempt_started`, `delta`, `message`, `usage`, `attempt_failed`, `requeued`, `result`, `failed`, `timed_out`, and `cancelled` events until the client disconnects. `attempt_failed` carries `error` and a classified `kind`: `auth`, `rate_limited`, `timeout`, `invalid_request`, `engine`, or `unknown`. Only `auth` and `rate_limited` cool the account down and try the next candidate.
 - `result.files` lists `{ "name", "size" }` items written under `/out`; `GET /v1/tasks/{id}/artifacts` returns stored artifact metadata, and each artifact can be downloaded through `GET /v1/files/{id}/content`.
 
 ```sh
