@@ -110,7 +110,10 @@ func main() {
 			log.Fatal(err)
 		}
 		defer client.Stop(context.Background())
-		ticker := time.NewTicker(60 * time.Second)
+		if err = worker.RecoverStuckTasks(ctx); err != nil {
+			log.Printf("task recovery at start-up: %v", err)
+		}
+		ticker := time.NewTicker(tasks.RecoveryInterval)
 		defer ticker.Stop()
 		sessionTicker := time.NewTicker(5 * time.Second)
 		defer sessionTicker.Stop()
@@ -120,6 +123,9 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if err = worker.RecoverStuckTasks(ctx); err != nil {
+					log.Printf("task recovery: %v", err)
+				}
 				if err = tasks.RemoveOrphans(ctx, s.DB, runnerClient); err != nil {
 					log.Printf("runner cleanup: %v", err)
 				}

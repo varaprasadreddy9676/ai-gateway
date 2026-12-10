@@ -26,7 +26,17 @@ Two complete runs were performed on 2026-12-10. Each scenario creates its own ap
 
 Run durations were 232 s and 279 s. The cooldown recovery scenario accounts for about 62 s per run. “Blocked” means the test could not reach its fault-injection point because its setup threshold was not met; it is not a successful scenario result.
 
-## Found bugs
+## Fixed (10 December 2026)
+
+All scenarios R1–R9 passed in two consecutive full runs after these fixes:
+
+- **Stuck tasks after a worker or PostgreSQL restart (R1, R8).** The worker re-queues any running task whose heartbeat is older than 30 s, at start-up and every 15 s, in the same transaction as a new queue job. It fails the task as `worker_lost` once its 3 attempts are used. The attempt number is bumped only by the next claim, which fences off the old worker. Heartbeat and status checks tolerate database outages instead of cancelling.
+- **Concurrency cap exceeded (R3).** A task is claimed in a transaction that locks the account row, counts the account's running tasks, and only then marks the task running. Only `queued` tasks can be claimed.
+- **Tasks failing instead of waiting (found while fixing R3; broke R5 and R7).** When every allowed account is merely busy or cooling down, the job is snoozed for 2 s (up to the task's timeout) instead of failing with `no_eligible_account`.
+- **One task at a time per account (found while fixing R5 and R7).** The session code held a per-account advisory lock for the whole run. The lock now covers only the copying of sign-in files in and out. Each run gets its own copy of the account's CLI state: the session's volume, or a throwaway volume for one-off tasks.
+- **Flaky orphan cleanup.** A container that's already gone counts as cleaned up.
+
+## Previously found bugs (all fixed above)
 
 - **Worker restart leaves an active task stuck.** R1 reproduced in both complete runs: after `docker kill` on the project’s worker and a Compose restart, the task was still `running` after 75 seconds. An earlier R9 check also observed the associated exited task container left behind. The scenario test is retained as a failing regression test.
 - **Per-account concurrency can exceed its configured cap.** R3 reproduced in both complete runs. During 500 ms sampling of active task containers, one account had 3 running containers while `max_concurrency` was 2. The scenario test is retained as a failing regression test.

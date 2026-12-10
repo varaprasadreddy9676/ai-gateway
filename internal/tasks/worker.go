@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/docker/docker/errdefs"
 	"os"
 	"strconv"
 	"strings"
@@ -42,6 +43,7 @@ type Worker struct {
 	db     *pgxpool.Pool
 	runner *runner.Runner
 	active sync.Map
+	client *river.Client[pgx.Tx]
 }
 
 func NewWorker(db *pgxpool.Pool, r *runner.Runner) *Worker { return &Worker{db: db, runner: r} }
@@ -53,8 +55,82 @@ func NewProducer(db *pgxpool.Pool) (*river.Client[pgx.Tx], error) {
 func (w *Worker) Client() (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &riverWorker{service: w})
-	return river.NewClient(riverpgxv5.New(w.db), &river.Config{Queues: map[string]river.QueueConfig{"tasks": {MaxWorkers: 4}}, Workers: workers})
+	c, err := river.NewClient(riverpgxv5.New(w.db), &river.Config{Queues: map[string]river.QueueConfig{"tasks": {MaxWorkers: 4}}, Workers: workers, JobTimeout: 24 * time.Hour, RescueStuckJobsAfter: 25 * time.Hour})
+	if err == nil {
+		w.client = c
+	}
+	return c, err
 }
+
+const (
+	HeartbeatInterval = 10 * time.Second
+	StaleTaskAfter    = 3 * HeartbeatInterval
+	RecoveryInterval  = 15 * time.Second
+	maxTaskAttempts   = 3
+)
+
+// RecoverStuckTasks puts back in the queue any running task whose worker stopped sending heartbeats
+// (worker crash, restart, or lost database connection), or fails it once its attempts are used up.
+// The attempt number is left alone: the next claim increments it, which fences off the old worker,
+// whose writes all require status='running' and the old attempt number.
+func (w *Worker) RecoverStuckTasks(ctx context.Context) error {
+	if w.client == nil {
+		return errors.New("task worker client is not initialized")
+	}
+	tx, err := w.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `SELECT id, attempt FROM tasks
+		WHERE status = 'running' AND heartbeat_at < now() - make_interval(secs => $1)
+		ORDER BY heartbeat_at FOR UPDATE SKIP LOCKED`, StaleTaskAfter.Seconds())
+	if err != nil {
+		return err
+	}
+	type stale struct {
+		id      string
+		attempt int
+	}
+	var found []stale
+	for rows.Next() {
+		var t stale
+		if err = rows.Scan(&t.id, &t.attempt); err != nil {
+			rows.Close()
+			return err
+		}
+		found = append(found, t)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, t := range found {
+		if t.attempt < maxTaskAttempts {
+			if _, err = tx.Exec(ctx, `UPDATE tasks SET status = 'queued', heartbeat_at = NULL
+				WHERE id = $1 AND status = 'running' AND attempt = $2`, t.id, t.attempt); err != nil {
+				return err
+			}
+			if _, err = w.client.InsertTx(ctx, tx, Args{TaskID: t.id}, &river.InsertOpts{Queue: "tasks"}); err != nil {
+				return err
+			}
+			if _, err = tx.Exec(ctx, `INSERT INTO task_events(task_id, type, data) VALUES ($1, 'requeued', '{"reason":"worker_lost"}')`, t.id); err != nil {
+				return err
+			}
+			continue
+		}
+		data, _ := json.Marshal(map[string]string{"type": "worker_lost", "message": "The worker stopped while running this task, and no attempts are left."})
+		if _, err = tx.Exec(ctx, `UPDATE tasks SET status = 'failed', error = $3, heartbeat_at = NULL, finished_at = now()
+			WHERE id = $1 AND status = 'running' AND attempt = $2`, t.id, t.attempt, data); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO task_events(task_id, type, data) VALUES ($1, 'failed', $2)`, t.id, data); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
 func MigrateRiver(ctx context.Context, db *pgxpool.Pool) error {
 	m, err := rivermigrate.New(riverpgxv5.New(db), nil)
 	if err != nil {
@@ -107,8 +183,12 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			return nil
 		} // sessions:
 		if errors.Is(err, router.ErrNoEligibleAccount) {
+			// Accounts that are only busy or cooling down will free up: wait for them, within the task's timeout.
+			if onlyTemporarySkips(skips) && w.queuedFor(parent, id) < time.Duration(timeout)*time.Second {
+				return river.JobSnooze(2 * time.Second)
+			}
 			raw, _ := json.Marshal(skips)
-			data, _ := json.Marshal(map[string]string{"message": fmt.Sprintf("no eligible account: %s", raw)})
+			data, _ := json.Marshal(map[string]string{"type": "no_eligible_account", "message": fmt.Sprintf("no eligible account: %s", raw)})
 			tag, _ := w.db.Exec(parent, `UPDATE tasks SET status='failed',error=$3,finished_at=now() WHERE id=$1 AND attempt=$2 AND status IN ('queued','running')`, id, previousAttempt, data)
 			if tag.RowsAffected() > 0 {
 				chain, _ := json.Marshal([]attemptInfo{})
@@ -118,9 +198,31 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		}
 		return err
 	}
-	err = w.db.QueryRow(parent, `UPDATE tasks SET attempt=attempt+1,status='running',account_id=$2,engine=$3,heartbeat_at=now(),started_at=COALESCE(started_at,now()) WHERE id=$1 AND attempt=$4 AND status IN ('queued','running') RETURNING attempt`, id, candidate.AccountID, candidate.Engine, previousAttempt).Scan(&attempt)
-	if err != nil {
-		return nil
+	// Recheck and reserve account capacity while holding the account row lock.
+	// The router's count remains useful for ordering, but cannot enforce the cap.
+	for tries := 0; ; tries++ {
+		attempt, err = w.claimTask(parent, id, previousAttempt, candidate)
+		if err == nil {
+			break
+		}
+		if errors.Is(err, errTaskNotClaimable) {
+			return nil // another worker took it, or it was cancelled
+		}
+		if !errors.Is(err, errAccountAtCapacity) {
+			return err
+		}
+		if sessionID(parent, w.db, id) != "" || tries >= 20 {
+			return river.JobSnooze(time.Second)
+		}
+		triedCandidate := map[string]bool{candidate.AccountID: true}
+		candidate, skips, err = router.Select(parent, w.db, app, profile, triedCandidate)
+		if err != nil {
+			if errors.Is(err, router.ErrNoEligibleAccount) {
+				return river.JobSnooze(time.Second)
+			}
+			return err
+		}
+		_ = skips
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -271,7 +373,7 @@ func (w *Worker) finishTask(ctx context.Context, id string, attempt int, status 
 }
 
 func (w *Worker) maintain(ctx context.Context, id string, attempt int, cancel context.CancelFunc) {
-	heartbeat := time.NewTicker(10 * time.Second)
+	heartbeat := time.NewTicker(HeartbeatInterval)
 	poll := time.NewTicker(500 * time.Millisecond)
 	defer heartbeat.Stop()
 	defer poll.Stop()
@@ -281,14 +383,20 @@ func (w *Worker) maintain(ctx context.Context, id string, attempt int, cancel co
 			return
 		case <-heartbeat.C:
 			tag, e := w.db.Exec(ctx, "UPDATE tasks SET heartbeat_at=now() WHERE id=$1 AND attempt=$2 AND status='running'", id, attempt)
-			if e != nil || tag.RowsAffected() == 0 {
+			if e != nil {
+				continue
+			}
+			if tag.RowsAffected() == 0 {
 				cancel()
 				return
 			}
 		case <-poll.C:
 			var state string
 			e := w.db.QueryRow(ctx, "SELECT status FROM tasks WHERE id=$1 AND attempt=$2", id, attempt).Scan(&state)
-			if e != nil || state != "running" {
+			if e != nil {
+				continue
+			}
+			if state != "running" {
 				cancel()
 				return
 			}
@@ -364,11 +472,61 @@ func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, r *runner.Runner) erro
 		}
 		if !running {
 			if err = r.Docker.ContainerRemove(ctx, c.ID, containertypes.RemoveOptions{Force: true}); err != nil {
-				return err
+				if !isContainerGone(err) {
+					return err
+				}
 			}
 		}
 	}
 	return nil
+}
+
+var (
+	errAccountAtCapacity = errors.New("account at concurrency capacity")
+	errTaskNotClaimable  = errors.New("task is not queued any more")
+)
+
+// claimTask atomically takes a queued task for an account. The account row is locked while running
+// tasks are counted, so two workers can never both take the last free slot (reliability test R3).
+func (w *Worker) claimTask(ctx context.Context, id string, previous int, c router.Candidate) (int, error) {
+	tx, err := w.db.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	var max int
+	if err = tx.QueryRow(ctx, `SELECT max_concurrency FROM accounts WHERE id = $1 FOR UPDATE`, c.AccountID).Scan(&max); err != nil {
+		return 0, err
+	}
+	var busy int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE account_id = $1 AND status = 'running'`, c.AccountID).Scan(&busy); err != nil {
+		return 0, err
+	}
+	if busy >= max {
+		return 0, errAccountAtCapacity
+	}
+	var attempt int
+	err = tx.QueryRow(ctx, `UPDATE tasks SET attempt = attempt + 1, status = 'running', account_id = $2, engine = $3,
+			heartbeat_at = now(), started_at = COALESCE(started_at, now())
+		WHERE id = $1 AND attempt = $4 AND status = 'queued' RETURNING attempt`,
+		id, c.AccountID, c.Engine, previous).Scan(&attempt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, errTaskNotClaimable
+	}
+	if err != nil {
+		return 0, err
+	}
+	return attempt, tx.Commit(ctx)
+}
+
+func sessionID(ctx context.Context, db *pgxpool.Pool, id string) string {
+	var sid string
+	_ = db.QueryRow(ctx, `SELECT COALESCE(session_id,'') FROM tasks WHERE id=$1`, id).Scan(&sid)
+	return sid
+}
+
+func isContainerGone(err error) bool {
+	return errdefs.IsNotFound(err) || strings.Contains(strings.ToLower(err.Error()), "no such container")
 }
 
 func envOr(key, fallback string) string {
@@ -376,4 +534,26 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// onlyTemporarySkips reports whether every allowed account was skipped for a reason that clears on its own.
+func onlyTemporarySkips(skips []router.Skip) bool {
+	if len(skips) == 0 {
+		return false
+	}
+	for _, sk := range skips {
+		if sk.Reason != "at_capacity" && sk.Reason != "cooldown" {
+			return false
+		}
+	}
+	return true
+}
+
+// queuedFor is how long the task has existed; a task waits for capacity no longer than its timeout.
+func (w *Worker) queuedFor(ctx context.Context, id string) time.Duration {
+	var created time.Time
+	if err := w.db.QueryRow(ctx, `SELECT created_at FROM tasks WHERE id = $1`, id).Scan(&created); err != nil {
+		return 0
+	}
+	return time.Since(created)
 }
