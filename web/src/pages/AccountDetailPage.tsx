@@ -25,7 +25,6 @@ import {
   ErrorCard,
   PageHeader,
   ProviderMark,
-  Skeleton,
   SkeletonList,
   StatusPill,
 } from '../components'
