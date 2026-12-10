@@ -10,7 +10,8 @@ const profileRows = [{ id:'prof-chat',name:'chat-fast',kind:'chat',capability:'c
 const apps = [{id:'app-demo',name:'Console demo',disabled:false}]
 const requests = { data:[{id:12,profile:'chat-fast',kind:'chat',engine:'codex',model:'gpt-5-codex',started_at:'2026-12-10T09:15:00Z',duration_ms:830,status:'succeeded',input_tokens:22,output_tokens:41}],limit:8,offset:0 }
 const usage = {requests:12,failures:1,input_tokens:340,output_tokens:912,duration_ms:23000}
-const adminTask = {id:'task-admin-1',application:'Console demo',application_id:'app-demo',profile:'chat-fast',engine:'codex',account:'Personal Codex',account_id:'acct-codex',status:'running',attempt:1,created_at:'2026-12-10T09:00:00Z',started_at:'2026-12-10T09:00:01Z',duration_ms:4000,events:[{type:'started',timestamp:'2026-12-10T09:00:01Z',detail:{route:'primary'}}],attempts:[{status:'running',engine:'codex',account_id:'acct-codex'}]}
+const adminTask = {id:'task-admin-1',application:'Console demo',application_id:'app-demo',profile:'chat-fast',engine:'codex',account:'Personal Codex',account_id:'acct-codex',status:'running',attempt:1,created_at:'2026-12-10T09:00:00Z',started_at:'2026-12-10T09:00:01Z',duration_ms:4000}
+const adminTaskDetails = {task:adminTask,events:[{id:1,type:'attempt_started',created_at:'2026-12-10T09:00:01Z',data:{route:'primary'}}],events_limit:100,events_offset:0,result_summary:null,artifacts:[],attempts:[{status:'running',engine:'codex',account_id:'acct-codex'}]}
 
 async function mockApi(page:Page) {
   let loginPoll=0
@@ -33,12 +34,13 @@ async function mockApi(page:Page) {
   const keys:{id:string;prefix:string;created_at:string;last_used_at?:string;revoked?:boolean}[]=[]
   await page.route('**/admin/v1/applications/app-demo/keys',async route=>{if(route.request().method()==='POST'){keys.push({id:'key-1',prefix:'gwk_demo',created_at:'2026-12-10T09:00:00Z'});await route.fulfill({status:201,json:{id:'key-1',prefix:'gwk_demo',key:'gwk_demo_once'}});return}await route.fulfill({json:keys})})
   await page.route('**/admin/v1/applications/*/keys',async route=>{if(route.request().method()==='POST'){await route.fulfill({status:201,json:{id:'key-2',prefix:'gwk_demo',key:'gwk_demo_once'}});return}await route.fulfill({json:keys})})
-  await page.route('**/admin/v1/applications/app-demo/details',route=>route.fulfill({json:{application:{id:'app-demo',name:'Console demo',disabled:false},allowed_accounts:[{id:'acct-codex',name:'Personal Codex'}],keys,request_volume:12,last_activity:'2026-12-10T09:15:00Z'}}))
-  await page.route('**/admin/v1/accounts/acct-codex/details',route=>route.fulfill({json:{account:accountRows[0],assigned_applications:[{id:'app-demo',name:'Console demo'}],recent_requests:requests.data,active_tasks:[],login_expires_at:null,last_health_check:'2026-12-10T09:00:00Z',engine_version:'1.2.3'}}))
+  await page.route('**/admin/v1/applications/app-demo/details',route=>route.fulfill({json:{application:{id:'app-demo',name:'Console demo',disabled:false},allowed_accounts:[{id:'acct-codex',name:'Personal Codex'}],keys,request_volume_7d:usage,last_activity:'2026-12-10T09:15:00Z'}}))
+  await page.route('**/admin/v1/accounts/acct-codex/details',route=>route.fulfill({json:{account:accountRows[0],applications:[{id:'app-demo',name:'Console demo',disabled:false}],recent_requests:requests.data,active_tasks:[],login_expires_at:null,last_health_check:'2026-12-10T09:00:00Z',engine_version:'1.2.3'}}))
   await page.route('**/admin/v1/overview*',route=>route.fulfill({json:{requests:12,failures:1,success_rate:91.7,active_tasks:1,queued_tasks:2,connected_accounts:1,issues:[]}}))
   await page.route('**/admin/v1/activity/series*',route=>route.fulfill({json:{data:[{bucket:'2026-12-09T00:00:00Z',requests:4,failures:0,tokens:30},{bucket:'2026-12-10T00:00:00Z',requests:8,failures:1,tokens:50}]}}))
   await page.route('**/admin/v1/tasks?*',route=>route.fulfill({json:{data:[adminTask],limit:50,offset:0}}))
-  await page.route('**/admin/v1/tasks/task-admin-1',async route=>{if(route.request().method()==='POST'){await route.fulfill({status:204,body:''});return}await route.fulfill({json:adminTask})})
+  await page.route('**/admin/v1/tasks/task-admin-1/cancel',route=>route.fulfill({json:{task:{...adminTask,status:'cancelled'}}}))
+  await page.route('**/admin/v1/tasks/task-admin-1',route=>route.fulfill({json:adminTaskDetails}))
   await page.route('**/admin/v1/usage*',route=>route.fulfill({json:usage}))
   await page.route('**/admin/v1/requests*',route=>route.fulfill({json:requests}))
   await page.route('**/admin/v1/system',route=>route.fulfill({status:404,json:{error:{type:'not_found',message:'route not found',request_id:'e2e-404'}}}))
@@ -67,7 +69,8 @@ test('Playground streams chat output with the selected profile',async({page})=>{
 test('captures representative screens in light and dark themes',async({page})=>{
   await mkdir(root,{recursive:true})
   const screens=[['overview','/console/'],['accounts','/console/accounts'],['account-detail','/console/accounts/acct-codex'],['profiles','/console/profiles'],['playground','/console/playground'],['services','/console/services'],['applications','/console/applications'],['activity','/console/activity'],['usage','/console/usage'],['settings','/console/settings'],['setup','/console/setup']] as const
-  for(const theme of ['light','dark']) for(const [name,url] of screens){ await mockApi(page); await page.addInitScript(t=>localStorage.setItem('gateway.theme',t),theme); await page.goto(url); await expect(page.getByRole('heading',{level:1}).first()).toBeVisible(); if(name==='services') await expect(page.getByText('System status is unavailable')).toBeVisible(); else await page.waitForTimeout(250); await page.screenshot({path:path.join(root,`${name}-${theme}.png`),fullPage:true}) }
+ await mockApi(page); await page.goto('/console/')
+ for(const theme of ['light','dark']) for(const [name,url] of screens){ await page.evaluate(t=>localStorage.setItem('gateway.theme',t),theme); await page.goto(url); await expect(page.getByRole('heading',{level:1}).first()).toBeVisible(); if(name==='services') await expect(page.getByText('System status is unavailable')).toBeVisible(); else await page.waitForTimeout(250); await page.screenshot({path:path.join(root,`${name}-${theme}.png`),fullPage:true}) }
 })
 
 test('Applications key creation reveals the full key once',async({page})=>{
