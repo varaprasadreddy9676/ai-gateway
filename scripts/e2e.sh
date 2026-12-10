@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+"$root/scripts/init-admin-token.sh"
+cd "$root/deploy/compose"
+cleanup() { docker compose down -v; }
+trap cleanup EXIT INT TERM
+docker compose up -d --build --wait
+admin_token=$(cat ./admin-token)
+base=${GW_E2E_URL:-http://127.0.0.1:8080}
+admin() { curl --fail-with-body -sS -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' "$@"; }
+
+account=$(admin -X POST "$base/admin/v1/accounts" -d '{"name":"e2e-codex","engine":"codex","auth_method":"subscription"}')
+account_id=$(printf '%s' "$account" | jq -r .id)
+app=$(admin -X POST "$base/admin/v1/applications" -d '{"name":"e2e-app"}')
+app_id=$(printf '%s' "$app" | jq -r .id)
+key_result=$(admin -X POST "$base/admin/v1/applications/$app_id/keys" -d '{}')
+key=$(printf '%s' "$key_result" | jq -r .key)
+admin -X PUT "$base/admin/v1/applications/$app_id/accounts" -d "[\"$account_id\"]" >/dev/null
+admin -X POST "$base/admin/v1/profiles" -d '{"name":"e2e-chat","kind":"agent","capability":"chat","targets":[{"engine":"codex","model":"fake"}]}' >/dev/null
+task=$(curl --fail-with-body -sS -H "Authorization: Bearer $key" -H 'Content-Type: application/json' -d '{"profile":"e2e-chat","input":{"instructions":"say e2e-ok"}}' "$base/v1/tasks?wait=120")
+printf '%s' "$task" | jq -e '(.status == "succeeded") or (.result != null)' >/dev/null
+chat=$(curl --fail-with-body -sS -H "Authorization: Bearer $key" -H 'Content-Type: application/json' -d '{"model":"e2e-chat","messages":[{"role":"user","content":"say e2e-ok"}]}' "$base/v1/chat/completions")
+printf '%s' "$chat" | jq -e '.choices[0].message.content | length > 0' >/dev/null
+printf 'e2e passed\n'

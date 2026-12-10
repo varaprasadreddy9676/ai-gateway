@@ -1,0 +1,251 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"testing"
+	"time"
+
+	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
+)
+
+var apiTestStore *store.Store
+var apiTestContainer string
+
+func TestMain(m *testing.M) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		os.Exit(m.Run())
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		os.Exit(m.Run())
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	_ = listener.Close()
+	output, err := exec.Command("docker", "run", "-d", "--rm", "-e", "POSTGRES_PASSWORD=gw", "-e", "POSTGRES_USER=gw", "-e", "POSTGRES_DB=gw", "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), "postgres:17").Output()
+	if err != nil {
+		os.Exit(m.Run())
+	}
+	apiTestContainer = string(bytes.TrimSpace(output))
+	dsn := fmt.Sprintf("postgres://gw:gw@127.0.0.1:%d/gw?sslmode=disable", port)
+	for i := 0; i < 60; i++ {
+		apiTestStore, err = store.Open(context.Background(), dsn)
+		if err == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if apiTestStore != nil {
+		_ = apiTestStore.Migrate(context.Background())
+	}
+	code := m.Run()
+	if apiTestStore != nil {
+		apiTestStore.Close()
+	}
+	if apiTestContainer != "" {
+		_ = exec.Command("docker", "rm", "-f", apiTestContainer).Run()
+	}
+	os.Exit(code)
+}
+
+func testServer(t *testing.T) (*httptest.Server, string) {
+	t.Helper()
+	if apiTestStore == nil {
+		t.Skip("PostgreSQL via Docker is unavailable")
+	}
+	if _, err := apiTestStore.DB.Exec(context.Background(), `TRUNCATE requests, sessions, task_events, tasks, profile_targets, profiles, application_accounts, app_keys, applications, accounts CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	tokenPath := t.TempDir() + "/admin-token"
+	if err := os.WriteFile(tokenPath, []byte("test-admin-secret\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer((&Server{Store: apiTestStore, AdminToken: tokenPath}).Handler())
+	t.Cleanup(ts.Close)
+	return ts, "test-admin-secret"
+}
+func requestJSON(t *testing.T, method, url, token string, body any) (int, map[string]any) {
+	t.Helper()
+	var data *bytes.Reader
+	if body == nil {
+		data = bytes.NewReader(nil)
+	} else {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, url, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+func requestArray(t *testing.T, url, token string) (int, []any) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out []any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, out
+}
+func TestAdminAPIRoundTrip(t *testing.T) {
+	ts, admin := testServer(t)
+	base := ts.URL
+	status, account := requestJSON(t, "POST", base+"/admin/v1/accounts", admin, map[string]any{"name": "admin-roundtrip-" + randomID(), "engine": "codex", "auth_method": "subscription"})
+	if status != 201 {
+		t.Fatalf("account create status=%d body=%v", status, account)
+	}
+	status, app := requestJSON(t, "POST", base+"/admin/v1/applications", admin, map[string]any{"name": "admin-roundtrip-" + randomID()})
+	if status != 201 {
+		t.Fatalf("app create: %d %v", status, app)
+	}
+	appID := app["id"].(string)
+	accountID := account["id"].(string)
+	status, updatedAccount := requestJSON(t, "PUT", base+"/admin/v1/accounts/"+accountID, admin, map[string]any{"name": "account-updated", "engine": "codex", "auth_method": "subscription"})
+	if status != 200 || updatedAccount["name"] != "account-updated" {
+		t.Fatalf("account update: %d %v", status, updatedAccount)
+	}
+	status, updatedApp := requestJSON(t, "PUT", base+"/admin/v1/applications/"+appID, admin, map[string]any{"name": "application-updated"})
+	if status != 200 || updatedApp["name"] != "application-updated" {
+		t.Fatalf("application update: %d %v", status, updatedApp)
+	}
+	status, key := requestJSON(t, "POST", base+"/admin/v1/applications/"+appID+"/keys", admin, map[string]any{})
+	if status != 201 || key["key"] == nil {
+		t.Fatalf("key create: %d %v", status, key)
+	}
+	status, _ = requestJSON(t, "PUT", base+"/admin/v1/applications/"+appID+"/accounts", admin, []string{accountID})
+	if status != 200 {
+		t.Fatalf("allow accounts status=%d", status)
+	}
+	status, profile := requestJSON(t, "POST", base+"/admin/v1/profiles", admin, map[string]any{"name": "admin-roundtrip-" + randomID(), "kind": "agent", "capability": "chat", "targets": []any{map[string]any{"engine": "codex", "model": "m"}}})
+	if status != 201 {
+		t.Fatalf("profile create: %d %v", status, profile)
+	}
+	profileID := profile["id"].(string)
+	status, listed := requestArray(t, base+"/admin/v1/profiles", admin)
+	if status != 200 || len(listed) != 1 {
+		t.Fatalf("profile list status=%d body=%v", status, listed)
+	}
+	status, updatedProfile := requestJSON(t, "PUT", base+"/admin/v1/profiles/"+profileID, admin, map[string]any{"name": "profile-updated-" + randomID(), "kind": "agent", "capability": "chat", "targets": []any{map[string]any{"engine": "codex", "model": "m"}}})
+	if status != 200 || updatedProfile["id"] != profileID {
+		t.Fatalf("profile update status=%d body=%v", status, updatedProfile)
+	}
+	status, _ = requestJSON(t, "DELETE", base+"/admin/v1/profiles/"+profileID, admin, nil)
+	if status != 204 {
+		t.Fatalf("profile delete status=%d", status)
+	}
+}
+func TestAppKeyAuth(t *testing.T) {
+	ts, admin := testServer(t)
+	base := ts.URL
+	if status, _ := requestJSON(t, "GET", base+"/v1/models", "", nil); status != 401 {
+		t.Fatalf("missing key status=%d", status)
+	}
+	_, app := requestJSON(t, "POST", base+"/admin/v1/applications", admin, map[string]any{"name": "key-auth-" + randomID()})
+	appID := app["id"].(string)
+	_, keyResult := requestJSON(t, "POST", base+"/admin/v1/applications/"+appID+"/keys", admin, map[string]any{})
+	key := keyResult["key"].(string)
+	if status, _ := requestJSON(t, "GET", base+"/v1/models", "gwk_wrong", nil); status != 401 {
+		t.Fatalf("wrong key status=%d", status)
+	}
+	if status, _ := requestJSON(t, "GET", base+"/v1/models", key, nil); status != 200 {
+		t.Fatalf("valid key status=%d", status)
+	}
+	var lastUsed *time.Time
+	if err := apiTestStore.DB.QueryRow(context.Background(), `SELECT last_used_at FROM app_keys WHERE id=$1`, keyResult["id"].(string)).Scan(&lastUsed); err != nil || lastUsed == nil {
+		t.Fatalf("last_used_at=%v err=%v", lastUsed, err)
+	}
+	if status, _ := requestJSON(t, "DELETE", base+"/admin/v1/keys/"+keyResult["id"].(string), admin, nil); status != 204 {
+		t.Fatalf("revoke status=%d", status)
+	}
+	if status, _ := requestJSON(t, "GET", base+"/v1/models", key, nil); status != 401 {
+		t.Fatalf("revoked key status=%d", status)
+	}
+}
+func TestModelsListsOnlyUsableProfiles(t *testing.T) {
+	ts, admin := testServer(t)
+	base := ts.URL
+	_, account := requestJSON(t, "POST", base+"/admin/v1/accounts", admin, map[string]any{"name": "model-account-" + randomID(), "engine": "codex", "auth_method": "subscription"})
+	accountID := account["id"].(string)
+	_, app := requestJSON(t, "POST", base+"/admin/v1/applications", admin, map[string]any{"name": "model-app-" + randomID()})
+	appID := app["id"].(string)
+	_, keyResult := requestJSON(t, "POST", base+"/admin/v1/applications/"+appID+"/keys", admin, map[string]any{})
+	key := keyResult["key"].(string)
+	_, _ = requestJSON(t, "PUT", base+"/admin/v1/applications/"+appID+"/accounts", admin, []string{accountID})
+	usable := "usable-" + randomID()
+	blocked := "blocked-" + randomID()
+	for _, p := range []struct{ name, engine string }{{usable, "codex"}, {blocked, "agy"}} {
+		status, out := requestJSON(t, "POST", base+"/admin/v1/profiles", admin, map[string]any{"name": p.name, "kind": "agent", "targets": []any{map[string]any{"engine": p.engine, "model": "m"}}})
+		if status != 201 {
+			t.Fatalf("profile create %d %v", status, out)
+		}
+	}
+	status, out := requestJSON(t, "GET", base+"/v1/models", key, nil)
+	if status != 200 {
+		t.Fatalf("models %d %v", status, out)
+	}
+	items := out["data"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["id"] != usable {
+		t.Fatalf("models returned %v", items)
+	}
+}
+func TestUsageSummary(t *testing.T) {
+	ts, admin := testServer(t)
+	appID := "usage-app-" + randomID()
+	accountID := "usage-account-" + randomID()
+	now := time.Now().UTC()
+	_, err := apiTestStore.DB.Exec(context.Background(), `INSERT INTO applications(id,name) VALUES($1,$1)`, appID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = apiTestStore.DB.Exec(context.Background(), `INSERT INTO accounts(id,name,engine,auth_method,state_volume) VALUES($1,$1,'codex','subscription',$1)`, accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = apiTestStore.DB.Exec(context.Background(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,started_at,duration_ms,status,input_tokens,output_tokens) VALUES($1,'p','chat','codex',$2,$3,42,'succeeded',11,9),($1,'p','chat','codex',$2,$3,58,'failed',NULL,NULL)`, appID, accountID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, summary := requestJSON(t, "GET", ts.URL+"/admin/v1/usage?application="+appID+"&engine=codex", admin, nil)
+	if status != 200 || summary["requests"].(float64) != 2 || summary["failures"].(float64) != 1 || summary["input_tokens"].(float64) != 11 || summary["duration_ms"].(float64) != 100 {
+		t.Fatalf("usage summary %d %v", status, summary)
+	}
+	status, list := requestJSON(t, "GET", ts.URL+"/admin/v1/requests?application="+appID+"&limit=1&offset=1", admin, nil)
+	if status != 200 || len(list["data"].([]any)) != 1 {
+		t.Fatalf("requests list %d %v", status, list)
+	}
+}

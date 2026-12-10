@@ -1,0 +1,93 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"time"
+)
+
+type ChatInput struct {
+	Prompt string `json:"prompt"`
+}
+type TaskError struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+	Details any    `json:"details"`
+}
+
+func (e *TaskError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return e.Message
+}
+
+func taskError(task Task) error {
+	if task.Error != nil {
+		return task.Error
+	}
+	if task.Status != "" && task.Status != "succeeded" {
+		return &TaskError{Type: "task_failed", Message: "task did not succeed", Details: map[string]string{"status": task.Status}}
+	}
+	return nil
+}
+
+type Task struct {
+	ID                        string
+	Status                    string
+	Text                      string
+	InputTokens, OutputTokens *int64
+	Error                     *TaskError
+}
+type Event struct {
+	Type string
+	Data any
+}
+
+type TaskSubmitter interface {
+	Submit(ctx context.Context, appID, profile string, input ChatInput) (taskID string, err error)
+	Wait(ctx context.Context, taskID string, timeout time.Duration) (Task, error)
+	Events(ctx context.Context, taskID string, after int64) (<-chan Event, error)
+}
+
+type chatRequest struct {
+	Model    string        `json:"model"`
+	Messages []chatMessage `json:"messages"`
+	Stream   bool          `json:"stream"`
+}
+type chatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+type chatResponse struct {
+	ID      string       `json:"id"`
+	Object  string       `json:"object"`
+	Created int64        `json:"created"`
+	Model   string       `json:"model"`
+	Choices []chatChoice `json:"choices"`
+	Usage   *chatUsage   `json:"usage,omitempty"`
+}
+type chatChoice struct {
+	Index        int          `json:"index"`
+	Message      *chatMessage `json:"message,omitempty"`
+	Delta        *chatDelta   `json:"delta,omitempty"`
+	FinishReason *string      `json:"finish_reason"`
+}
+type chatDelta struct {
+	Content string `json:"content,omitempty"`
+}
+type chatUsage struct {
+	PromptTokens     int64 `json:"prompt_tokens"`
+	CompletionTokens int64 `json:"completion_tokens"`
+	TotalTokens      int64 `json:"total_tokens"`
+}
+
+func completionID() string {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "chatcmpl-unavailable"
+	}
+	return "chatcmpl-" + hex.EncodeToString(b[:])
+}
+func stringPtr(v string) *string { return &v }

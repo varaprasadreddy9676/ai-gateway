@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"github.com/go-chi/chi/v5"
@@ -16,6 +17,7 @@ import (
 type Server struct {
 	Store      *store.Store
 	AdminToken string
+	Tasks      TaskSubmitter
 }
 type envelope struct {
 	Error apiError `json:"error"`
@@ -24,24 +26,37 @@ type apiError struct {
 	Type      string `json:"type"`
 	Message   string `json:"message"`
 	RequestID string `json:"request_id"`
-	Details   any    `json:"details,omitempty"`
+	Details   any    `json:"details"`
 }
 
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(requestID)
+	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		fail(w, r, http.StatusNotFound, "not_found", "route not found", nil)
+	})
+	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+		fail(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed", nil)
+	})
 	r.Route("/admin/v1", func(r chi.Router) {
 		r.Use(s.admin)
 		r.Get("/accounts", s.listAccounts)
 		r.Post("/accounts", s.createAccount)
+		r.Put("/accounts/{id}", s.updateAccount)
+		r.Delete("/accounts/{id}", s.deleteAccount)
 		r.Get("/applications", s.listApps)
 		r.Post("/applications", s.createApp)
+		r.Put("/applications/{id}", s.updateApp)
+		r.Delete("/applications/{id}", s.deleteApp)
 		r.Post("/applications/{id}/keys", s.createKey)
 		r.Delete("/keys/{id}", s.revokeKey)
 		r.Put("/applications/{id}/accounts", s.allowAccounts)
 		r.Post("/profiles", s.createProfile)
+		r.Get("/profiles", s.listProfiles)
 		r.Put("/profiles/{id}", s.updateProfile)
+		r.Delete("/profiles/{id}", s.deleteProfile)
 		r.Get("/usage", s.usage)
+		r.Get("/requests", s.listRequests)
 	})
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(s.appAuth)
@@ -49,8 +64,8 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/tasks/{id}", s.getTask)
 		r.Get("/tasks/{id}/events", s.events)
 		r.Delete("/tasks/{id}", s.cancelTask)
-		r.Post("/chat/completions", s.chat)
-		r.Get("/models", s.models)
+		r.Post("/chat/completions", s.chatCompletions)
+		r.Get("/models", s.usableModels)
 	})
 	return r
 }
@@ -80,7 +95,9 @@ func requestIDFrom(r *http.Request) string {
 func (s *Server) admin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, e := os.ReadFile(s.AdminToken)
-		if e != nil || strings.TrimSpace(string(b)) == "" || r.Header.Get("Authorization") != "Bearer "+strings.TrimSpace(string(b)) {
+		want := strings.TrimSpace(string(b))
+		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if e != nil || want == "" || len(want) != len(got) || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
 			fail(w, r, 401, "unauthorized", "admin token required", nil)
 			return
 		}
@@ -92,16 +109,37 @@ type appContextKey struct{}
 
 func (s *Server) appAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !strings.HasPrefix(raw, "gwk_") {
+		auth := r.Header.Get("Authorization")
+		if !strings.HasPrefix(auth, "Bearer ") {
 			fail(w, r, 401, "unauthorized", "application key required", nil)
 			return
 		}
-		sum := sha256.Sum256([]byte(raw))
-		var app string
-		e := s.Store.DB.QueryRow(r.Context(), `SELECT k.application_id FROM app_keys k JOIN applications a ON a.id=k.application_id WHERE k.key_hash=$1 AND k.revoked_at IS NULL AND NOT a.disabled`, sum[:]).Scan(&app)
-		if e != nil {
+		raw := strings.TrimPrefix(auth, "Bearer ")
+		if !strings.HasPrefix(raw, "gwk_") || len(raw) < 12 {
 			fail(w, r, 401, "unauthorized", "invalid application key", nil)
+			return
+		}
+		sum := sha256.Sum256([]byte(raw))
+		candidates, e := s.Store.AppKeyHashes(r.Context(), raw[:12])
+		if e != nil {
+			internalError(w, r)
+			return
+		}
+		app := ""
+		matched := false
+		for _, candidate := range candidates {
+			same := subtle.ConstantTimeCompare(candidate.Hash, sum[:])
+			if same == 1 {
+				app = candidate.ApplicationID
+				matched = true
+			}
+		}
+		if !matched {
+			fail(w, r, 401, "unauthorized", "invalid application key", nil)
+			return
+		}
+		if e = s.Store.MarkAppKeyUsed(r.Context(), app, sum[:]); e != nil {
+			internalError(w, r)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), appContextKey{}, app)))
