@@ -429,6 +429,7 @@ func (s *Server) adminCancelTask(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
+	s.enqueueWebhook(r.Context(), id)
 	task, err := s.Store.AdminTaskByID(r.Context(), id)
 	if err != nil {
 		internalError(w, r)

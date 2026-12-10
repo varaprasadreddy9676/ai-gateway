@@ -75,6 +75,9 @@ type Application struct {
 	MaxInflight int `json:"max_inflight"`
 	// Priority is the queue priority, 1 (highest) to 4 (lowest).
 	Priority int `json:"priority"`
+	// WebhookURL receives terminal task events; the signing secret is never returned.
+	WebhookURL       *string `json:"webhook_url,omitempty"`
+	WebhookSecretSet bool    `json:"webhook_secret_set"`
 }
 type Target struct {
 	Engine           string  `json:"engine"`
@@ -164,7 +167,7 @@ func (s *Store) CreateAccount(ctx context.Context, a Account) error {
 	return err
 }
 func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,max_inflight,priority FROM applications ORDER BY name`)
+	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,max_inflight,priority,webhook_url,webhook_secret_enc IS NOT NULL FROM applications ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +175,7 @@ func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
 	out := []Application{}
 	for rows.Next() {
 		var a Application
-		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.MaxInflight, &a.Priority); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.MaxInflight, &a.Priority, &a.WebhookURL, &a.WebhookSecretSet); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

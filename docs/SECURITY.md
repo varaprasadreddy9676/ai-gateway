@@ -28,6 +28,16 @@ Submitted `input.workspace` paths must be relative with no `..` segments and res
 
 The resolved directory is bind-mounted read-only (`ReadOnly: true`) at `/workspace`, while inline/uploaded files and the output schema are placed in a separate read-only mount and `/out` stays writable. Codex still runs with `--sandbox danger-full-access` because the container is the sandbox; the Docker read-only bind mount is what protects the checkout from modification. Ensure files under `GW_WORKSPACE_ROOT` are readable by UID 1000 and contain nothing an allowed application should not read.
 
+## Webhooks
+
+Webhook targets are administrator-configured, so the operator is trusted; the gateway still
+refuses credentials in the URL, refuses redirects, and requires `https` to a public host unless
+`GW_WEBHOOK_ALLOW_PRIVATE` is set. Deliveries are signed with HMAC-SHA256 over
+`"<timestamp>.<body>"` in `X-Gateway-Signature`, with the timestamp in `X-Gateway-Timestamp`; the
+signing secret is encrypted at rest with `GW_MASTER_KEY_FILE` and is never returned by the API.
+Delivery is at-least-once with up to five attempts for transport errors, `429` and `5xx`.
+Receivers must verify the signature and be idempotent on `task_id` and `event`.
+
 ## Activity trace data
 
 Task instructions, inline file text, uploaded-file references and their names/sizes, output schemas, execution events, final answers, structured output, usage and artifacts are stored in the gateway database or file store. Administrators can inspect this material in Activity; do not submit secrets or personal data unless that retention and access are appropriate for your deployment. Task input and results remain in the database until the corresponding records are removed by an operator or database retention policy. Uploaded file blobs expire after 7 days by default (`GW_FILE_RETENTION` changes the duration); expired files are removed by the worker cleanup loop. The task trace retains uploaded file IDs, names and sizes with the task record, but an expired blob can no longer be downloaded.

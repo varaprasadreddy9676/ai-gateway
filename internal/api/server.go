@@ -76,6 +76,8 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/applications", s.createApp)
 		r.Put("/applications/{id}", s.updateApp)
 		r.Delete("/applications/{id}", s.deleteApp)
+		r.Put("/applications/{id}/webhook", s.setApplicationWebhook)
+		r.Delete("/applications/{id}/webhook", s.deleteApplicationWebhook)
 		r.Post("/applications/{id}/keys", s.createKey)
 		r.Get("/applications/{id}/keys", s.listKeys)
 		r.Delete("/keys/{id}", s.revokeKey)

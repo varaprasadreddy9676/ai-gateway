@@ -5,7 +5,7 @@ The gateway exposes two HTTP APIs (default listen address `:8080`), plus an embe
 - **Public API (`/v1/*`):** used by client applications with an application API key.
 - **Admin API (`/admin/v1/*`):** used by operators to manage accounts, sign-ins, applications, keys, profiles, usage, tasks, and system status.
 
-The machine-readable OpenAPI 3.1 specification for all 49 API operations is in [`api/openapi.yaml`](../api/openapi.yaml).
+The machine-readable OpenAPI 3.1 specification is in [`api/openapi.yaml`](../api/openapi.yaml). Operations added later, such as the probes and webhook configuration, are documented here and are not yet in the spec.
 
 ---
 
@@ -287,7 +287,9 @@ Local `ollama` and `openai_compatible` accounts require `config.base_url` (valid
 | `POST` | `/admin/v1/applications` | Create an application | `201 Created` |
 | `PUT` | `/admin/v1/applications/{id}` | Update an application | `200 OK` |
 | `DELETE` | `/admin/v1/applications/{id}` | Delete an application (`409 application_in_use` if referenced) | `204 No Content` |
-| `GET` | `/admin/v1/applications/{id}/details` | Application, allowed accounts, key metadata (including revoked), 7-day volume, last activity | `200 OK` |
+| `GET` | `/admin/v1/applications/{id}/details` | Application (including webhook URL and whether a signing secret is set), allowed accounts, key metadata (including revoked), 7-day volume, last activity | `200 OK` |
+| `PUT` | `/admin/v1/applications/{id}/webhook` | Set the task-event callback URL and signing secret (secret is write-only) | `200 OK` |
+| `DELETE` | `/admin/v1/applications/{id}/webhook` | Remove the callback URL and signing secret | `204 No Content` |
 | `POST` | `/admin/v1/applications/{id}/keys` | Issue a new `gwk_...` key (plaintext returned once) | `201 Created` |
 | `GET` | `/admin/v1/applications/{id}/keys` | List active (non-revoked) keys (`id` and `prefix`) | `200 OK` |
 | `DELETE` | `/admin/v1/keys/{id}` | Revoke a key | `204 No Content` |
@@ -300,6 +302,23 @@ Application payloads accept and return `allow_workspaces` (`boolean`, default `f
 - `priority` is the queue priority: `1` is fetched before `2`, `2` before `3`, and `4` last. Use `3` or `4` for batch clients.
 - On update, omitted `max_inflight` and `priority` keep their stored values.
 - At the cap, `POST /v1/tasks` and `POST /v1/chat/completions` return `429 rate_limited` with `Retry-After` and the limit in `error.details`.
+
+#### Webhooks
+
+An application can receive a signed `POST` when one of its tasks reaches a terminal state. Set it with:
+
+```sh
+curl -fsS -X PUT http://localhost:8080/admin/v1/applications/APP_ID/webhook \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com/hooks/gateway","secret":"a-long-shared-secret"}'
+```
+
+- Only `https` and public hosts are accepted by default; `GW_WEBHOOK_ALLOW_PRIVATE=true` also permits `http` and private/loopback hosts (for a receiver on the same network). Credentials in the URL and redirects are refused.
+- The secret is write-only. Omit `secret` on later `PUT`s to keep the stored one; the response is `{"url": "...", "secret_set": true}`. The application details include `webhook_url` and `webhook_secret_set`.
+- Headers: `X-Gateway-Event` (`task.succeeded`, `task.failed`, `task.timed_out`, `task.cancelled`), `X-Gateway-Task-Id`, `X-Gateway-Timestamp` (Unix seconds) and `X-Gateway-Signature: sha256=<hex>`.
+- The signature is `HMAC-SHA256(secret, "<timestamp>.<body>")`. Compare it in constant time and reject timestamps outside a few minutes to prevent replay.
+- Body: `{"event", "task_id", "application_id", "profile", "status", "result"?, "error"?, "finished_at"?}`.
+- Delivery is at-least-once. Transport errors, `429` and `5xx` retry up to 5 attempts; other `4xx` responses stop retrying. Make the receiver idempotent on `task_id` + `event`.
 
 ### Profiles
 
@@ -360,7 +379,7 @@ Every HTTP response includes an `X-Request-ID` header (32 hex characters). JSON 
 
 Common error statuses and types:
 
-- `400`: `invalid_request` (malformed JSON or unknown fields via `DisallowUnknownFields`), `invalid_task`, `invalid_wait`, `invalid_profile`, `invalid_session`, `invalid_account`, `invalid_application`, `invalid_credentials`, `invalid_accounts`, `invalid_filter`, `invalid_multipart`, `invalid_file`, `duplicate_file_name`, `missing_files`, `invalid_workspace`, `unsupported_capability`.
+- `400`: `invalid_request` (malformed JSON or unknown fields via `DisallowUnknownFields`), `invalid_task`, `invalid_wait`, `invalid_profile`, `invalid_session`, `invalid_account`, `invalid_application`, `invalid_credentials`, `invalid_accounts`, `invalid_filter`, `invalid_multipart`, `invalid_file`, `duplicate_file_name`, `missing_files`, `invalid_workspace`, `invalid_webhook`, `unsupported_capability`.
 - `401`: `unauthorized`.
 - `403`: `workspace_not_allowed`.
 - `404`: `not_found` (missing resource, wrong owning application, or router 404).
@@ -370,7 +389,7 @@ Common error statuses and types:
 - `429`: `rate_limited` (the application is at its in-flight limit; `Retry-After` is set), `model_request_failed` (upstream `429` from Bifrost).
 - `500`: `internal`, `queue_error`, `stream_unavailable`, `stream_unsupported`.
 - `502`: `task_failed`, `model_request_failed`.
-- `503`: `no_eligible_account`, `task_unavailable`, `queue_unavailable`, `session_unavailable`, `session_account_unavailable`, `model_unavailable`, `model_sync_failed`, `login_unavailable`, `system_unavailable`.
+- `503`: `no_eligible_account`, `task_unavailable`, `queue_unavailable`, `session_unavailable`, `session_account_unavailable`, `model_unavailable`, `model_sync_failed`, `login_unavailable`, `webhook_unavailable`, `system_unavailable`.
 
 When streaming `POST /v1/chat/completions` (`stream: true`) fails after `200 OK` headers are sent, the gateway writes an `ErrorEnvelope` JSON line to the stream and flushes.
 

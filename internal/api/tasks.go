@@ -346,6 +346,7 @@ func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = s.Store.DB.Exec(r.Context(), "INSERT INTO task_events(task_id,type,data) VALUES($1,'cancelled','{}')", chi.URLParam(r, "id"))
+	s.enqueueWebhook(r.Context(), chi.URLParam(r, "id"))
 	s.getTaskID(w, r, chi.URLParam(r, "id"), 200)
 }
 

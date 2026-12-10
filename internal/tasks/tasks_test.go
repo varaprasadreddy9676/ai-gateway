@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -111,7 +113,19 @@ func TestMain(m *testing.M) {
 	os.Setenv("GW_RUNNER_IMAGE", "gw-fakecli:test")
 	os.Setenv("GW_RUNNER_NETWORK", "none")
 	os.Setenv("GW_AGENT_NETWORK", "none")
+	masterKey := make([]byte, 32)
+	if _, err := rand.Read(masterKey); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	masterKeyPath := filepath.Join(os.TempDir(), fmt.Sprintf("gw-test-master-key-%d", os.Getpid()))
+	if err := os.WriteFile(masterKeyPath, []byte(base64.StdEncoding.EncodeToString(masterKey)), 0600); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Setenv("GW_MASTER_KEY_FILE", masterKeyPath)
 	code := m.Run()
+	_ = os.Remove(masterKeyPath)
 	_ = producer.Stop(context.Background())
 	dockerClient.Close()
 	testDB.Close()

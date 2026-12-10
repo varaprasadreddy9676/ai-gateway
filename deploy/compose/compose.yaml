@@ -51,6 +51,8 @@ services:
       # Default per-application cap on queued+running tasks (0 = unlimited). Each application
       # can override it with max_inflight; over-limit submissions return 429 with Retry-After.
       # GW_APP_MAX_INFLIGHT: "20"
+      # Allow http and private/loopback webhook receivers (off by default).
+      # GW_WEBHOOK_ALLOW_PRIVATE: "true"
       # How long SIGTERM waits for in-flight requests (default 20s). Keep it below the
       # stop_grace_period below.
       # GW_SHUTDOWN_TIMEOUT: 20s

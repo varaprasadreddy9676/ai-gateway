@@ -76,6 +76,14 @@ original task. Set the cap together with priority:
 | --- | --- | --- |
 | `GW_APP_MAX_INFLIGHT` | `0` (unlimited) | Default per-application in-flight cap when the application's own `max_inflight` is `0`. |
 | `GW_TASK_WORKERS` | `4` | Concurrent tasks per worker process (1-10000). Raise it with the worker's CPU and memory budget. |
+| `GW_WEBHOOK_ALLOW_PRIVATE` | off | Allow `http` and private/loopback webhook targets. Leave off unless the receiver is on the same private network. |
+
+## Webhooks
+
+When an application has a webhook URL, terminal task events go to a separate `webhooks` queue
+(two workers) and are delivered with HMAC signatures. Transport errors, `429` and `5xx` retry up
+to five times; other `4xx` responses stop. The receiver should be idempotent on `task_id` and
+`event`. See [API.md](API.md#webhooks) for the payload and headers.
 
 ## Data retention
 

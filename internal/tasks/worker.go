@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/docker/docker/errdefs"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ import (
 	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/secrets"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/webhooks"
 )
 
 type Args struct {
@@ -89,9 +92,20 @@ func NewProducer(db *pgxpool.Pool) (*river.Client[pgx.Tx], error) {
 }
 
 func (w *Worker) Client() (*river.Client[pgx.Tx], error) {
+	key, err := secrets.LoadKey()
+	if err != nil {
+		return nil, err
+	}
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &riverWorker{service: w})
-	c, err := river.NewClient(riverpgxv5.New(w.db), &river.Config{Queues: map[string]river.QueueConfig{"tasks": {MaxWorkers: taskWorkers()}}, Workers: workers, JobTimeout: 24 * time.Hour, RescueStuckJobsAfter: 25 * time.Hour})
+	river.AddWorker(workers, &webhooks.Worker{DB: w.db, Key: key})
+	c, err := river.NewClient(riverpgxv5.New(w.db), &river.Config{
+		Queues: map[string]river.QueueConfig{
+			"tasks":        {MaxWorkers: taskWorkers()},
+			webhooks.Queue: {MaxWorkers: 2},
+		},
+		Workers: workers, JobTimeout: 24 * time.Hour, RescueStuckJobsAfter: 25 * time.Hour,
+	})
 	if err == nil {
 		w.client = c
 	}
@@ -240,7 +254,10 @@ func (w *Worker) execute(parent context.Context, id string) error {
 	if err != nil {
 		if errors.Is(err, errSessionAccountUnavailable) {
 			data, _ := json.Marshal(map[string]string{"type": "session_account_unavailable", "message": "the account pinned to this session is unavailable"})
-			_, _ = w.db.Exec(parent, `UPDATE tasks SET status='failed',error=$2,finished_at=now() WHERE id=$1 AND status='queued'`, id, data)
+			tag, _ := w.db.Exec(parent, `UPDATE tasks SET status='failed',error=$2,finished_at=now() WHERE id=$1 AND status='queued'`, id, data)
+			if tag.RowsAffected() > 0 {
+				w.notifyWebhook(parent, id)
+			}
 			return nil
 		}
 		if errors.Is(err, router.ErrNoEligibleAccount) {
@@ -252,6 +269,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			data, _ := json.Marshal(map[string]string{"type": "no_eligible_account", "message": fmt.Sprintf("no eligible account: %s", raw)})
 			tag, _ := w.db.Exec(parent, `UPDATE tasks SET status='failed',error=$3,finished_at=now() WHERE id=$1 AND attempt=$2 AND status IN ('queued','running')`, id, previousAttempt, data)
 			if tag.RowsAffected() > 0 {
+				w.notifyWebhook(parent, id)
 				chain, _ := json.Marshal([]attemptInfo{})
 				_, _ = w.db.Exec(parent, `INSERT INTO requests(application_id,profile,kind,task_id,started_at,duration_ms,status,error,attempts) SELECT $1,$2,'task',$3,now(),0,'failed',$4,$5 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=$3 AND attempt=$6 AND status='failed') ON CONFLICT (task_id) WHERE task_id IS NOT NULL DO UPDATE SET duration_ms=EXCLUDED.duration_ms,status=EXCLUDED.status,error=EXCLUDED.error,attempts=EXCLUDED.attempts`, app, profile, id, data, chain, previousAttempt)
 			}
@@ -444,6 +462,7 @@ func (w *Worker) finishTask(ctx context.Context, id string, attempt int, status 
 	if err = tx.Commit(ctx); err != nil {
 		return false, err
 	}
+	w.notifyWebhook(ctx, id)
 	return true, nil
 }
 
@@ -494,6 +513,22 @@ func (w *Worker) event(ctx context.Context, id string, attempt int, typ string, 
 	_, err = w.db.Exec(ctx, `INSERT INTO task_events(task_id,type,data) SELECT $1,$3,$4 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND attempt=$2 AND status='running')`, id, attempt, typ, raw)
 	return err
 }
+
+// notifyWebhook queues the task's terminal event for the application's callback, when one is
+// configured. Delivery is at-least-once: the webhook job retries transport errors, 429s and 5xx.
+func (w *Worker) notifyWebhook(ctx context.Context, taskID string) {
+	if w.client == nil {
+		return
+	}
+	var target string
+	if err := w.db.QueryRow(ctx, `SELECT COALESCE(a.webhook_url,'') FROM tasks t JOIN applications a ON a.id=t.application_id WHERE t.id=$1`, taskID).Scan(&target); err != nil || target == "" {
+		return
+	}
+	if _, err := w.client.Insert(ctx, webhooks.Args{TaskID: taskID}, &river.InsertOpts{Queue: webhooks.Queue, MaxAttempts: 5}); err != nil {
+		slog.Warn("webhook enqueue", "task", taskID, "error", err)
+	}
+}
+
 func (w *Worker) Cancel(id string) {
 	if v, ok := w.active.Load(id); ok {
 		v.(context.CancelFunc)()
