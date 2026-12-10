@@ -161,7 +161,7 @@ func randomID() string { var b [16]byte; _, _ = rand.Read(b[:]); return fmt.Spri
 
 var (
 	tokenRE       = regexp.MustCompile(`(?i)(Bearer\s+)[A-Za-z0-9._~+/-]+=*|\bsk-[A-Za-z0-9_-]{8,}|\bgwk_[A-Za-z0-9_-]{8,}|\bAIza[A-Za-z0-9_-]{30,}|\bya29\.[A-Za-z0-9._~-]{20,}|\b[A-Za-z0-9_-]{24,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}|\b[A-Za-z0-9+/_-]{32,}={0,2}|\b[0-9a-fA-F]{32,40}\b`)
-	querySecretRE = regexp.MustCompile(`(?i)([?&](?:code|token|secret|api_key|access_token|refresh_token)=)[^&#\s]+`)
+	querySecretRE = regexp.MustCompile(`(?i)((?:[?&]|\b)(?:code|token|secret|api_key|access_token|refresh_token)=)[^&#\s]+`)
 )
 
 func Redact(s string) string {

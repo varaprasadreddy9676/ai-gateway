@@ -2,7 +2,6 @@
 package runner
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -195,7 +193,8 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	}
 	hostConfig := &containertypes.HostConfig{ReadonlyRootfs: true, NetworkMode: containertypes.NetworkMode(req.Network), CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, Resources: containertypes.Resources{PidsLimit: ptrInt64(256), Memory: req.Memory, NanoCPUs: req.NanoCPUs}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=536870912"}, Mounts: []mount.Mount{
 		{Type: mount.TypeBind, Source: workspace, Target: "/workspace", ReadOnly: true},
-		{Type: mount.TypeTmpfs, Target: "/out", TmpfsOptions: &mount.TmpfsOptions{SizeBytes: req.MaxArtifactBytes, Mode: 0777}},
+		// A bind mount, not tmpfs: Docker discards tmpfs contents when the container stops, before they can be collected.
+		{Type: mount.TypeBind, Source: outDir, Target: "/out"},
 		{Type: mount.TypeVolume, Source: req.StateVolume, Target: config},
 	}}
 	created, err := r.Docker.ContainerCreate(runCtx, containerConfig, hostConfig, nil, nil, "")
@@ -283,7 +282,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		return result, parseErr
 	}
 	result.Result = parsed
-	result.Artifacts, result.ArtifactsTruncated, err = collectArtifacts(runCtx, r.Docker, created.ID, outDir, req.MaxArtifactCount, req.MaxArtifactBytes)
+	result.Artifacts, result.ArtifactsTruncated, err = collectArtifacts(outDir, req.MaxArtifactCount, req.MaxArtifactBytes)
 	if err != nil {
 		return result, err
 	}
@@ -295,57 +294,49 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	return result, nil
 }
 
-func collectArtifacts(ctx context.Context, docker *client.Client, containerID, outDir string, maxCount int, maxBytes int64) ([]Artifact, bool, error) {
-	archive, _, err := docker.CopyFromContainer(ctx, containerID, "/out")
-	if err != nil {
-		return nil, false, fmt.Errorf("collect runner artifacts: %w", err)
-	}
-	defer archive.Close()
-	reader := tar.NewReader(archive)
+// collectArtifacts keeps the regular files the agent wrote under /out, up to maxCount files and
+// maxBytes in total, and deletes everything else (links, devices, files over the limits) so later
+// steps only ever see what passed. It never follows links.
+func collectArtifacts(outDir string, maxCount int, maxBytes int64) ([]Artifact, bool, error) {
 	var artifacts []Artifact
 	var total int64
 	truncated := false
-	for {
-		header, nextErr := reader.Next()
-		if errors.Is(nextErr, io.EOF) {
-			break
+	var drop []string
+	err := filepath.WalkDir(outDir, func(p string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
-		if nextErr != nil {
-			return nil, truncated, nextErr
+		if p == outDir || entry.IsDir() {
+			return nil
 		}
-		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA {
-			continue
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
 		}
-		name := strings.TrimPrefix(filepath.ToSlash(header.Name), "out/")
-		clean := path.Clean(name)
-		if name == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
-			continue
+		if !info.Mode().IsRegular() {
+			drop = append(drop, p)
+			return nil
 		}
-		if len(artifacts) >= maxCount || header.Size < 0 || total+header.Size > maxBytes {
+		if len(artifacts) >= maxCount || total+info.Size() > maxBytes {
 			truncated = true
-			break
+			drop = append(drop, p)
+			return nil
 		}
-		dest := filepath.Join(outDir, filepath.FromSlash(clean))
-		if err = os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+		name, err := filepath.Rel(outDir, p)
+		if err != nil {
+			return err
+		}
+		artifacts = append(artifacts, Artifact{Name: filepath.ToSlash(name), Size: info.Size()})
+		total += info.Size()
+		return nil
+	})
+	if err != nil {
+		return nil, truncated, fmt.Errorf("collect runner artifacts: %w", err)
+	}
+	for _, p := range drop {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return nil, truncated, err
 		}
-		f, createErr := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if createErr != nil {
-			return nil, truncated, createErr
-		}
-		written, copyErr := io.CopyN(f, reader, header.Size)
-		closeErr := f.Close()
-		if copyErr != nil {
-			return nil, truncated, copyErr
-		}
-		if closeErr != nil {
-			return nil, truncated, closeErr
-		}
-		if written != header.Size {
-			return nil, truncated, io.ErrUnexpectedEOF
-		}
-		artifacts = append(artifacts, Artifact{Name: filepath.ToSlash(clean), Size: written})
-		total += written
 	}
 	return artifacts, truncated, nil
 }
