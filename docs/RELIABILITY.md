@@ -1,0 +1,35 @@
+# Reliability test suite
+
+Run the isolated Compose reliability suite with:
+
+```sh
+./scripts/reliability.sh
+```
+
+The script uses Compose project `gw-rel`, binds the gateway to `127.0.0.1:18280`, generates a temporary master key, builds the `ai-gateway-fakecli:local` runner image, runs the `reliability` tagged Go package, and tears down only the `gw-rel` project. Task state is created through the admin and application HTTP APIs. Docker operations are scoped to project containers or task IDs created by the tests.
+
+## Results
+
+Two complete runs were performed on 2026-12-10. Each scenario creates its own application and accounts; scenario cleanup cancels any task left active after a failure.
+
+| Scenario | Run 1 | Run 2 | Evidence |
+| --- | --- | --- | --- |
+| R1 worker killed during task | **Fail** | **Fail** | After restarting `gw-worker`, task remained `running` for 75.7 s and 76.0 s respectively. An earlier run also found its exited task container still present. |
+| R2 gateway restarted during sync wait | **Pass** | **Pass** | Client received EOF; task reached a terminal state. Run 1 ended `failed`; Run 2 ended `succeeded`. Recovery took about 19–21 s. |
+| R3 50 tasks, three accounts, limit 2 | **Fail** | **Fail** | Sampling found 3 active runner containers assigned to one account, above its configured limit of 2. |
+| R4 20 parallel duplicate submissions | **Pass** | **Pass** | Each run returned one unique task ID for all 20 requests using the same `Idempotency-Key`. |
+| R5 disable an account with tasks queued | **Pass** | **Pass** | Tasks queued at disable time used the other allowed account; usage rows stayed within the application’s allowed account list. All tasks reached terminal states. |
+| R6 auth failure, fallback, cooldown, recovery | **Pass** | **Pass** | First account entered cooldown, the second handled the failing request, and the first account succeeded after the 60 s cooldown expired. |
+| R7 cancel ten active tasks | **Blocked** | **Pass** | Run 1 could not observe four active runner containers within 25 s. Run 2 cancelled all ten tasks and removed their containers within the 5 s per-task limit (3.7 s total). |
+| R8 Postgres restart during tasks | **Blocked** | **Fail** | Run 1 did not observe a runner before the setup timeout. In Run 2, after a runner started and Postgres was restarted, a task remained `running` after 60 s of polling. |
+| R9 zero owned task containers and running tasks | **Pass** | **Pass** | After scenario cleanup, no test-owned task containers or running tasks remained. |
+
+Run durations were 232 s and 279 s. The cooldown recovery scenario accounts for about 62 s per run. “Blocked” means the test could not reach its fault-injection point because its setup threshold was not met; it is not a successful scenario result.
+
+## Found bugs
+
+- **Worker restart leaves an active task stuck.** R1 reproduced in both complete runs: after `docker kill` on the project’s worker and a Compose restart, the task was still `running` after 75 seconds. An earlier R9 check also observed the associated exited task container left behind. The scenario test is retained as a failing regression test.
+- **Per-account concurrency can exceed its configured cap.** R3 reproduced in both complete runs. During 500 ms sampling of active task containers, one account had 3 running containers while `max_concurrency` was 2. The scenario test is retained as a failing regression test.
+- **Postgres restart can leave an active task stuck.** In Run 2, R8 restarted only the project’s Postgres container while tasks were running. One task remained `running` for the full 60-second recovery window, although the worker and gateway containers stayed up. The scenario test is retained as a failing regression test.
+
+No gateway implementation files were changed; the brief limits this work to `test/reliability/`, `scripts/reliability.sh`, and this report. Follow-up fixes for these findings belong in the gateway code and need a separate scoped change.
