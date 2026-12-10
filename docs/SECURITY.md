@@ -20,6 +20,14 @@ Known limitation (F-09): a cloned database can carry the stored `gw.instance` id
 
 Known trade-off: subscription accounts need internet access, and each run holds a copy of the account's sign-in files. A malicious prompt could get the agent to read that copy and send it out. Only give an application access to accounts you trust it with, and treat task input from untrusted sources with care.
 
+## Workspace mounts
+
+Tasks can optionally mount an existing directory under `GW_WORKSPACE_ROOT` read-only at `/workspace` instead of copying repository files into the task. This feature is off by default (`GW_WORKSPACE_ROOT` empty) and requires per-application opt-in (`allow_workspaces: true`, default `false`); otherwise requests fail with `403 workspace_not_allowed`.
+
+Submitted `input.workspace` paths must be relative with no `..` segments and resolve via `filepath.EvalSymlinks` to an existing directory inside `GW_WORKSPACE_ROOT`. Both `gw` at submit time and `gw-worker` right before starting the container enforce this check.
+
+The resolved directory is bind-mounted read-only (`ReadOnly: true`) at `/workspace`, while inline/uploaded files and the output schema are placed in a separate read-only mount and `/out` stays writable. Codex still runs with `--sandbox danger-full-access` because the container is the sandbox; the Docker read-only bind mount is what protects the checkout from modification. Ensure files under `GW_WORKSPACE_ROOT` are readable by UID 1000 and contain nothing an allowed application should not read.
+
 ## Activity trace data
 
 Task instructions, inline file text, uploaded-file references and their names/sizes, output schemas, execution events, final answers, structured output, usage and artifacts are stored in the gateway database or file store. Administrators can inspect this material in Activity; do not submit secrets or personal data unless that retention and access are appropriate for your deployment. Task input and results remain in the database until the corresponding records are removed by an operator or database retention policy. Uploaded file blobs expire after 7 days by default (`GW_FILE_RETENTION` changes the duration); expired files are removed by the worker cleanup loop. The task trace retains uploaded file IDs, names and sizes with the task record, but an expired blob can no longer be downloaded.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	filedata "github.com/varaprasadreddy9676/ai-gateway/internal/files"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
 )
 
@@ -24,6 +26,7 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		Profile string `json:"profile"`
 		Input   struct {
 			Instructions string   `json:"instructions"`
+			Workspace    string   `json:"workspace"`
 			FileIDs      []string `json:"file_ids"`
 			Files        []struct {
 				Name string `json:"name"`
@@ -39,6 +42,27 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	if in.Profile == "" || strings.TrimSpace(in.Input.Instructions) == "" {
 		fail(w, r, 400, "invalid_task", "profile and input.instructions are required", nil)
 		return
+	}
+	if in.Input.Workspace != "" {
+		root := strings.TrimSpace(os.Getenv("GW_WORKSPACE_ROOT"))
+		var allowWorkspaces bool
+		err := s.Store.DB.QueryRow(r.Context(), `SELECT allow_workspaces FROM applications WHERE id=$1`, appID(r)).Scan(&allowWorkspaces)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			internalError(w, r)
+			return
+		}
+		if root == "" || !filepath.IsAbs(root) || !allowWorkspaces {
+			fail(w, r, 403, "workspace_not_allowed", "workspace mounts are not allowed", nil)
+			return
+		}
+		if _, err = runner.ResolveWorkspace(root, in.Input.Workspace); err != nil {
+			if errors.Is(err, runner.ErrWorkspaceNotAllowed) {
+				fail(w, r, 403, "workspace_not_allowed", "workspace mounts are not allowed", nil)
+			} else {
+				fail(w, r, 400, "invalid_workspace", "invalid workspace path", nil)
+			}
+			return
+		}
 	}
 	total := 0
 	fileNames := map[string]bool{}
@@ -160,7 +184,10 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	}
 	clientRequestID := clientRequestID(r)
 	storedInput := map[string]any{"instructions": in.Input.Instructions, "files": in.Input.Files, "file_ids": fileIDs, "uploaded_files": uploadedFileSnapshot}
-	inserted, e := tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash,file_ids,client_request_id) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8,$9,NULLIF($10,'')) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(storedInput), nullableJSON(in.OutputSchema), idem, hash[:], fileIDs, clientRequestID)
+	if in.Input.Workspace != "" {
+		storedInput["workspace"] = in.Input.Workspace
+	}
+	inserted, e := tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash,file_ids,client_request_id,workspace) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8,$9,NULLIF($10,''),NULLIF($11,'')) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(storedInput), nullableJSON(in.OutputSchema), idem, hash[:], fileIDs, clientRequestID, in.Input.Workspace)
 	if e != nil {
 		fail(w, r, 500, "internal", "task could not be created", nil)
 		return

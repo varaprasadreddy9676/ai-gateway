@@ -66,10 +66,11 @@ type Account struct {
 }
 
 type Application struct {
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	GroupName *string `json:"group_name"`
-	Disabled  bool    `json:"disabled"`
+	ID              string  `json:"id"`
+	Name            string  `json:"name"`
+	GroupName       *string `json:"group_name"`
+	Disabled        bool    `json:"disabled"`
+	AllowWorkspaces bool    `json:"allow_workspaces"`
 }
 type Target struct {
 	Engine           string  `json:"engine"`
@@ -159,7 +160,7 @@ func (s *Store) CreateAccount(ctx context.Context, a Account) error {
 	return err
 }
 func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled FROM applications ORDER BY name`)
+	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces FROM applications ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +168,7 @@ func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
 	out := []Application{}
 	for rows.Next() {
 		var a Application
-		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -175,7 +176,7 @@ func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
 	return out, rows.Err()
 }
 func (s *Store) CreateApplication(ctx context.Context, a Application) error {
-	_, err := s.DB.Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled) VALUES($1,$2,NULLIF($3,''),$4)`, a.ID, a.Name, value(a.GroupName), a.Disabled)
+	_, err := s.DB.Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled,allow_workspaces) VALUES($1,$2,NULLIF($3,''),$4,$5)`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces)
 	return err
 }
 func (s *Store) ApplicationExists(ctx context.Context, id string) (bool, error) {

@@ -37,6 +37,7 @@ type AdminTaskTrace struct {
 	Application     *string         `json:"application"`
 	Profile         string          `json:"profile"`
 	SessionID       *string         `json:"session_id"`
+	Workspace       *string         `json:"workspace,omitempty"`
 	IdempotencyKey  *string         `json:"idempotency_key"`
 	ClientRequestID *string         `json:"client_request_id"`
 	Input           json.RawMessage `json:"input"`
@@ -48,10 +49,10 @@ type AdminTaskTrace struct {
 
 func (s *Store) AdminTaskTrace(ctx context.Context, id string) (AdminTaskTrace, error) {
 	var v AdminTaskTrace
-	err := s.DB.QueryRow(ctx, `SELECT t.application_id,a.name,t.profile,t.session_id,t.idempotency_key,t.client_request_id,
+	err := s.DB.QueryRow(ctx, `SELECT t.application_id,a.name,t.profile,t.session_id,t.workspace,t.idempotency_key,t.client_request_id,
 		t.input,COALESCE(t.output_schema,'null'::jsonb),t.created_at,t.result,t.error
 		FROM tasks t LEFT JOIN applications a ON a.id=t.application_id WHERE t.id=$1`, id).
-		Scan(&v.ApplicationID, &v.Application, &v.Profile, &v.SessionID, &v.IdempotencyKey, &v.ClientRequestID, &v.Input, &v.OutputSchema, &v.SubmittedAt, &v.Result, &v.Error)
+		Scan(&v.ApplicationID, &v.Application, &v.Profile, &v.SessionID, &v.Workspace, &v.IdempotencyKey, &v.ClientRequestID, &v.Input, &v.OutputSchema, &v.SubmittedAt, &v.Result, &v.Error)
 	return v, err
 }
 
@@ -300,14 +301,14 @@ func (s *Store) AccountDetails(ctx context.Context, id string) (Account, []Appli
 	if err != nil {
 		return a, nil, nil, nil, nil, "", err
 	}
-	apps, err := s.DB.Query(ctx, `SELECT a.id,a.name,a.group_name,a.disabled FROM applications a JOIN application_accounts aa ON aa.application_id=a.id WHERE aa.account_id=$1 ORDER BY a.name,a.id`, id)
+	apps, err := s.DB.Query(ctx, `SELECT a.id,a.name,a.group_name,a.disabled,a.allow_workspaces FROM applications a JOIN application_accounts aa ON aa.application_id=a.id WHERE aa.account_id=$1 ORDER BY a.name,a.id`, id)
 	if err != nil {
 		return a, nil, nil, nil, nil, "", err
 	}
 	assigned := []Application{}
 	for apps.Next() {
 		var v Application
-		if err := apps.Scan(&v.ID, &v.Name, &v.GroupName, &v.Disabled); err != nil {
+		if err := apps.Scan(&v.ID, &v.Name, &v.GroupName, &v.Disabled, &v.AllowWorkspaces); err != nil {
 			apps.Close()
 			return a, nil, nil, nil, nil, "", err
 		}
@@ -363,7 +364,7 @@ func (s *Store) AccountDetails(ctx context.Context, id string) (Account, []Appli
 
 func (s *Store) ApplicationDetails(ctx context.Context, id string) (Application, []Account, []AdminApplicationKey, UsageSummary, *time.Time, error) {
 	var app Application
-	err := s.DB.QueryRow(ctx, `SELECT id,name,group_name,disabled FROM applications WHERE id=$1`, id).Scan(&app.ID, &app.Name, &app.GroupName, &app.Disabled)
+	err := s.DB.QueryRow(ctx, `SELECT id,name,group_name,disabled,allow_workspaces FROM applications WHERE id=$1`, id).Scan(&app.ID, &app.Name, &app.GroupName, &app.Disabled, &app.AllowWorkspaces)
 	if err != nil {
 		return app, nil, nil, UsageSummary{}, nil, err
 	}
