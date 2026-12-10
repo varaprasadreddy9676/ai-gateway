@@ -72,36 +72,49 @@ func TestBudgetAlertDeliveredOncePerMonth(t *testing.T) {
 	if status, out := submit(t, s, "trigger the alert", "", 0); status != http.StatusAccepted {
 		t.Fatalf("submit status=%d out=%v", status, out)
 	}
-	select {
-	case d := <-deliveries:
-		if got := d.headers.Get("X-Gateway-Event"); got != "budget.alert" {
-			t.Fatalf("event header = %q", got)
+	var alert delivery
+	for alert.body == nil {
+		select {
+		case d := <-deliveries:
+			if d.headers.Get("X-Gateway-Event") != "budget.alert" {
+				continue // the task's own task.succeeded webhook may arrive first
+			}
+			alert = d
+		case <-time.After(10 * time.Second):
+			t.Fatal("budget alert was not delivered")
 		}
-		timestamp, err := strconv.ParseInt(d.headers.Get("X-Gateway-Timestamp"), 10, 64)
-		if err != nil {
-			t.Fatalf("timestamp: %v", err)
-		}
-		if got, want := d.headers.Get("X-Gateway-Signature"), webhooks.Sign([]byte(secret), timestamp, d.body); got != want {
-			t.Fatalf("signature = %q, want %q", got, want)
-		}
-		var payload map[string]any
-		if err := json.Unmarshal(d.body, &payload); err != nil {
-			t.Fatal(err)
-		}
-		if payload["event"] != "budget.alert" || payload["application_id"] != s.app || payload["spent_usd"] != float64(6) || payload["budget_usd"] != float64(10) {
-			t.Fatalf("payload = %v", payload)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("budget alert was not delivered")
+	}
+	if got := alert.headers.Get("X-Gateway-Event"); got != "budget.alert" {
+		t.Fatalf("event header = %q", got)
+	}
+	timestamp, err := strconv.ParseInt(alert.headers.Get("X-Gateway-Timestamp"), 10, 64)
+	if err != nil {
+		t.Fatalf("timestamp: %v", err)
+	}
+	if got, want := alert.headers.Get("X-Gateway-Signature"), webhooks.Sign([]byte(secret), timestamp, alert.body); got != want {
+		t.Fatalf("signature = %q, want %q", got, want)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(alert.body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["event"] != "budget.alert" || payload["application_id"] != s.app || payload["spent_usd"] != float64(6) || payload["budget_usd"] != float64(10) {
+		t.Fatalf("payload = %v", payload)
 	}
 
 	// A second submission in the same month must not alert again.
 	if status, out := submit(t, s, "no duplicate alert", "", 0); status != http.StatusAccepted {
 		t.Fatalf("second submit status=%d out=%v", status, out)
 	}
-	select {
-	case extra := <-deliveries:
-		t.Fatalf("duplicate budget alert delivered: %s", extra.body)
-	case <-time.After(1500 * time.Millisecond):
+	deadline := time.After(1500 * time.Millisecond)
+	for {
+		select {
+		case extra := <-deliveries:
+			if extra.headers.Get("X-Gateway-Event") == "budget.alert" {
+				t.Fatalf("duplicate budget alert delivered: %s", extra.body)
+			}
+		case <-deadline:
+			return
+		}
 	}
 }

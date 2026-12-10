@@ -463,7 +463,7 @@ func (s *Server) recordModelUsage(r *http.Request, profile string, c router.Cand
 			responseBody = mustJSON(map[string]string{"text": responseText})
 		}
 	}
-	_, _ = s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,input_tokens,output_tokens,cost_usd,request_body,response_body) VALUES($1,$2,'chat',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, appID(r), profile, c.Engine, c.AccountID, c.Model, started, time.Since(started).Milliseconds(), status, errorJSON, u.InputTokens, u.OutputTokens, u.CostUSD, requestBody, responseBody)
+	_, _ = s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,input_tokens,output_tokens,cached_read_tokens,cached_write_tokens,cost_usd,request_body,response_body) VALUES($1,$2,'chat',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, appID(r), profile, c.Engine, c.AccountID, c.Model, started, time.Since(started).Milliseconds(), status, errorJSON, u.InputTokens, u.OutputTokens, u.CachedReadTokens, u.CachedWriteTokens, u.CostUSD, requestBody, responseBody)
 	s.maybeBudgetAlert(r.Context(), appID(r))
 }
 

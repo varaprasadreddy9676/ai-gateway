@@ -315,7 +315,7 @@ func (s *Server) listRequests(w http.ResponseWriter, r *http.Request) {
 }
 func usageFilter(r *http.Request) store.UsageFilter {
 	q := r.URL.Query()
-	return store.UsageFilter{Application: q.Get("application"), Account: q.Get("account"), Engine: q.Get("engine"), From: q.Get("from"), To: q.Get("to")}
+	return store.UsageFilter{Application: q.Get("application"), Account: q.Get("account"), Engine: q.Get("engine"), Profile: q.Get("profile"), From: q.Get("from"), To: q.Get("to")}
 }
 func optionalString(v string) *string {
 	if v == "" {

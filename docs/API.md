@@ -355,9 +355,10 @@ Each profile target can set `effort`, `speed` (`standard` or `fast`), and `allow
 
 | Method | Path | Description | Success Status |
 |---|---|---|---|
-| `GET` | `/admin/v1/usage` | Aggregated counts (`application`, `account`, `engine`, `from`, `to`) | `200 OK` |
-| `GET` | `/admin/v1/requests` | Paginated request log (`application`, `account`, `engine`, `from`, `to`, `limit`, `offset`) | `200 OK` |
-| `GET` | `/admin/v1/requests/{id}` | Request metadata and, when `GW_TRACE_BODIES` is enabled, captured request messages and response text | `200 OK` |
+| `GET` | `/admin/v1/usage` | Aggregated counts (`application`, `account`, `engine`, `profile`, `from`, `to`) | `200 OK` |
+| `GET` | `/admin/v1/usage/profiles` | Per-profile aggregates for a range: requests, failures, success rate, average/p50/p95 latency, tokens, cached tokens, cost (`application`, `engine`, `from`, `to`) | `200 OK` |
+| `GET` | `/admin/v1/requests` | Paginated request log (`application`, `account`, `engine`, `profile`, `from`, `to`, `limit`, `offset`) | `200 OK` |
+| `GET` | `/admin/v1/requests/{id}` | Request metadata (including cached input tokens) and, when `GW_TRACE_BODIES` is enabled, captured request messages and response text | `200 OK` |
 | `GET` | `/admin/v1/sessions` | Paginated CLI sessions (`application`, `limit`, `offset`), with application/account names and busy state | `200 OK` |
 | `DELETE` | `/admin/v1/sessions/{id}` | Queue removal of an idle session (`409 session_busy` while a turn runs) | `202 Accepted` |
 | `GET` | `/admin/v1/tasks` | Paginated task list (`status`, `application`, `account`, `profile`, `from`, `to`, `limit`, `offset`) | `200 OK` |
@@ -443,7 +444,36 @@ curl -i http://localhost:8080/v1/models \
 | Profile `timeout_s` | `>= 1` (default `600`) | `0` or omitted defaults to `600`. |
 | Account `max_concurrency` | `>= 1` (default `1`) | `0` or omitted defaults to `1`; cooldowns escalate `60s`, `120s`, `240s`, capped at `5m`. |
 
+### Per-profile usage
+
+`GET /admin/v1/usage/profiles` groups requests by profile so an application can tell its intelligence steps apart (query rewrite, rerank, answer, judge). Defaults to the last 7 days; `from` and `to` are RFC3339.
+
+```json
+{
+  "from": "2026-12-04T00:00:00Z",
+  "to": "2026-12-11T00:00:00Z",
+  "profiles": [
+    {
+      "profile": "rag-answer",
+      "requests": 120,
+      "failures": 3,
+      "success_rate": 0.975,
+      "avg_duration_ms": 1840.5,
+      "p50_duration_ms": 1502,
+      "p95_duration_ms": 4200,
+      "input_tokens": 984000,
+      "output_tokens": 61000,
+      "cached_read_tokens": 720000,
+      "cached_write_tokens": 40000,
+      "cost_usd": 12.4
+    }
+  ]
+}
+```
+
+Durations are milliseconds, `success_rate` is 0–1, and cached tokens are only recorded for model-engine chat completions.
+
 ```sh
-curl -fsS "http://localhost:8080/admin/v1/requests?limit=25&offset=0" \
+curl -fsS "http://localhost:8080/admin/v1/requests?profile=rag-answer&limit=25&offset=0" \
   -H "Authorization: Bearer gw_admin_xxx"
 ```

@@ -125,29 +125,33 @@ type Profile struct {
 	TimeoutS   int             `json:"timeout_s"`
 	Targets    []Target        `json:"targets"`
 }
-type UsageFilter struct{ Application, Account, Engine, From, To string }
+type UsageFilter struct{ Application, Account, Engine, Profile, From, To string }
 type UsageSummary struct {
-	Requests     int64 `json:"requests"`
-	Failures     int64 `json:"failures"`
-	InputTokens  int64 `json:"input_tokens"`
-	OutputTokens int64 `json:"output_tokens"`
-	DurationMS   int64 `json:"duration_ms"`
+	Requests          int64 `json:"requests"`
+	Failures          int64 `json:"failures"`
+	InputTokens       int64 `json:"input_tokens"`
+	OutputTokens      int64 `json:"output_tokens"`
+	CachedReadTokens  int64 `json:"cached_read_tokens"`
+	CachedWriteTokens int64 `json:"cached_write_tokens"`
+	DurationMS        int64 `json:"duration_ms"`
 }
 type RequestRow struct {
-	ID            int64           `json:"id"`
-	ApplicationID *string         `json:"application_id"`
-	Profile       string          `json:"profile"`
-	Kind          string          `json:"kind"`
-	Engine        *string         `json:"engine,omitempty"`
-	AccountID     *string         `json:"account_id,omitempty"`
-	Model         *string         `json:"model,omitempty"`
-	TaskID        *string         `json:"task_id,omitempty"`
-	StartedAt     any             `json:"started_at"`
-	DurationMS    int64           `json:"duration_ms"`
-	Status        string          `json:"status"`
-	Error         json.RawMessage `json:"error,omitempty"`
-	InputTokens   *int64          `json:"input_tokens,omitempty"`
-	OutputTokens  *int64          `json:"output_tokens,omitempty"`
+	ID                int64           `json:"id"`
+	ApplicationID     *string         `json:"application_id"`
+	Profile           string          `json:"profile"`
+	Kind              string          `json:"kind"`
+	Engine            *string         `json:"engine,omitempty"`
+	AccountID         *string         `json:"account_id,omitempty"`
+	Model             *string         `json:"model,omitempty"`
+	TaskID            *string         `json:"task_id,omitempty"`
+	StartedAt         any             `json:"started_at"`
+	DurationMS        int64           `json:"duration_ms"`
+	Status            string          `json:"status"`
+	Error             json.RawMessage `json:"error,omitempty"`
+	InputTokens       *int64          `json:"input_tokens,omitempty"`
+	OutputTokens      *int64          `json:"output_tokens,omitempty"`
+	CachedReadTokens  *int64          `json:"cached_read_tokens,omitempty"`
+	CachedWriteTokens *int64          `json:"cached_write_tokens,omitempty"`
 }
 
 func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
@@ -298,11 +302,11 @@ func (s *Store) MarkAppKeyUsed(ctx context.Context, app string, hash []byte) err
 }
 func (s *Store) UsageSummary(ctx context.Context, f UsageFilter) (UsageSummary, error) {
 	var u UsageSummary
-	err := s.DB.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE status<>'succeeded'),coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0),coalesce(sum(duration_ms),0) FROM requests WHERE ($1='' OR application_id=$1) AND ($2='' OR account_id=$2) AND ($3='' OR engine=$3) AND ($4='' OR started_at >= NULLIF($4,'')::timestamptz) AND ($5='' OR started_at < NULLIF($5,'')::timestamptz)`, f.Application, f.Account, f.Engine, f.From, f.To).Scan(&u.Requests, &u.Failures, &u.InputTokens, &u.OutputTokens, &u.DurationMS)
+	err := s.DB.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE status<>'succeeded'),coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0),coalesce(sum(cached_read_tokens),0),coalesce(sum(cached_write_tokens),0),coalesce(sum(duration_ms),0) FROM requests WHERE ($1='' OR application_id=$1) AND ($2='' OR account_id=$2) AND ($3='' OR engine=$3) AND ($4='' OR profile=$4) AND ($5='' OR started_at >= NULLIF($5,'')::timestamptz) AND ($6='' OR started_at < NULLIF($6,'')::timestamptz)`, f.Application, f.Account, f.Engine, f.Profile, f.From, f.To).Scan(&u.Requests, &u.Failures, &u.InputTokens, &u.OutputTokens, &u.CachedReadTokens, &u.CachedWriteTokens, &u.DurationMS)
 	return u, err
 }
 func (s *Store) ListRequests(ctx context.Context, f UsageFilter, limit, offset int) ([]RequestRow, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id,application_id,profile,kind,engine,account_id,model,task_id,started_at,duration_ms,status,error,input_tokens,output_tokens FROM requests WHERE ($1='' OR application_id=$1) AND ($2='' OR account_id=$2) AND ($3='' OR engine=$3) AND ($4='' OR started_at >= NULLIF($4,'')::timestamptz) AND ($5='' OR started_at < NULLIF($5,'')::timestamptz) ORDER BY started_at DESC,id DESC LIMIT $6 OFFSET $7`, f.Application, f.Account, f.Engine, f.From, f.To, limit, offset)
+	rows, err := s.DB.Query(ctx, `SELECT id,application_id,profile,kind,engine,account_id,model,task_id,started_at,duration_ms,status,error,input_tokens,output_tokens,cached_read_tokens,cached_write_tokens FROM requests WHERE ($1='' OR application_id=$1) AND ($2='' OR account_id=$2) AND ($3='' OR engine=$3) AND ($4='' OR profile=$4) AND ($5='' OR started_at >= NULLIF($5,'')::timestamptz) AND ($6='' OR started_at < NULLIF($6,'')::timestamptz) ORDER BY started_at DESC,id DESC LIMIT $7 OFFSET $8`, f.Application, f.Account, f.Engine, f.Profile, f.From, f.To, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +314,7 @@ func (s *Store) ListRequests(ctx context.Context, f UsageFilter, limit, offset i
 	out := []RequestRow{}
 	for rows.Next() {
 		var r RequestRow
-		if err := rows.Scan(&r.ID, &r.ApplicationID, &r.Profile, &r.Kind, &r.Engine, &r.AccountID, &r.Model, &r.TaskID, &r.StartedAt, &r.DurationMS, &r.Status, &r.Error, &r.InputTokens, &r.OutputTokens); err != nil {
+		if err := rows.Scan(&r.ID, &r.ApplicationID, &r.Profile, &r.Kind, &r.Engine, &r.AccountID, &r.Model, &r.TaskID, &r.StartedAt, &r.DurationMS, &r.Status, &r.Error, &r.InputTokens, &r.OutputTokens, &r.CachedReadTokens, &r.CachedWriteTokens); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -44,6 +45,13 @@ func TestModelChatForwardsContentBlocksAndCachedUsage(t *testing.T) {
 	}
 	if len(backend.gotMessages) != 1 || !strings.Contains(string(backend.gotMessages[0].ContentRaw), "cache_control") {
 		t.Fatalf("content blocks not forwarded: %+v", backend.gotMessages)
+	}
+	var storedCached *int64
+	if err := apiTestStore.DB.QueryRow(context.Background(), `SELECT cached_read_tokens FROM requests WHERE profile=$1 ORDER BY id DESC LIMIT 1`, profile).Scan(&storedCached); err != nil {
+		t.Fatal(err)
+	}
+	if storedCached == nil || *storedCached != 42 {
+		t.Fatalf("cached tokens not recorded: %v", storedCached)
 	}
 }
 

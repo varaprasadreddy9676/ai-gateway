@@ -87,6 +87,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/profiles", s.listProfiles)
 		r.Put("/profiles/{id}", s.updateProfile)
 		r.Delete("/profiles/{id}", s.deleteProfile)
+		r.Get("/usage/profiles", s.profileUsage)
 		r.Get("/usage", s.usage)
 		r.Get("/requests", s.listRequests)
 		r.Get("/requests/{id}", s.adminRequestDetails)

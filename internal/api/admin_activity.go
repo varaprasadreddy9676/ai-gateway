@@ -214,6 +214,20 @@ func (s *Server) adminTaskDetails(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"task": task.AdminTask, "request": request, "timeline": timeline, "events": events, "result": resultValue, "response": response, "result_summary": map[string]any{"input_tokens": result.InputTokens, "output_tokens": result.OutputTokens, "artifact_count": len(artifacts), "text_bytes": len(result.Text)}, "artifacts": artifacts, "attempts": attemptTrace})
 }
 
+func (s *Server) profileUsage(w http.ResponseWriter, r *http.Request) {
+	from, to, err := parseAdminRange(r, 7*24*time.Hour)
+	if err != nil {
+		fail(w, r, 400, "invalid_filter", err.Error(), nil)
+		return
+	}
+	rows, err := s.Store.ProfileUsage(r.Context(), usageFilter(r), from, to)
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"from": from, "to": to, "profiles": rows})
+}
+
 func (s *Server) adminRequestDetails(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil || id < 1 {
@@ -225,8 +239,8 @@ func (s *Server) adminRequestDetails(w http.ResponseWriter, r *http.Request) {
 	var started time.Time
 	var duration int64
 	var errorData, requestBody, responseBody []byte
-	var inputTokens, outputTokens *int64
-	err = s.Store.DB.QueryRow(r.Context(), `SELECT q.application_id,a.name,q.profile,q.kind,q.engine,q.account_id,c.name,q.model,q.task_id,q.started_at,q.duration_ms,q.status,q.error,q.input_tokens,q.output_tokens,q.request_body,q.response_body FROM requests q LEFT JOIN applications a ON a.id=q.application_id LEFT JOIN accounts c ON c.id=q.account_id WHERE q.id=$1`, id).Scan(&appID, &appName, &profile, &kind, &engine, &accountID, &accountName, &model, &taskID, &started, &duration, &status, &errorData, &inputTokens, &outputTokens, &requestBody, &responseBody)
+	var inputTokens, outputTokens, cachedRead, cachedWrite *int64
+	err = s.Store.DB.QueryRow(r.Context(), `SELECT q.application_id,a.name,q.profile,q.kind,q.engine,q.account_id,c.name,q.model,q.task_id,q.started_at,q.duration_ms,q.status,q.error,q.input_tokens,q.output_tokens,q.cached_read_tokens,q.cached_write_tokens,q.request_body,q.response_body FROM requests q LEFT JOIN applications a ON a.id=q.application_id LEFT JOIN accounts c ON c.id=q.account_id WHERE q.id=$1`, id).Scan(&appID, &appName, &profile, &kind, &engine, &accountID, &accountName, &model, &taskID, &started, &duration, &status, &errorData, &inputTokens, &outputTokens, &cachedRead, &cachedWrite, &requestBody, &responseBody)
 	if err == store.ErrNotFound {
 		fail(w, r, 404, "not_found", "request not found", nil)
 		return
@@ -235,7 +249,7 @@ func (s *Server) adminRequestDetails(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	out := map[string]any{"id": id, "application": map[string]any{"id": appID, "name": appName}, "profile": profile, "kind": kind, "engine": engine, "account": map[string]any{"id": accountID, "name": accountName}, "model": model, "task_id": taskID, "started_at": started, "duration_ms": duration, "status": status, "error": redactEvent(errorData), "usage": map[string]any{"input_tokens": inputTokens, "output_tokens": outputTokens}}
+	out := map[string]any{"id": id, "application": map[string]any{"id": appID, "name": appName}, "profile": profile, "kind": kind, "engine": engine, "account": map[string]any{"id": accountID, "name": accountName}, "model": model, "task_id": taskID, "started_at": started, "duration_ms": duration, "status": status, "error": redactEvent(errorData), "usage": map[string]any{"input_tokens": inputTokens, "output_tokens": outputTokens, "cached_read_tokens": cachedRead, "cached_write_tokens": cachedWrite}}
 	if gatewayBodiesEnabled() {
 		var request, response any
 		if len(requestBody) > 0 {

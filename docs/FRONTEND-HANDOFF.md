@@ -1,0 +1,125 @@
+# Frontend handoff: per-profile usage
+
+Backend is finished and merged. This document is the spec for the remaining console work; no
+backend changes are needed.
+
+## What exists now
+
+`GET /admin/v1/usage/profiles` returns one row per profile for a time range. It is admin-token
+authenticated like the other `/admin/v1` routes.
+
+**Query parameters** (all optional):
+
+| Param | Notes |
+| --- | --- |
+| `from` | RFC3339, inclusive. Default: 7 days ago |
+| `to` | RFC3339, exclusive. Default: now |
+| `application` | Application ID |
+| `engine` | `codex`, `claude_code`, `agy`, `openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible` |
+
+**Response**:
+
+```json
+{
+  "from": "2026-12-04T00:00:00Z",
+  "to": "2026-12-11T00:00:00Z",
+  "profiles": [
+    {
+      "profile": "rag-answer",
+      "requests": 120,
+      "failures": 3,
+      "success_rate": 0.975,
+      "avg_duration_ms": 1840.5,
+      "p50_duration_ms": 1502,
+      "p95_duration_ms": 4200,
+      "input_tokens": 984000,
+      "output_tokens": 61000,
+      "cached_read_tokens": 720000,
+      "cached_write_tokens": 40000,
+      "cost_usd": 12.4
+    }
+  ]
+}
+```
+
+- Rows are ordered by request count, descending.
+- `success_rate` is 0–1; durations are milliseconds; `cost_usd` is the recorded provider cost.
+- Cached token counters are only non-zero for model-engine chat completions (subscription CLI
+  tasks report no cache activity). Treat them as optional in the UI.
+- An empty `profiles` array is a valid result.
+
+**Drill-down**: the requests and summary endpoints now accept `profile`:
+
+- `GET /admin/v1/requests?profile=rag-answer&from=...&to=...&limit=...&offset=...`
+- `GET /admin/v1/usage?profile=rag-answer&from=...&to=...`
+- Request details (`GET /admin/v1/requests/{id}`) include `usage.cached_read_tokens` and
+  `usage.cached_write_tokens`.
+
+## Work to do
+
+1. **Types + client** in `web/src/api.ts`:
+
+   ```ts
+   export type ProfileUsage = {
+     profile: string
+     requests: number
+     failures: number
+     success_rate: number
+     avg_duration_ms: number
+     p50_duration_ms: number
+     p95_duration_ms: number
+     input_tokens: number
+     output_tokens: number
+     cached_read_tokens: number
+     cached_write_tokens: number
+     cost_usd: number
+   }
+   export type ProfileUsageResponse = {
+     from: string
+     to: string
+     profiles: ProfileUsage[]
+   }
+   // add to createApi's returned object:
+   profileUsage: (query = '', signal?: AbortSignal) =>
+     request<ProfileUsageResponse>(admin(`/usage/profiles${query}`), { signal }),
+   ```
+
+2. **Usage tab** (`web/src/pages/activity/UsageSection.tsx`, rendered from
+   `web/src/pages/ActivityPage.tsx`): add a **By profile** card below the existing chart.
+   - Reuse the page's current `from`/`to`, application and engine filters; do not add new global
+     controls.
+   - Show a table with columns: Profile, Requests, Success, p50, p95, Tokens in/out, Cached
+     read/write, Cost.
+   - Format: `formatDuration` for p50/p95 (already exists), success as e.g. `97.5%`, tokens
+     compact (`984k`), cost with `$` and two decimals (four for values under `$0.01`).
+   - Each row gets a "View requests" action that switches to the Requests tab with the profile
+     filter applied (the page already stores filters; add `profile` to its filter state and to
+     the requests query string).
+   - States: skeleton while loading, `ErrorCard` with retry, `EmptyState` when no requests match.
+   - Query key: `['profile-usage', from, to, application, engine]`; refetch on the same live
+     interval as the rest of the Usage tab if it polls.
+
+3. **Requests tab**: add a visible "Profile" filter chip/select populated from the profile usage
+   rows (or `GET /admin/v1/profiles`), and include `profile` in the requests query. This is what
+   makes drill-down work.
+   - Optionally show cached tokens as a column in the request table; details sheet already shows
+     them.
+
+4. **Tests/build**: `cd web && npm run typecheck && npm test && npm run build`. Add a Vitest test
+   for the formatter if you add one; no Playwright change is required.
+
+## Acceptance
+
+- Usage tab shows one row per profile with the columns above, respecting the current range and
+  application/engine filters.
+- "View requests" lands on the Requests tab filtered to that profile and the same range.
+- Empty and error states are handled; no layout overflow at 375/768/1024/1440 px.
+- No backend or migration changes.
+
+## Notes
+
+- The console already has sessions, runtime configuration, budgets/alerts, webhooks, workspace
+  permissions and advanced account config; do not rebuild those.
+- If you want a cache-effectiveness column, compute `cached_read_tokens / (input_tokens +
+  cached_read_tokens)` and label it "Cache reads" rather than a hit rate, since writes are not
+  included.
