@@ -2,21 +2,25 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/api"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
 )
 
 func main() {
 	if len(os.Args) < 2 {
 		log.Fatal("usage: gw serve|worker|migrate")
 	}
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	dsn := os.Getenv("GW_DATABASE_URL")
 	if dsn == "" {
 		dsn = "postgres://gw:gw@localhost:5432/gw?sslmode=disable"
@@ -31,22 +35,61 @@ func main() {
 		if e = s.Migrate(ctx); e != nil {
 			log.Fatal(e)
 		}
+		if e = tasks.MigrateRiver(ctx, s.DB); e != nil {
+			log.Fatal(e)
+		}
 	case "serve":
 		if e = s.Migrate(ctx); e != nil {
 			log.Fatal(e)
 		}
+		if e = tasks.MigrateRiver(ctx, s.DB); e != nil {
+			log.Fatal(e)
+		}
+		producer, err := tasks.NewProducer(s.DB)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer producer.Stop(ctx)
 		path := os.Getenv("GW_ADMIN_TOKEN_FILE")
 		if path == "" {
 			log.Fatal("GW_ADMIN_TOKEN_FILE is required")
 		}
-		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: (&api.Server{Store: s, AdminToken: path}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: (&api.Server{Store: s, AdminToken: path, River: producer, Tasks: &api.DBSubmitter{DB: s.DB, River: producer}}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 		log.Printf("gw serving on %s", srv.Addr)
 		if e = srv.ListenAndServe(); e != nil && e != http.ErrServerClosed {
 			log.Fatal(e)
 		}
 	case "worker":
-		fmt.Fprintln(os.Stderr, "worker is not configured")
-		os.Exit(1)
+		runnerClient, err := runner.NewFromEnv()
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer runnerClient.Docker.Close()
+		if err = tasks.RemoveOrphans(ctx, s.DB, runnerClient); err != nil {
+			log.Fatal("initial runner cleanup: ", err)
+		}
+		worker := tasks.NewWorker(s.DB, runnerClient)
+		client, err := worker.Client()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = client.Start(ctx); err != nil {
+			log.Fatal(err)
+		}
+		defer client.Stop(context.Background())
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+		log.Print("gw worker started on queue tasks")
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err = tasks.RemoveOrphans(ctx, s.DB, runnerClient); err != nil {
+					log.Printf("runner cleanup: %v", err)
+				}
+			}
+		}
 	default:
 		log.Fatal("unknown subcommand")
 	}

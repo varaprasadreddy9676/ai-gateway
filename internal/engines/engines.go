@@ -20,9 +20,10 @@ type Event struct {
 	Data any    `json:"data,omitempty"`
 }
 type Result struct {
-	Text                      string `json:"text"`
-	Structured                any    `json:"structured,omitempty"`
-	InputTokens, OutputTokens int64
+	Text         string `json:"text"`
+	Structured   any    `json:"structured,omitempty"`
+	InputTokens  int64  `json:"input_tokens,omitempty"`
+	OutputTokens int64  `json:"output_tokens,omitempty"`
 }
 type Adapter interface {
 	Engine() string
@@ -104,6 +105,10 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 				item, _ := m["item"].(map[string]any)
 				if item["type"] == "agent_message" {
 					out.Text = textAt(item["text"])
+					var structured any
+					if json.Unmarshal([]byte(out.Text), &structured) == nil {
+						out.Structured = structured
+					}
 					emit(Event{"message", out.Text})
 				}
 			}

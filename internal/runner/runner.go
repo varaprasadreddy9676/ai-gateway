@@ -1,0 +1,321 @@
+// Package runner executes one engine invocation in a hardened Docker container.
+package runner
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	containertypes "github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/mount"
+	"github.com/docker/docker/client"
+	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
+)
+
+type File struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+type Request struct {
+	TaskID                     string
+	Attempt                    int
+	Engine                     string
+	Model                      string
+	Instructions               string
+	Files                      []File
+	OutputSchema               json.RawMessage
+	StateVolume                string
+	ConfigDir                  string
+	Timeout                    time.Duration
+	Memory                     int64
+	NanoCPUs                   int64
+	Network                    string
+	FakeCLIAuthFailureDisabled bool
+}
+type Artifact struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+type Result struct {
+	engines.Result
+	Artifacts []Artifact `json:"files,omitempty"`
+}
+type EventFunc func(engines.Event)
+type Runner struct {
+	Docker *client.Client
+	Image  string
+}
+
+func NewFromEnv() (*Runner, error) {
+	c, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		return nil, err
+	}
+	return &Runner{Docker: c, Image: env("GW_RUNNER_IMAGE", "gw-fakecli:test")}, nil
+}
+
+func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result Result, runErr error) {
+	if emit == nil {
+		emit = func(engines.Event) {}
+	}
+	if req.Timeout <= 0 {
+		req.Timeout = 10 * time.Minute
+	}
+	runCtx, cancelRun := context.WithTimeout(ctx, req.Timeout)
+	defer cancelRun()
+	if req.Network == "" {
+		req.Network = env("GW_RUNNER_NETWORK", "none")
+	}
+	if req.Memory <= 0 {
+		req.Memory = 2 << 30
+	}
+	if req.NanoCPUs <= 0 {
+		req.NanoCPUs = 2_000_000_000
+	}
+	base, err := os.MkdirTemp(env("GW_RUNNER_TMP_DIR", os.TempDir()), "gw-task-")
+	if err != nil {
+		return result, err
+	}
+	defer func() {
+		if e := os.RemoveAll(base); runErr == nil && e != nil {
+			runErr = e
+		}
+	}()
+	workspace, outDir := filepath.Join(base, "workspace"), filepath.Join(base, "out")
+	if err = os.MkdirAll(workspace, 0755); err != nil {
+		return result, err
+	}
+	if err = os.MkdirAll(outDir, 0777); err != nil {
+		return result, err
+	}
+	if err = os.Chmod(workspace, 0755); err != nil {
+		return result, err
+	}
+	if err = os.Chmod(outDir, 0777); err != nil {
+		return result, err
+	}
+	for _, f := range req.Files {
+		name := filepath.Clean(f.Name)
+		if name == "." || filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
+			return result, fmt.Errorf("invalid workspace filename %q", f.Name)
+		}
+		p := filepath.Join(workspace, name)
+		if err = os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+			return result, err
+		}
+		if err = os.Chmod(filepath.Dir(p), 0755); err != nil {
+			return result, err
+		}
+		if err = os.WriteFile(p, []byte(f.Text), 0644); err != nil {
+			return result, err
+		}
+	}
+	adapter, err := adapterFor(req.Engine)
+	if err != nil {
+		return result, err
+	}
+	spec := engines.Spec{Model: req.Model, Instructions: req.Instructions}
+	if len(req.OutputSchema) > 0 {
+		schemaPath := filepath.Join(workspace, ".gw-output-schema.json")
+		if err = os.WriteFile(schemaPath, req.OutputSchema, 0644); err != nil {
+			return result, err
+		}
+		spec.OutputSchema = "/workspace/.gw-output-schema.json"
+	}
+	account := engines.Account{StateVolume: req.ConfigDir}
+	config, env := engineHome(req.Engine)
+	for k, v := range adapter.Env(spec, account) {
+		env = append(env, k+"="+v)
+	}
+	if req.FakeCLIAuthFailureDisabled {
+		env = append(env, "FAKECLI_AUTH_FAILURE=0")
+	}
+	args := adapter.Command(spec)
+	containerConfig := &containertypes.Config{Image: r.Image, Cmd: args, Env: env, WorkingDir: "/workspace", User: "1000:1000", Labels: map[string]string{"gw.task": req.TaskID, "gw.attempt": fmt.Sprint(req.Attempt)}}
+	if req.Engine == "codex" {
+		containerConfig.OpenStdin = true
+		containerConfig.StdinOnce = true
+	}
+	hostConfig := &containertypes.HostConfig{ReadonlyRootfs: true, NetworkMode: containertypes.NetworkMode(req.Network), CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, Resources: containertypes.Resources{PidsLimit: ptrInt64(256), Memory: req.Memory, NanoCPUs: req.NanoCPUs}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,size=536870912"}, Mounts: []mount.Mount{
+		{Type: mount.TypeBind, Source: workspace, Target: "/workspace", ReadOnly: true},
+		{Type: mount.TypeBind, Source: outDir, Target: "/out"},
+		{Type: mount.TypeVolume, Source: req.StateVolume, Target: config},
+	}}
+	created, err := r.Docker.ContainerCreate(runCtx, containerConfig, hostConfig, nil, nil, "")
+	if err != nil {
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			return result, ErrTimeout
+		}
+		return result, fmt.Errorf("create runner container: %w", err)
+	}
+	defer func() {
+		rmCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = r.Docker.ContainerRemove(rmCtx, created.ID, containertypes.RemoveOptions{Force: true, RemoveVolumes: false})
+	}()
+	attach, err := r.Docker.ContainerAttach(runCtx, created.ID, containertypes.AttachOptions{Stream: true, Stdout: true, Stderr: true, Stdin: req.Engine == "codex"})
+	if err != nil {
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			return result, ErrTimeout
+		}
+		return result, fmt.Errorf("attach runner container: %w", err)
+	}
+	defer attach.Close()
+	if err = r.Docker.ContainerStart(runCtx, created.ID, containertypes.StartOptions{}); err != nil {
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			return result, ErrTimeout
+		}
+		return result, fmt.Errorf("start runner container: %w", err)
+	}
+	if req.Engine == "codex" {
+		_, _ = io.WriteString(attach.Conn, req.Instructions)
+		_, _ = io.WriteString(attach.Conn, "\n")
+		_ = attach.CloseWrite()
+	}
+	stdout := &eventStreamWriter{adapter: adapter, emit: emit}
+	stderr := new(bytes.Buffer)
+	copyDone := make(chan error, 1)
+	go func() { _, e := stdcopy.StdCopy(stdout, stderr, attach.Reader); copyDone <- e }()
+	waitCh, errCh := r.Docker.ContainerWait(runCtx, created.ID, containertypes.WaitConditionNotRunning)
+	var waitErr error
+	select {
+	case e := <-errCh:
+		waitErr = e
+	case status := <-waitCh:
+		if status.Error != nil {
+			waitErr = errors.New(status.Error.Message)
+		}
+		if status.StatusCode != 0 {
+			waitErr = fmt.Errorf("CLI exited %d: %s", status.StatusCode, strings.TrimSpace(stderr.String()))
+		}
+	case <-runCtx.Done():
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = r.Docker.ContainerStop(stopCtx, created.ID, containertypes.StopOptions{Timeout: ptrInt(3)})
+		stopCancel()
+		killCtx, killCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = r.Docker.ContainerKill(killCtx, created.ID, "KILL")
+		killCancel()
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			return result, ErrTimeout
+		}
+		return result, runCtx.Err()
+	}
+	select {
+	case <-copyDone:
+	case <-time.After(2 * time.Second):
+	}
+	stdout.flushEvent()
+	parsed, parseErr := adapter.Parse(stdout.Bytes(), nil)
+	if waitErr != nil {
+		return result, waitErr
+	}
+	if parseErr != nil {
+		return result, parseErr
+	}
+	result.Result = parsed
+	err = filepath.WalkDir(outDir, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !entry.Type().IsRegular() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		name, err := filepath.Rel(outDir, path)
+		if err != nil {
+			return err
+		}
+		result.Artifacts = append(result.Artifacts, Artifact{Name: filepath.ToSlash(name), Size: info.Size()})
+		return nil
+	})
+	if err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+// eventStreamWriter stores stdout while parsing complete JSONL records as the CLI emits them.
+type eventStreamWriter struct {
+	mu      sync.Mutex
+	all     bytes.Buffer
+	pending bytes.Buffer
+	adapter engines.Adapter
+	emit    EventFunc
+}
+
+func (w *eventStreamWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, _ = w.all.Write(p)
+	_, _ = w.pending.Write(p)
+	for {
+		line, err := w.pending.ReadString('\n')
+		if err != nil {
+			if err == io.EOF {
+				w.pending.WriteString(line)
+				break
+			}
+			return len(p), err
+		}
+		_, _ = w.adapter.Parse([]byte(line), w.emit)
+	}
+	return len(p), nil
+}
+func (w *eventStreamWriter) Bytes() []byte {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]byte(nil), w.all.Bytes()...)
+}
+func (w *eventStreamWriter) flushEvent() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.pending.Len() > 0 {
+		_, _ = w.adapter.Parse(w.pending.Bytes(), w.emit)
+		w.pending.Reset()
+	}
+}
+
+var ErrTimeout = errors.New("runner timed out")
+
+func adapterFor(engine string) (engines.Adapter, error) {
+	switch engine {
+	case "codex":
+		return engines.Codex{}, nil
+	case "claude_code":
+		return engines.ClaudeCode{}, nil
+	case "agy":
+		return engines.Agy{}, nil
+	default:
+		return nil, fmt.Errorf("unsupported engine %q", engine)
+	}
+}
+func engineHome(engine string) (string, []string) {
+	switch engine {
+	case "codex":
+		return "/home/agent/.codex", []string{"HOME=/home/agent"}
+	case "claude_code":
+		return "/home/agent/.claude", []string{"HOME=/home/agent"}
+	default:
+		return "/home/agent", []string{"HOME=/home/agent"}
+	}
+}
+func env(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+func ptrInt64(v int64) *int64 { return &v }
+func ptrInt(v int) *int       { return &v }
