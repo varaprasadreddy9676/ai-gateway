@@ -138,12 +138,17 @@ func main() {
 		if err = worker.CleanupFiles(ctx); err != nil {
 			slog.Warn("file cleanup at start-up", "error", err)
 		}
+		cleanupHistory(ctx, worker)
+		retention := tasks.RetentionFromEnv()
+		slog.Info("history retention", "tasks", retention.Tasks.String(), "requests", retention.Requests.String())
 		ticker := time.NewTicker(tasks.RecoveryInterval)
 		defer ticker.Stop()
 		sessionTicker := time.NewTicker(5 * time.Second)
 		defer sessionTicker.Stop()
 		fileTicker := time.NewTicker(5 * time.Minute)
 		defer fileTicker.Stop()
+		historyTicker := time.NewTicker(tasks.HistoryCleanupInterval)
+		defer historyTicker.Stop()
 		slog.Info("gw worker started", "queue", "tasks")
 		for {
 			select {
@@ -164,10 +169,25 @@ func main() {
 				if err = worker.CleanupFiles(ctx); err != nil {
 					slog.Warn("file cleanup", "error", err)
 				}
+			case <-historyTicker.C:
+				cleanupHistory(ctx, worker)
 			}
 		}
 	default:
 		fatal("unknown subcommand")
+	}
+}
+
+// cleanupHistory prunes tasks and usage rows older than GW_TASK_RETENTION and
+// GW_REQUEST_RETENTION. A zero duration disables that side.
+func cleanupHistory(ctx context.Context, w *tasks.Worker) {
+	deletedTasks, deletedRequests, err := w.CleanupHistory(ctx, tasks.RetentionFromEnv(), time.Now())
+	if err != nil {
+		slog.Warn("history cleanup", "error", err)
+		return
+	}
+	if deletedTasks > 0 || deletedRequests > 0 {
+		slog.Info("history cleanup", "tasks", deletedTasks, "requests", deletedRequests)
 	}
 }
 
