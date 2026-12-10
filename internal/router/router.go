@@ -18,6 +18,8 @@ type Candidate struct {
 	AccountID      string
 	Engine         string
 	Model          string
+	Effort         string
+	Speed          string
 	Busy           int
 	MaxConcurrency int
 }
@@ -41,7 +43,7 @@ const (
 // target, in target order and then least busy first. Accounts the application is not allowed
 // to use never appear, because the join goes through application_accounts.
 const candidatesSQL = `
-SELECT t.position, t.engine, t.model, a.id, a.name, a.enabled, a.health, a.cooldown_until, a.max_concurrency,
+SELECT t.position, t.engine, t.model, t.effort, t.speed, a.id, a.name, a.enabled, a.health, a.cooldown_until, a.max_concurrency,
        (SELECT count(*) FROM tasks x WHERE x.account_id = a.id AND x.status = 'running') AS busy,
        a.auth_method, a.secret_enc IS NOT NULL
   FROM profiles p
@@ -72,7 +74,7 @@ func Select(ctx context.Context, db *pgxpool.Pool, appID, profile string, exclud
 			credentialConfigured     bool
 			cooldownUntil            *time.Time
 		)
-		if err := rows.Scan(&position, &c.Engine, &c.Model, &c.AccountID, &name, &enabled, &health,
+		if err := rows.Scan(&position, &c.Engine, &c.Model, &c.Effort, &c.Speed, &c.AccountID, &name, &enabled, &health,
 			&cooldownUntil, &c.MaxConcurrency, &c.Busy, &authMethod, &credentialConfigured); err != nil {
 			return Candidate{}, skips, err
 		}

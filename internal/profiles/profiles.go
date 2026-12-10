@@ -19,7 +19,14 @@ func Save(ctx context.Context, s *store.Store, p store.Profile, create bool) err
 		return ErrInvalid
 	}
 	for _, t := range p.Targets {
-		if !validEngine(t.Engine) || t.Model == "" {
+		if !validEngine(t.Engine) || t.Model == "" || (t.Speed != "" && t.Speed != "standard" && t.Speed != "fast") || (t.AllowCustomModel && t.Engine != "claude_code") {
+			return ErrInvalid
+		}
+		valid, err := s.ValidateTargetModel(ctx, t.Engine, t.Model, t.AllowCustomModel, t.Effort, t.Speed)
+		if err != nil {
+			return err
+		}
+		if !valid {
 			return ErrInvalid
 		}
 	}

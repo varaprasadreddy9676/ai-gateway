@@ -1,6 +1,8 @@
 export type Account = { id: string; name: string; engine: string; auth_method: string; health: string; health_detail?: string | null; enabled: boolean; max_concurrency: number; group_name?: string | null; cooldown_until?: string | null; login_expires_at?: string | null; config: Record<string, unknown> }
 export type Application = { id: string; name: string; group_name?: string | null; disabled: boolean }
-export type Target = { engine: string; model: string; account_id?: string }
+export type Target = { engine: string; model: string; account_id?: string; effort?: string; speed?: 'standard'|'fast'; allow_custom_model?: boolean }
+export type ModelOption = { model: string; label: string; description: string; efforts: string[]; default_effort: string; speeds: {id:string;name:string;description:string}[]; accounts: {account_id:string;account:string}[] }
+export type AccountModels = { models: {model:string;label:string;description:string;efforts:string[];default_effort:string;speeds:{id:string;name:string;description:string}[];visible:boolean}[]; last_refreshed_at?: string|null; last_error?: string }
 export type Profile = { id: string; name: string; kind: string; capability?: string | null; defaults: unknown; timeout_s: number; targets: Target[] }
 export type Usage = { requests: number; failures: number; input_tokens: number; output_tokens: number; duration_ms: number }
 export type RequestRow = { id: number; application_id?: string | null; profile: string; kind: string; engine?: string; account_id?: string; model?: string; task_id?: string; started_at: string; duration_ms: number; status: string; error?: unknown; input_tokens?: number; output_tokens?: number }
@@ -45,6 +47,9 @@ export function createApi(token: string, base = '') {
     cancelLogin: (id: string) => request<void>(admin(`/logins/${encodeURIComponent(id)}`), json('DELETE')),
     setCredentials: (id: string, api_key: string) => request<{ status: string }>(admin(`/accounts/${encodeURIComponent(id)}/credentials`), json('POST', { api_key })),
     testAccount: (id: string) => request<{ status: string }>(admin(`/accounts/${encodeURIComponent(id)}/test`), json('POST', {})),
+    accountModels: (id: string, signal?: AbortSignal) => request<AccountModels>(admin(`/accounts/${encodeURIComponent(id)}/models`), { signal }),
+    refreshAccountModels: (id: string) => request<void>(admin(`/accounts/${encodeURIComponent(id)}/models/refresh`), json('POST', {})),
+    models: (engine: string, signal?: AbortSignal) => request<ModelOption[]>(admin(`/models?engine=${encodeURIComponent(engine)}`), { signal }),
     applications: (signal?: AbortSignal) => request<Application[]>(admin('/applications'), { signal }),
     createApplication: (data: { name: string; group_name?: string }) => request<Application>(admin('/applications'), json('POST', data)),
     createKey: (id: string) => request<{ id: string; key: string; prefix: string }>(admin(`/applications/${encodeURIComponent(id)}/keys`), json('POST', {})),

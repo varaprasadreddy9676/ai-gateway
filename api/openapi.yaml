@@ -1159,6 +1159,17 @@ components:
             - string
             - "null"
           description: Optional specific account ID to pin this target to.
+        effort:
+          type: string
+          description: Optional reasoning effort supported by the selected model.
+        speed:
+          type: string
+          enum: [standard, fast]
+          default: standard
+        allow_custom_model:
+          type: boolean
+          default: false
+          description: Permit an unlisted full Claude Code model name.
 
     ProfileRequest:
       type: object
@@ -2434,6 +2445,65 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '503':
           $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/accounts/{id}/models:
+    get:
+      tags: [Admin - Accounts]
+      summary: List an account's discovered models
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      responses:
+        '200':
+          description: Account model catalog and refresh status.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  models:
+                    type: array
+                    items: { type: object }
+                  last_refreshed_at: { type: [string, 'null'], format: date-time }
+                  last_error: { type: string }
+        '401': { $ref: '#/components/responses/ErrorResponse' }
+        '404': { $ref: '#/components/responses/ErrorResponse' }
+  /admin/v1/accounts/{id}/models/refresh:
+    post:
+      tags: [Admin - Accounts]
+      summary: Queue an account model catalog refresh
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      responses:
+        '202': { description: Catalog refresh queued. }
+        '400': { $ref: '#/components/responses/ErrorResponse' }
+        '401': { $ref: '#/components/responses/ErrorResponse' }
+        '404': { $ref: '#/components/responses/ErrorResponse' }
+
+  /admin/v1/models:
+    get:
+      tags: [Admin - Models]
+      summary: List the visible model union across enabled engine accounts
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: engine
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Models, effort and speed options, and offering accounts.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object }
+        '400': { $ref: '#/components/responses/ErrorResponse' }
+        '401': { $ref: '#/components/responses/ErrorResponse' }
 
   /admin/v1/accounts/{id}/details:
     get:

@@ -72,9 +72,37 @@ type Application struct {
 	Disabled  bool    `json:"disabled"`
 }
 type Target struct {
-	Engine    string  `json:"engine"`
-	Model     string  `json:"model"`
-	AccountID *string `json:"account_id,omitempty"`
+	Engine           string  `json:"engine"`
+	Model            string  `json:"model"`
+	AccountID        *string `json:"account_id,omitempty"`
+	Effort           string  `json:"effort,omitempty"`
+	Speed            string  `json:"speed,omitempty"`
+	AllowCustomModel bool    `json:"allow_custom_model,omitempty"`
+}
+type AccountModel struct {
+	AccountID     string          `json:"account_id,omitempty"`
+	Model         string          `json:"model"`
+	Label         string          `json:"label"`
+	Description   string          `json:"description"`
+	Efforts       json.RawMessage `json:"efforts"`
+	DefaultEffort string          `json:"default_effort"`
+	Speeds        json.RawMessage `json:"speeds"`
+	Visible       bool            `json:"visible"`
+	ContextWindow *int            `json:"context_window,omitempty"`
+	RefreshedAt   any             `json:"refreshed_at,omitempty"`
+}
+type ModelAvailability struct {
+	AccountID string `json:"account_id"`
+	Account   string `json:"account"`
+}
+type CatalogModel struct {
+	Model         string              `json:"model"`
+	Label         string              `json:"label"`
+	Description   string              `json:"description"`
+	Efforts       []string            `json:"efforts"`
+	DefaultEffort string              `json:"default_effort"`
+	Speeds        json.RawMessage     `json:"speeds"`
+	Accounts      []ModelAvailability `json:"accounts"`
 }
 type Profile struct {
 	ID         string          `json:"id"`
@@ -201,12 +229,18 @@ func (s *Store) SaveProfile(ctx context.Context, p Profile, create bool) error {
 		if err != nil {
 			break
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO profile_targets(profile_id,position,engine,model,account_id) VALUES($1,$2,$3,$4,$5)`, p.ID, i, t.Engine, t.Model, t.AccountID)
+		_, err = tx.Exec(ctx, `INSERT INTO profile_targets(profile_id,position,engine,model,account_id,effort,speed,allow_custom_model) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, p.ID, i, t.Engine, t.Model, t.AccountID, t.Effort, speedDefault(t.Speed), t.AllowCustomModel)
 	}
 	if err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+func speedDefault(v string) string {
+	if v == "" {
+		return "standard"
+	}
+	return v
 }
 func (s *Store) ListUsableProfiles(ctx context.Context, app string) ([]string, error) {
 	rows, err := s.DB.Query(ctx, `SELECT DISTINCT p.name FROM profiles p JOIN profile_targets t ON t.profile_id=p.id JOIN application_accounts aa ON aa.application_id=$1 JOIN accounts a ON a.id=aa.account_id AND a.engine=t.engine WHERE t.account_id IS NULL OR t.account_id=a.id ORDER BY p.name`, app)

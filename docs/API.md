@@ -220,6 +220,9 @@ Login session `status` values: `requested`, `pending`, `waiting_for_user`, `succ
 | `POST` | `/admin/v1/accounts/{id}/credentials` | Store encrypted `{"api_key": "..."}` (syncs Bifrost for model engines) | `200 OK` (`{"status": "configured"}`) |
 | `DELETE` | `/admin/v1/accounts/{id}/credentials` | Clear `api_key` or queue CLI logout for `subscription` accounts | `204 No Content` |
 | `POST` | `/admin/v1/accounts/{id}/test` | Queue an account health check on the worker | `202 Accepted` (`{"status": "queued"}`) |
+| `GET` | `/admin/v1/accounts/{id}/models` | Read discovered models, last refresh time, and the latest refresh error | `200 OK` |
+| `POST` | `/admin/v1/accounts/{id}/models/refresh` | Queue a hardened, isolated CLI catalog refresh | `202 Accepted` |
+| `GET` | `/admin/v1/models?engine=codex` | List visible models offered by enabled accounts, including effort, speed, and account options | `200 OK` |
 
 ```sh
 curl -fsS -X POST http://localhost:8080/admin/v1/accounts/ACCT_ID/login \
@@ -273,6 +276,8 @@ Local `ollama` and `openai_compatible` accounts require `config.base_url` (valid
 | `POST` | `/admin/v1/profiles` | Create a profile (`kind`: `"agent"` \| `"model"`) | `201 Created` |
 | `PUT` | `/admin/v1/profiles/{id}` | Replace a profile and its `targets` | `200 OK` |
 | `DELETE` | `/admin/v1/profiles/{id}` | Delete a profile | `204 No Content` |
+
+Each profile target can set `effort`, `speed` (`standard` or `fast`), and `allow_custom_model` (Claude Code only). When a catalog exists for an engine, profiles are checked against its models, supported efforts, and speed tiers. Successful sign-in triggers a catalog refresh; catalogs are also refreshed daily and on request. Failed refreshes preserve the last successful catalog and expose the error through the account models endpoint.
 
 ### Usage, Requests, Tasks, Activity & Overview
 

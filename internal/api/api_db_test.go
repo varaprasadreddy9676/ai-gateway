@@ -243,6 +243,63 @@ func TestAllowAccountsAcceptsBothShapes(t *testing.T) {
 		t.Fatalf("GET account shape status=%d response=%v", status, response)
 	}
 }
+
+func TestProfileRejectsUnknownModelAndEffort(t *testing.T) {
+	ts, admin := testServer(t)
+	ctx := context.Background()
+	account := "profile-model-account"
+	if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO accounts(id,name,engine,auth_method,state_volume) VALUES($1,'catalog account','codex','subscription',$1)`, account); err != nil {
+		t.Fatal(err)
+	}
+	if err := apiTestStore.SaveAccountModels(ctx, account, []store.AccountModel{{Model: "gpt-6-luna", Label: "GPT-6 Luna", Efforts: json.RawMessage(`["low","medium"]`), DefaultEffort: "medium", Speeds: json.RawMessage(`[{"id":"priority","name":"Fast","description":"2x"}]`), Visible: true}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []map[string]any{{"engine": "codex", "model": "gpt-unknown"}, {"engine": "codex", "model": "gpt-6-luna", "effort": "ultra"}} {
+		status, _ := requestJSON(t, "POST", ts.URL+"/admin/v1/profiles", admin, map[string]any{"name": "invalid-" + randomID(), "kind": "agent", "targets": []any{target}})
+		if status != 400 {
+			t.Fatalf("invalid target accepted: status=%d target=%v", status, target)
+		}
+	}
+}
+
+func TestModelsUnionAcrossAccounts(t *testing.T) {
+	ts, admin := testServer(t)
+	ctx := context.Background()
+	for _, id := range []string{"models-union-a", "models-union-b"} {
+		if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO accounts(id,name,engine,auth_method,state_volume,enabled) VALUES($1,$1,'codex','subscription',$1,true)`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, item := range []struct {
+		id     string
+		effort string
+		speeds string
+	}{{"models-union-a", "low", "[]"}, {"models-union-b", "high", `[{"id":"priority","name":"Fast","description":"2x speed"}]`}} {
+		if err := apiTestStore.SaveAccountModels(ctx, item.id, []store.AccountModel{{Model: "gpt-shared", Label: "GPT Shared", Description: "shared model", Efforts: json.RawMessage(`["` + item.effort + `"]`), DefaultEffort: "high", Speeds: json.RawMessage(item.speeds), Visible: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, out := requestArray(t, ts.URL+"/admin/v1/models?engine=codex", admin)
+	if status != 200 || len(out) != 1 {
+		t.Fatalf("models union status=%d response=%v", status, out)
+	}
+	item, ok := out[0].(map[string]any)
+	if !ok {
+		t.Fatalf("union model=%v", out[0])
+	}
+	accounts, ok := item["accounts"].([]any)
+	if !ok || len(accounts) != 2 {
+		t.Fatalf("union accounts=%v", item["accounts"])
+	}
+	efforts, ok := item["efforts"].([]any)
+	if !ok || len(efforts) != 2 {
+		t.Fatalf("union efforts=%v", item["efforts"])
+	}
+	speeds, ok := item["speeds"].([]any)
+	if !ok || len(speeds) != 1 {
+		t.Fatalf("union speeds=%v", item["speeds"])
+	}
+}
 func TestAppKeyAuth(t *testing.T) {
 	ts, admin := testServer(t)
 	base := ts.URL

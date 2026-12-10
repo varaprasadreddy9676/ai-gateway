@@ -39,7 +39,7 @@ func TestAdapterCommands(t *testing.T) {
 	tests := []struct {
 		a    Adapter
 		want []string
-	}{{Codex{}, []string{"codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "danger-full-access", "-c", `approval_policy="never"`, "-m", "m", "--output-schema", "schema.json", "-"}}, {ClaudeCode{}, []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--model", "m", "--allowedTools", "Read,Glob,Grep", "--json-schema", "schema.json", "--", "hello"}}, {Agy{}, []string{"agy", "-p", "hello", "--output-format", "stream-json", "--json-schema", "schema.json", "--sandbox"}}}
+	}{{Codex{}, []string{"codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "danger-full-access", "-c", `approval_policy="never"`, "-m", "m", "--output-schema", "schema.json", "-"}}, {ClaudeCode{}, []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--model", "m", "--allowedTools", "Read,Glob,Grep", "--json-schema", "schema.json", "--", "hello"}}, {Agy{}, []string{"agy", "-p", "hello", "--output-format", "stream-json", "--model", "m", "--json-schema", "schema.json", "--sandbox"}}}
 	for _, tt := range tests {
 		if got := tt.a.Command(s); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: %#v", tt.a.Engine(), got)
@@ -55,9 +55,51 @@ func TestResumeCommands(t *testing.T) {
 	if got := (ClaudeCode{}).Resume(s, "session-1"); !reflect.DeepEqual(got, []string{"claude", "-p", "--resume", "session-1", "--output-format", "stream-json", "--verbose", "--model", "m", "--allowedTools", "Read,Glob,Grep", "--", "continue"}) {
 		t.Fatalf("claude resume: %#v", got)
 	}
-	if got := (Agy{}).Resume(s, "conversation-1"); !reflect.DeepEqual(got, []string{"agy", "--conversation", "conversation-1", "-p", "continue", "--output-format", "stream-json", "--sandbox"}) {
+	if got := (Agy{}).Resume(s, "conversation-1"); !reflect.DeepEqual(got, []string{"agy", "--conversation", "conversation-1", "-p", "continue", "--output-format", "stream-json", "--model", "m", "--sandbox"}) {
 		t.Fatalf("agy resume: %#v", got)
 	}
+}
+
+func TestEngineCommandsCarryEffortAndSpeed(t *testing.T) {
+	s := Spec{Model: "gpt-6-luna", Effort: "high", Speed: "fast", Instructions: "go"}
+	codex := (Codex{}).Command(s)
+	if !containsArgs(codex, `model_reasoning_effort="high"`) || !containsArgs(codex, `service_tier="priority"`) {
+		t.Fatalf("codex flags missing: %#v", codex)
+	}
+	claude := (ClaudeCode{}).Command(s)
+	if !containsSequence(claude, "--effort", "high") {
+		t.Fatalf("claude effort missing: %#v", claude)
+	}
+	agy := (Agy{}).Command(s)
+	if !containsSequence(agy, "--effort", "high") || !containsSequence(agy, "--model", "gpt-6-luna") {
+		t.Fatalf("agy flags missing: %#v", agy)
+	}
+	for _, a := range []Adapter{Codex{}, ClaudeCode{}, Agy{}} {
+		args := a.Resume(s, "resume")
+		if a.Engine() == "codex" && (!containsArgs(args, `model_reasoning_effort="high"`) || !containsArgs(args, `service_tier="priority"`)) {
+			t.Errorf("codex resume flags missing: %#v", args)
+		}
+		if a.Engine() != "codex" && !containsSequence(args, "--effort", "high") {
+			t.Errorf("%s resume effort missing: %#v", a.Engine(), args)
+		}
+	}
+}
+
+func containsArgs(args []string, want string) bool {
+	for _, v := range args {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+func containsSequence(args []string, a, b string) bool {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == a && args[i+1] == b {
+			return true
+		}
+	}
+	return false
 }
 
 func TestParseCapturesCLISessionIDs(t *testing.T) {
