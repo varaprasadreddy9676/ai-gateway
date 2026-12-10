@@ -11,6 +11,8 @@ require (
 	github.com/riverqueue/river/riverdriver/riverpgxv5 v0.51.2
 )
 
+replace github.com/docker/go-connections => github.com/docker/go-connections v0.5.0
+
 require (
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
@@ -55,5 +57,3 @@ require (
 	golang.org/x/time v0.16.0 // indirect
 	gotest.tools/v3 v3.5.2 // indirect
 )
-
-replace github.com/docker/go-connections => github.com/docker/go-connections v0.6.0

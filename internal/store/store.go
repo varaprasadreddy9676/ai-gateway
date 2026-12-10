@@ -59,6 +59,7 @@ type Account struct {
 	Enabled        bool            `json:"enabled"`
 	MaxConcurrency int             `json:"max_concurrency"`
 	HealthDetail   *string         `json:"health_detail"`
+	LoginExpiresAt any             `json:"login_expires_at"`
 	GroupName      *string         `json:"group_name"`
 	CooldownUntil  any             `json:"cooldown_until"`
 	CreatedAt      any             `json:"created_at"`
@@ -110,7 +111,7 @@ type RequestRow struct {
 }
 
 func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id,name,engine,auth_method,config,state_volume,enabled,max_concurrency,health,health_detail,cooldown_until,group_name,created_at FROM accounts ORDER BY created_at`)
+	rows, err := s.DB.Query(ctx, `SELECT id,name,engine,auth_method,config,state_volume,enabled,max_concurrency,health,health_detail,cooldown_until,group_name,created_at,login_expires_at FROM accounts ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +119,7 @@ func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
 	out := []Account{}
 	for rows.Next() {
 		var a Account
-		if err := rows.Scan(&a.ID, &a.Name, &a.Engine, &a.AuthMethod, &a.Config, &a.StateVolume, &a.Enabled, &a.MaxConcurrency, &a.Health, &a.HealthDetail, &a.CooldownUntil, &a.GroupName, &a.CreatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Engine, &a.AuthMethod, &a.Config, &a.StateVolume, &a.Enabled, &a.MaxConcurrency, &a.Health, &a.HealthDetail, &a.CooldownUntil, &a.GroupName, &a.CreatedAt, &a.LoginExpiresAt); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
