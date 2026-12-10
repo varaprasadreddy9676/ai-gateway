@@ -38,7 +38,7 @@ func TestAdapterCommands(t *testing.T) {
 	tests := []struct {
 		a    Adapter
 		want []string
-	}{{Codex{}, []string{"codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-m", "m", "--output-schema", "schema.json", "-"}}, {ClaudeCode{}, []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--model", "m", "--allowedTools", "Read,Glob,Grep", "--json-schema", "schema.json", "--", "hello"}}, {Agy{}, []string{"agy", "-p", "hello", "--output-format", "stream-json", "--json-schema", "schema.json", "--sandbox"}}}
+	}{{Codex{}, []string{"codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-c", `approval_policy="never"`, "-m", "m", "--output-schema", "schema.json", "-"}}, {ClaudeCode{}, []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--model", "m", "--allowedTools", "Read,Glob,Grep", "--json-schema", "schema.json", "--", "hello"}}, {Agy{}, []string{"agy", "-p", "hello", "--output-format", "stream-json", "--json-schema", "schema.json", "--sandbox"}}}
 	for _, tt := range tests {
 		if got := tt.a.Command(s); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: %#v", tt.a.Engine(), got)
@@ -48,7 +48,7 @@ func TestAdapterCommands(t *testing.T) {
 
 func TestResumeCommands(t *testing.T) {
 	s := Spec{Model: "m", Instructions: "continue"}
-	if got := (Codex{}).Resume(s, "thread-1"); !reflect.DeepEqual(got, []string{"codex", "exec", "resume", "--json", "--skip-git-repo-check", "-c", `sandbox_mode="read-only"`, "-m", "m", "thread-1", "-"}) {
+	if got := (Codex{}).Resume(s, "thread-1"); !reflect.DeepEqual(got, []string{"codex", "exec", "resume", "--json", "--skip-git-repo-check", "-c", `sandbox_mode="read-only"`, "-c", `approval_policy="never"`, "-m", "m", "thread-1", "-"}) {
 		t.Fatalf("codex resume: %#v", got)
 	}
 	if got := (ClaudeCode{}).Resume(s, "session-1"); !reflect.DeepEqual(got, []string{"claude", "-p", "--resume", "session-1", "--output-format", "stream-json", "--verbose", "--model", "m", "--allowedTools", "Read,Glob,Grep", "--", "continue"}) {

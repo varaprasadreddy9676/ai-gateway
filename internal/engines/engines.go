@@ -42,7 +42,7 @@ func (Codex) Engine() string      { return "codex" }
 func (ClaudeCode) Engine() string { return "claude_code" }
 func (Agy) Engine() string        { return "agy" }
 func (Codex) Command(s Spec) []string {
-	a := []string{"codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-m", s.Model}
+	a := []string{"codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-c", `approval_policy="never"`, "-m", s.Model}
 	if s.OutputSchema != "" {
 		a = append(a, "--output-schema", s.OutputSchema)
 	}
@@ -73,7 +73,7 @@ func (Agy) Env(_ Spec, a Account) map[string]string { return map[string]string{"
 // Resume continues a CLI conversation with the same safety flags and output format as a first turn.
 // `codex exec resume` has no --sandbox flag, so the sandbox mode is passed as a config override.
 func (Codex) Resume(s Spec, id string) []string {
-	a := []string{"codex", "exec", "resume", "--json", "--skip-git-repo-check", "-c", `sandbox_mode="read-only"`, "-m", s.Model}
+	a := []string{"codex", "exec", "resume", "--json", "--skip-git-repo-check", "-c", `sandbox_mode="read-only"`, "-c", `approval_policy="never"`, "-m", s.Model}
 	if s.OutputSchema != "" {
 		a = append(a, "--output-schema", s.OutputSchema)
 	}
