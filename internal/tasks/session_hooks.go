@@ -69,49 +69,53 @@ func (w *Worker) releaseTaskSession(ctx context.Context, taskID string) {
 	_, _ = w.db.Exec(ctx, `UPDATE sessions SET busy_task_id=NULL WHERE busy_task_id=$1`, taskID)
 }
 
+// sessionRun runs one attempt on its own copy of the account's CLI state, so tasks on the same account
+// run in parallel up to the account's concurrency limit (reliability tests R5, R7).
+//   - A session turn uses the session's volume; a one-off task uses a throwaway volume.
+//   - The account's sign-in files are copied in before the run and copied back after it (to keep token
+//     refreshes), each copy under a short per-account lock. The run itself holds no lock.
 func (w *Worker) sessionRun(ctx context.Context, req runner.Request, sessionID, agentID string, emit func(engines.Event)) (runner.Result, error) {
-	conn, err := w.db.Acquire(ctx)
-	if err != nil {
-		return runner.Result{}, err
-	}
-	defer conn.Release()
-	lockKey := req.StateVolume
+	accountVolume := req.StateVolume
+	workVolume := fmt.Sprintf("gw-run-%s-%d", req.TaskID, req.Attempt)
 	if sessionID != "" {
-		var accountVolume string
-		if e := w.db.QueryRow(ctx, `SELECT state_volume FROM accounts WHERE id=(SELECT account_id FROM sessions WHERE id=$1)`, sessionID).Scan(&accountVolume); e != nil {
-			return runner.Result{}, e
-		}
-		lockKey = accountVolume
-	}
-	if _, err = conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, lockKey); err != nil {
-		return runner.Result{}, err
-	}
-	defer conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext($1))`, lockKey)
-	if sessionID != "" {
-		if err = w.prepareSessionVolume(ctx, req.StateVolume); err != nil {
+		if err := w.db.QueryRow(ctx, `SELECT state_volume FROM accounts WHERE id=(SELECT account_id FROM sessions WHERE id=$1)`, sessionID).Scan(&accountVolume); err != nil {
 			return runner.Result{}, err
 		}
-		var accountVolume string
-		if err = w.db.QueryRow(ctx, `SELECT state_volume FROM accounts WHERE id=(SELECT account_id FROM sessions WHERE id=$1)`, sessionID).Scan(&accountVolume); err != nil {
-			return runner.Result{}, err
-		}
-		if err = w.copyCredentials(ctx, accountVolume, req.StateVolume, req.Engine); err != nil {
-			return runner.Result{}, err
-		}
+		workVolume = req.StateVolume // the session's own volume
 		req.ResumeSessionID = agentID
+	} else {
+		defer w.runner.Docker.VolumeRemove(context.Background(), workVolume, true)
 	}
+	if err := w.prepareSessionVolume(ctx, workVolume); err != nil {
+		return runner.Result{}, err
+	}
+	if err := w.withAccountLock(ctx, accountVolume, func() error {
+		return w.copyCredentials(ctx, accountVolume, workVolume, req.Engine)
+	}); err != nil {
+		return runner.Result{}, err
+	}
+	req.StateVolume = workVolume
 	result, runErr := w.runner.Run(ctx, req, emit)
-	if sessionID != "" {
-		var accountVolume string
-		if e := w.db.QueryRow(ctx, `SELECT state_volume FROM accounts WHERE id=(SELECT account_id FROM sessions WHERE id=$1)`, sessionID).Scan(&accountVolume); e != nil {
-			if runErr == nil {
-				runErr = e
-			}
-		} else if e = w.copyCredentials(context.Background(), req.StateVolume, accountVolume, req.Engine); e != nil && runErr == nil {
-			runErr = e
-		}
+	if err := w.withAccountLock(context.Background(), accountVolume, func() error {
+		return w.copyCredentials(context.Background(), workVolume, accountVolume, req.Engine)
+	}); err != nil && runErr == nil {
+		runErr = err
 	}
 	return result, runErr
+}
+
+// withAccountLock runs fn while holding a PostgreSQL advisory lock for one account's state volume.
+func (w *Worker) withAccountLock(ctx context.Context, accountVolume string, fn func() error) error {
+	conn, err := w.db.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	if _, err = conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, accountVolume); err != nil {
+		return err
+	}
+	defer conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext($1))`, accountVolume)
+	return fn()
 }
 
 func (w *Worker) prepareSessionVolume(ctx context.Context, name string) error {

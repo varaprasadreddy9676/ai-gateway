@@ -42,4 +42,4 @@ trap 'exit 143' TERM
 compose up -d --build --wait
 (cd "$root" && GW_RELIABILITY_URL=${GW_RELIABILITY_URL:-http://127.0.0.1:18280} \
 	GW_RELIABILITY_ADMIN_TOKEN_FILE="$compose_dir/admin-token" \
-	go test -tags reliability -count=1 ./test/reliability -v)
+	go test -tags reliability -count=1 ./test/reliability -v ${GW_REL_RUN:+-run "$GW_REL_RUN"})
