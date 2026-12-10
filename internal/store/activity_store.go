@@ -364,7 +364,7 @@ func (s *Store) AccountDetails(ctx context.Context, id string) (Account, []Appli
 
 func (s *Store) ApplicationDetails(ctx context.Context, id string) (Application, []Account, []AdminApplicationKey, UsageSummary, *time.Time, error) {
 	var app Application
-	err := s.DB.QueryRow(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,allow_workspace_writes,max_inflight,priority,webhook_url,webhook_secret_enc IS NOT NULL FROM applications WHERE id=$1`, id).Scan(&app.ID, &app.Name, &app.GroupName, &app.Disabled, &app.AllowWorkspaces, &app.AllowWorkspaceWrites, &app.MaxInflight, &app.Priority, &app.WebhookURL, &app.WebhookSecretSet)
+	err := s.DB.QueryRow(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,allow_workspace_writes,max_inflight,priority,webhook_url,webhook_secret_enc IS NOT NULL,budget_usd,budget_alert_pct FROM applications WHERE id=$1`, id).Scan(&app.ID, &app.Name, &app.GroupName, &app.Disabled, &app.AllowWorkspaces, &app.AllowWorkspaceWrites, &app.MaxInflight, &app.Priority, &app.WebhookURL, &app.WebhookSecretSet, &app.BudgetUSD, &app.BudgetAlertPct)
 	if err != nil {
 		return app, nil, nil, UsageSummary{}, nil, err
 	}

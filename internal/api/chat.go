@@ -87,21 +87,22 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	taskID, err := s.Tasks.Submit(r.Context(), appID(r), in.Model, ChatInput{Prompt: prompt.String(), SessionID: sessionID})
 	if err != nil {
-		taskFailure(w, r, err)
+		s.taskFailure(w, r, err)
 		return
 	}
 	s.saveTaskClientRequestID(r, taskID)
+	s.maybeBudgetAlert(r.Context(), appID(r))
 	if in.Stream {
 		s.streamChat(w, r, taskID, in.Model)
 		return
 	}
 	task, err := s.Tasks.Wait(r.Context(), taskID, 10*time.Minute)
 	if err != nil {
-		taskFailure(w, r, err)
+		s.taskFailure(w, r, err)
 		return
 	}
 	if err := taskError(task); err != nil {
-		taskFailure(w, r, err)
+		s.taskFailure(w, r, err)
 		return
 	}
 	result := chatResponse{ID: completionID(), Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: task.Text}, FinishReason: stringPtr("stop")}}, Usage: reportedUsage(task)}
@@ -217,21 +218,22 @@ func (s *Server) agentFallback(w http.ResponseWriter, r *http.Request, in chatRe
 	}
 	taskID, err := s.Tasks.Submit(r.Context(), appID(r), in.Model, ChatInput{Prompt: messagesPrompt(in.Messages), SessionID: chatSessionID(r, in)})
 	if err != nil {
-		taskFailure(w, r, err)
+		s.taskFailure(w, r, err)
 		return
 	}
 	s.saveTaskClientRequestID(r, taskID)
+	s.maybeBudgetAlert(r.Context(), appID(r))
 	if in.Stream {
 		s.streamChat(w, r, taskID, in.Model)
 		return
 	}
 	task, err := s.Tasks.Wait(r.Context(), taskID, 10*time.Minute)
 	if err != nil {
-		taskFailure(w, r, err)
+		s.taskFailure(w, r, err)
 		return
 	}
 	if err = taskError(task); err != nil {
-		taskFailure(w, r, err)
+		s.taskFailure(w, r, err)
 		return
 	}
 	writeJSON(w, 200, chatResponse{ID: completionID(), Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: task.Text}, FinishReason: stringPtr("stop")}}, Usage: reportedUsage(task)})
@@ -363,12 +365,13 @@ func (s *Server) recordModelUsage(r *http.Request, profile string, c router.Cand
 		}
 	}
 	_, _ = s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,input_tokens,output_tokens,cost_usd,request_body,response_body) VALUES($1,$2,'chat',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, appID(r), profile, c.Engine, c.AccountID, c.Model, started, time.Since(started).Milliseconds(), status, errorJSON, u.InputTokens, u.OutputTokens, u.CostUSD, requestBody, responseBody)
+	s.maybeBudgetAlert(r.Context(), appID(r))
 }
 
 func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, taskID, model string) {
 	events, err := s.Tasks.Events(r.Context(), taskID, 0)
 	if err != nil {
-		taskFailure(w, r, err)
+		s.taskFailure(w, r, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
@@ -477,7 +480,11 @@ func (s *Server) usableModels(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"object": "list", "data": data})
 }
-func taskFailure(w http.ResponseWriter, r *http.Request, err error) {
+func (s *Server) taskFailure(w http.ResponseWriter, r *http.Request, err error) {
+	if budgetFailure(w, r, err) {
+		s.maybeBudgetAlert(r.Context(), appID(r))
+		return
+	}
 	if admissionFailure(w, r, err) {
 		return
 	}

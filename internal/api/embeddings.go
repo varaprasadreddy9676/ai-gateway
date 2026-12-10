@@ -38,7 +38,7 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 	}
 	candidate, _, err := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, nil)
 	if err != nil {
-		taskFailure(w, r, err)
+		s.taskFailure(w, r, err)
 		return
 	}
 	if !isModelEngine(candidate.Engine) {

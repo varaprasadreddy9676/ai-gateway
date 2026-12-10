@@ -506,7 +506,20 @@ func (s *Server) applicationDetails(w http.ResponseWriter, r *http.Request) {
 	if last != nil {
 		lastActivity = *last
 	}
-	writeJSON(w, 200, map[string]any{"application": app, "allowed_accounts": accounts, "keys": keys, "request_volume_7d": volume, "last_activity": lastActivity})
+	spent, err := s.Store.ApplicationMonthSpend(r.Context(), id)
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	var remaining any
+	if app.BudgetUSD > 0 {
+		left := app.BudgetUSD - spent
+		if left < 0 {
+			left = 0
+		}
+		remaining = left
+	}
+	writeJSON(w, 200, map[string]any{"application": app, "allowed_accounts": accounts, "keys": keys, "request_volume_7d": volume, "last_activity": lastActivity, "budget_spent_usd": spent, "budget_remaining_usd": remaining})
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {

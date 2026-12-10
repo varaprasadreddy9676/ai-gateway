@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -99,4 +101,54 @@ func (s *Server) enqueueWebhook(ctx context.Context, taskID string) {
 	if _, err := s.River.Insert(ctx, webhooks.Args{TaskID: taskID}, &river.InsertOpts{Queue: webhooks.Queue, MaxAttempts: 5}); err != nil {
 		slog.Warn("webhook enqueue", "task", taskID, "error", err)
 	}
+}
+
+// enqueueWebhookEvent delivers a non-task event, such as budget.alert, to the application's
+// callback. It is a no-op when the application has no callback or this process has no queue.
+func (s *Server) enqueueWebhookEvent(ctx context.Context, appID, event string, payload any) {
+	if s.River == nil || s.Store == nil || s.Store.DB == nil {
+		return
+	}
+	var target string
+	if err := s.Store.DB.QueryRow(ctx, `SELECT COALESCE(webhook_url,'') FROM applications WHERE id=$1`, appID).Scan(&target); err != nil || target == "" {
+		return
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	if _, err := s.River.Insert(ctx, webhooks.EventArgs{ApplicationID: appID, Event: event, Payload: body}, &river.InsertOpts{Queue: webhooks.Queue, MaxAttempts: 5}); err != nil {
+		slog.Warn("webhook event enqueue", "application", appID, "event", event, "error", err)
+	}
+}
+
+// maybeBudgetAlert sends one budget.alert per month once recorded spend reaches the
+// application's alert threshold. Spend is the recorded cost_usd of this month's requests.
+func (s *Server) maybeBudgetAlert(ctx context.Context, appID string) {
+	if s.Store == nil || s.Store.DB == nil {
+		return
+	}
+	var budget float64
+	var pct int
+	if err := s.Store.DB.QueryRow(ctx, `SELECT budget_usd, budget_alert_pct FROM applications WHERE id=$1`, appID).Scan(&budget, &pct); err != nil || budget <= 0 || pct <= 0 {
+		return
+	}
+	spent, err := s.Store.ApplicationMonthSpend(ctx, appID)
+	if err != nil || spent < budget*float64(pct)/100 {
+		return
+	}
+	now := time.Now().UTC()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	claimed, err := s.Store.ClaimBudgetAlert(ctx, appID, month)
+	if err != nil || !claimed {
+		return
+	}
+	s.enqueueWebhookEvent(ctx, appID, "budget.alert", map[string]any{
+		"event":          "budget.alert",
+		"application_id": appID,
+		"budget_usd":     budget,
+		"spent_usd":      spent,
+		"alert_pct":      pct,
+		"period":         now.Format("2006-01"),
+	})
 }

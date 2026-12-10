@@ -22,3 +22,18 @@ func admissionFailure(w http.ResponseWriter, r *http.Request, err error) bool {
 	})
 	return true
 }
+
+// budgetFailure writes the 429 for an exhausted application budget and reports whether it
+// handled the error.
+func budgetFailure(w http.ResponseWriter, r *http.Request, err error) bool {
+	var budget *admission.BudgetError
+	if !errors.As(err, &budget) {
+		return false
+	}
+	fail(w, r, http.StatusTooManyRequests, "budget_exceeded", "the application's monthly budget is exhausted", map[string]any{
+		"budget_usd": budget.BudgetUSD,
+		"spent_usd":  budget.SpentUSD,
+		"period":     budget.Period,
+	})
+	return true
+}

@@ -204,6 +204,10 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	}
 	priority, e := admission.Admit(r.Context(), tx, app)
 	if e != nil {
+		if budgetFailure(w, r, e) {
+			s.maybeBudgetAlert(r.Context(), app)
+			return
+		}
 		if admissionFailure(w, r, e) {
 			return
 		}
@@ -276,6 +280,7 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 500, "internal", "task could not be committed", nil)
 		return
 	}
+	s.maybeBudgetAlert(r.Context(), app)
 	s.respondTask(w, r, id, wait, 202)
 }
 

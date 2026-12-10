@@ -108,6 +108,20 @@ its task temp directory (`GW_RUNNER_TMP_DIR`), mounts the copy writable, and wri
 diff. The copy is removed with the task directory; a crashed worker can leave one behind there.
 Size the temp volume for the largest repository you allow.
 
+## Budgets and alerts
+
+Each application can set `budget_usd` and `budget_alert_pct`. Spend is the sum of
+`requests.cost_usd` since the start of the current UTC month. At the budget, submissions are
+rejected with `429 budget_exceeded`; at the alert percentage, the gateway sends one
+`budget.alert` webhook per application per month. Set `budget_usd` to `0` to disable the cap; the
+default alert threshold is `80`.
+
+Subscription-backed tasks usually record no cost (`cost_usd` is null), so a budget does not cap
+subscription usage; it bounds model-engine and API-key spend. API-equivalent costing for
+subscription tokens is not implemented. Alert delivery needs a webhook configured on the
+application; without one the alert is still recorded as sent for the month, so the details page
+shows spend but no notification is delivered.
+
 ## Data retention
 
 The worker prunes history at startup and hourly, in batches of 1000 rows, so a large backlog

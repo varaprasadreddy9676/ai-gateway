@@ -115,13 +115,15 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name                 string `json:"name"`
-		GroupName            string `json:"group_name"`
-		Disabled             bool   `json:"disabled"`
-		AllowWorkspaces      *bool  `json:"allow_workspaces"`
-		AllowWorkspaceWrites *bool  `json:"allow_workspace_writes"`
-		MaxInflight          *int   `json:"max_inflight"`
-		Priority             *int   `json:"priority"`
+		Name                 string   `json:"name"`
+		GroupName            string   `json:"group_name"`
+		Disabled             bool     `json:"disabled"`
+		AllowWorkspaces      *bool    `json:"allow_workspaces"`
+		AllowWorkspaceWrites *bool    `json:"allow_workspace_writes"`
+		MaxInflight          *int     `json:"max_inflight"`
+		Priority             *int     `json:"priority"`
+		BudgetUSD            *float64 `json:"budget_usd"`
+		BudgetAlertPct       *int     `json:"budget_alert_pct"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -132,11 +134,12 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 	}
 	// Omitted admission fields keep their stored value, so a client that only renames an
 	// application (such as an older console) cannot silently reset its limits.
-	if in.MaxInflight == nil || in.Priority == nil || in.AllowWorkspaces == nil || in.AllowWorkspaceWrites == nil {
-		var maxInflight, priority int
+	if in.MaxInflight == nil || in.Priority == nil || in.AllowWorkspaces == nil || in.AllowWorkspaceWrites == nil || in.BudgetUSD == nil || in.BudgetAlertPct == nil {
+		var maxInflight, priority, alertPct int
+		var budget float64
 		var allowWorkspaces, allowWorkspaceWrites bool
-		if err := s.Store.DB.QueryRow(r.Context(), `SELECT max_inflight, priority, allow_workspaces, allow_workspace_writes FROM applications WHERE id=$1`, a.ID).
-			Scan(&maxInflight, &priority, &allowWorkspaces, &allowWorkspaceWrites); err != nil {
+		if err := s.Store.DB.QueryRow(r.Context(), `SELECT max_inflight, priority, allow_workspaces, allow_workspace_writes, budget_usd, budget_alert_pct FROM applications WHERE id=$1`, a.ID).
+			Scan(&maxInflight, &priority, &allowWorkspaces, &allowWorkspaceWrites, &budget, &alertPct); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				fail(w, r, 404, "not_found", "application not found", nil)
 				return
@@ -156,6 +159,12 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 		if in.AllowWorkspaceWrites == nil {
 			a.AllowWorkspaceWrites = allowWorkspaceWrites
 		}
+		if in.BudgetUSD == nil {
+			a.BudgetUSD = budget
+		}
+		if in.BudgetAlertPct == nil {
+			a.BudgetAlertPct = alertPct
+		}
 	}
 	if in.MaxInflight != nil {
 		a.MaxInflight = *in.MaxInflight
@@ -168,6 +177,12 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.AllowWorkspaceWrites != nil {
 		a.AllowWorkspaceWrites = *in.AllowWorkspaceWrites
+	}
+	if in.BudgetUSD != nil {
+		a.BudgetUSD = *in.BudgetUSD
+	}
+	if in.BudgetAlertPct != nil {
+		a.BudgetAlertPct = *in.BudgetAlertPct
 	}
 	ok, err := apps.Update(r.Context(), s.Store, &a)
 	if err != nil {
