@@ -78,12 +78,15 @@ Tasks run instructions against a named routing profile, either asynchronously or
 |---|---|---|---|
 | `profile` | `string` | Yes | Must match an existing profile name (`400 invalid_profile`). |
 | `input.instructions` | `string` | Yes | Non-whitespace prompt (`400 invalid_task` if blank). |
-| `input.workspace` | `string` | No | Relative path under `GW_WORKSPACE_ROOT` to mount read-only at `/workspace`. Requires `GW_WORKSPACE_ROOT` to be configured and `allow_workspaces: true` on the application (`403 workspace_not_allowed`); must be a relative path with no `..` that resolves via symlinks to an existing directory inside `GW_WORKSPACE_ROOT` (`400 invalid_workspace`). |
+| `input.workspace` | `string` | No | Relative path mounted at `/workspace`. Requires a configured workspace root and `allow_workspaces: true` on the application (`403 workspace_not_allowed`); must be a relative path with no `..` that resolves via symlinks to an existing directory inside the root (`400 invalid_workspace`). Read-only unless `workspace_write` is true. |
+| `input.workspace_write` | `boolean` | No | Mount the workspace writable. Requires `input.workspace`, `GW_WORKSPACE_RW_ROOT`, and `allow_workspace_writes: true` on the application (`403 workspace_write_not_allowed`). The path then resolves only under the writable root. |
+| `input.workspace_copy` | `boolean` | No | Give the agent a writable **copy** of the workspace instead of the host directory. Requires `input.workspace` and `allow_workspace_writes: true`, but no writable root; cannot combine with `workspace_write`. Changes come back as `changes.diff` and `changes.txt` artifacts. |
 | `input.files` | `array` | No | Inline UTF-8 files `{"name": "path/file.txt", "text": "..."}` mounted read-only under `/workspace`. Total `text` size across all files in a task must not exceed 1 MiB (`413 files_too_large`). |
 | `input.file_ids` | `array` | No | IDs returned by `POST /v1/files`; files must belong to the calling application and be input files. They are mounted read-only under `/workspace`; duplicate workspace names return `400 duplicate_file_name`. |
 | `output_schema` | `any JSON` | No | Written to `/workspace/.gw-output-schema.json` for structured output. |
 | `session_id` | `string` | No | Session ID from `POST /v1/sessions` (must belong to the calling application and match `profile`). |
 
+- **Workspace copy mode:** `workspace_copy` resolves the source under the read-only root (falling back to `GW_WORKSPACE_RW_ROOT`), copies it into a task-owned directory, mounts the copy writable, and after the run writes `changes.diff` (unified diff for text files) and `changes.txt` (status and path) to `/out`. `.git` is excluded from the diff. The host directory is never writable.
 - **Admission:** an application's `max_inflight` caps queued plus running tasks. At the cap, submission returns `429 rate_limited` with `Retry-After`; idempotent replays still return their existing task.
 - **Idempotency:** Passing `Idempotency-Key` scopes deduplication to `(application_id, idempotency_key)`. Reusing the same key with an identical body returns the existing task (`200 OK`, or `202 Accepted` if `?wait=` expires while still active). Reusing the key with a different body returns `409 idempotency_conflict`.
 - **Events (`GET /v1/tasks/{id}/events`):** Streams `queued`, `attempt_started`, `delta`, `message`, `usage`, `attempt_failed`, `requeued`, `result`, `failed`, `timed_out`, and `cancelled` events until the client disconnects. `attempt_failed` carries `error` and a classified `kind`: `auth`, `rate_limited`, `timeout`, `invalid_request`, `engine`, or `unknown`. Only `auth` and `rate_limited` cool the account down and try the next candidate.
@@ -296,7 +299,7 @@ Local `ollama` and `openai_compatible` accounts require `config.base_url` (valid
 | `GET` | `/admin/v1/applications/{id}/accounts` | List allowed account IDs (`{"account_ids": [...]}`) | `200 OK` |
 | `PUT` | `/admin/v1/applications/{id}/accounts` | Replace allowed account IDs (body: `["acct1", ...]` or `{"account_ids": ["acct1", ...]}`) | `200 OK` |
 
-Application payloads accept and return `allow_workspaces` (`boolean`, default `false`), `max_inflight` (`integer >= 0`, default `0`) and `priority` (`integer 1-4`, default `2`) on create (`POST /admin/v1/applications`) and update (`PUT /admin/v1/applications/{id}`).
+Application payloads accept and return `allow_workspaces` (`boolean`, default `false`), `allow_workspace_writes` (`boolean`, default `false`, requires `allow_workspaces`), `max_inflight` (`integer >= 0`, default `0`) and `priority` (`integer 1-4`, default `2`) on create (`POST /admin/v1/applications`) and update (`PUT /admin/v1/applications/{id}`).
 
 - `max_inflight` caps queued plus running tasks for this application. `0` inherits `GW_APP_MAX_INFLIGHT`, and `0` there means unlimited.
 - `priority` is the queue priority: `1` is fetched before `2`, `2` before `3`, and `4` last. Use `3` or `4` for batch clients.
@@ -381,7 +384,7 @@ Common error statuses and types:
 
 - `400`: `invalid_request` (malformed JSON or unknown fields via `DisallowUnknownFields`), `invalid_task`, `invalid_wait`, `invalid_profile`, `invalid_session`, `invalid_account`, `invalid_application`, `invalid_credentials`, `invalid_accounts`, `invalid_filter`, `invalid_multipart`, `invalid_file`, `duplicate_file_name`, `missing_files`, `invalid_workspace`, `invalid_webhook`, `unsupported_capability`.
 - `401`: `unauthorized`.
-- `403`: `workspace_not_allowed`.
+- `403`: `workspace_not_allowed`, `workspace_write_not_allowed`.
 - `404`: `not_found` (missing resource, wrong owning application, or router 404).
 - `405`: `method_not_allowed`.
 - `409`: `idempotency_conflict`, `account_in_use`, `account_update_conflict`, `application_in_use`, `application_update_conflict`, `login_failed`, `login_input_failed`, `logout_failed`, `health_check_failed`, `task_not_active`.

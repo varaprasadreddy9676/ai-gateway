@@ -8,6 +8,7 @@ import {
   Card,
   EmptyState,
   ErrorCard,
+  FlowGuide,
   PageHeader,
   SearchInput,
   Skeleton,
@@ -70,7 +71,7 @@ export function ProfilesPage() {
     <>
       <PageHeader
         title="Profiles"
-        description="A profile is a name your app calls, like chat-fast. It says which model to use and which to fall back to if the first is busy or down."
+        description="Named routes your apps pass instead of hardcoding a vendor model (model for chat or profile for agent tasks). Targets run in order with automatic fallback."
         action={
           <Button
             variant="primary"
@@ -81,6 +82,8 @@ export function ProfilesPage() {
           </Button>
         }
       />
+
+      <FlowGuide active="profiles" counts={{ profiles: profiles.length }} />
 
       {Boolean(profilesQuery.error) && (
         <ErrorCard

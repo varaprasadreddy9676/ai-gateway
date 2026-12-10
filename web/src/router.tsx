@@ -44,9 +44,18 @@ const appsRoute = createRoute({
   component: lazyRouteComponent(loadApps, 'AppsPage'),
 })
 
+function parseAppDetailTab(raw: unknown): 'quickstart' | 'keys' | 'access' | 'activity' | 'settings' | undefined {
+  return raw === 'quickstart' || raw === 'keys' || raw === 'access' || raw === 'activity' || raw === 'settings'
+    ? raw
+    : undefined
+}
+
 const appDetailRoute = createRoute({
   getParentRoute: () => root,
   path: '/apps/$appId',
+  validateSearch: (search: Record<string, unknown>) => ({
+    tab: parseAppDetailTab(search.tab),
+  }),
   component: lazyRouteComponent(loadAppDetail, 'AppDetailPage'),
 })
 

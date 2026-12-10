@@ -99,16 +99,16 @@ export default function UsageAreaChart({ buckets, granularity, mode }: UsageArea
         <AreaChart data={data} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
           <defs>
             <linearGradient id={`grad-primary-${uid}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--accent-text)" stopOpacity={0.35} />
-              <stop offset="100%" stopColor="var(--accent-text)" stopOpacity={0} />
+              <stop offset="0%" stopColor="var(--dm-accent-mark)" stopOpacity={0.28} />
+              <stop offset="100%" stopColor="var(--dm-accent-mark)" stopOpacity={0} />
             </linearGradient>
             <linearGradient id={`grad-danger-${uid}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--danger)" stopOpacity={0.28} />
-              <stop offset="100%" stopColor="var(--danger)" stopOpacity={0} />
+              <stop offset="0%" stopColor="var(--danger-mark)" stopOpacity={0.24} />
+              <stop offset="100%" stopColor="var(--danger-mark)" stopOpacity={0} />
             </linearGradient>
             <linearGradient id={`grad-info-${uid}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--info)" stopOpacity={0.32} />
-              <stop offset="100%" stopColor="var(--info)" stopOpacity={0} />
+              <stop offset="0%" stopColor="var(--dm-merge)" stopOpacity={0.28} />
+              <stop offset="100%" stopColor="var(--dm-merge)" stopOpacity={0} />
             </linearGradient>
           </defs>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
@@ -139,7 +139,7 @@ export default function UsageAreaChart({ buckets, granularity, mode }: UsageArea
                 type="monotone"
                 dataKey="requests"
                 name="Requests"
-                stroke="var(--accent-text)"
+                stroke="var(--dm-accent-mark)"
                 strokeWidth={2}
                 fill={`url(#grad-primary-${uid})`}
                 dot={false}
@@ -149,7 +149,7 @@ export default function UsageAreaChart({ buckets, granularity, mode }: UsageArea
                 type="monotone"
                 dataKey="failures"
                 name="Failed"
-                stroke="var(--danger)"
+                stroke="var(--danger-mark)"
                 strokeWidth={2}
                 fill={`url(#grad-danger-${uid})`}
                 dot={false}
@@ -162,7 +162,7 @@ export default function UsageAreaChart({ buckets, granularity, mode }: UsageArea
                 type="monotone"
                 dataKey="inputTokens"
                 name="Input tokens"
-                stroke="var(--accent-text)"
+                stroke="var(--dm-accent-mark)"
                 strokeWidth={2}
                 fill={`url(#grad-primary-${uid})`}
                 dot={false}
@@ -172,7 +172,7 @@ export default function UsageAreaChart({ buckets, granularity, mode }: UsageArea
                 type="monotone"
                 dataKey="outputTokens"
                 name="Output tokens"
-                stroke="var(--info)"
+                stroke="var(--dm-merge)"
                 strokeWidth={2}
                 fill={`url(#grad-info-${uid})`}
                 dot={false}

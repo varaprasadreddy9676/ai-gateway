@@ -3,10 +3,6 @@
 
 /* ==========================================================================
    Gateway Console — Unified Designme Soft 2 Tokens
-   designme.css provides the base Soft 2 tokens (--dm-*) for light and dark
-   themes under :root[data-style="soft"] and :root[data-theme="dark"].
-   This file aligns typography and aliases --surface-*, --text*, --accent*,
-   --success/warn/danger, --shadow*, and --radius* onto the Soft 2 system.
    ========================================================================== */
 
 :root,
@@ -68,7 +64,7 @@
   --info-mark: var(--dm-accent-mark);
   --info-border: color-mix(in srgb, var(--dm-accent-mark) 28%, transparent);
 
-  /* Focus ring (Soft 2 uses neutral grey --dm-focus) & quiet elevation */
+  /* Focus ring (Soft 2 neutral grey) & quiet elevation */
   --ring: var(--dm-focus);
   --ring-glow: 0 0 0 2px color-mix(in srgb, var(--dm-field-line-strong) 24%, transparent);
   --glow-accent: none;

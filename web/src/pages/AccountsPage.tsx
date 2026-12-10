@@ -9,6 +9,7 @@ import {
   Card,
   EmptyState,
   ErrorCard,
+  FlowGuide,
   PageHeader,
   ProviderMark,
   SearchInput,
@@ -102,7 +103,7 @@ export function AccountsPage() {
     <>
       <PageHeader
         title="Accounts"
-        description="Connect and monitor isolated provider accounts across engines."
+        description="Your AI subscriptions and API keys (Codex, Claude Code, Gemini, Ollama) that execute work. Apps never see these credentials directly—grant access per app in Apps."
         action={
           <Button
             variant="primary"
@@ -113,6 +114,8 @@ export function AccountsPage() {
           </Button>
         }
       />
+
+      <FlowGuide active="accounts" counts={{ accounts: accountList.length }} />
 
       {accounts.error && (
         <ErrorCard
@@ -183,6 +186,10 @@ export function AccountsPage() {
               typeof details?.last_health_check === 'string'
                 ? details.last_health_check
                 : null
+            const allowedApps = Array.isArray(details?.applications) ? details.applications : []
+            const coolingDown =
+              Boolean(account.cooldown_until) &&
+              new Date(account.cooldown_until as string).getTime() > Date.now()
 
             const busySlots = countBusySlots(taskRows, account)
 
@@ -212,9 +219,14 @@ export function AccountsPage() {
                     />
                   </div>
 
-                  {(account.group_name || account.health_detail) && (
+                  {(account.group_name || coolingDown || account.health_detail) && (
                     <div className="g-row-wrap">
                       {account.group_name && <Badge size="sm">{account.group_name}</Badge>}
+                      {coolingDown && (
+                        <Badge size="sm" variant="warn" title={formatDateTime(account.cooldown_until!)}>
+                          Cooldown · ends {formatRelativeTime(account.cooldown_until!)}
+                        </Badge>
+                      )}
                       {account.health_detail && !isAccountConnected(account) && (
                         <span className="g-hint-sm" title={account.health_detail}>
                           {account.health_detail}
@@ -238,6 +250,21 @@ export function AccountsPage() {
                           <Skeleton width={48} height={14} />
                         ) : modelQ?.data ? (
                           `${visibleModels.length} ${visibleModels.length === 1 ? 'model' : 'models'}`
+                        ) : (
+                          '—'
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="g-account-stat">
+                      <span className="g-account-stat-label">Allowed apps</span>
+                      <span className="g-account-stat-val">
+                        {detailQ?.isLoading ? (
+                          <Skeleton width={48} height={14} />
+                        ) : detailQ?.data ? (
+                          allowedApps.length > 0
+                            ? `${allowedApps.length} ${allowedApps.length === 1 ? 'app' : 'apps'}`
+                            : 'None yet'
                         ) : (
                           '—'
                         )}

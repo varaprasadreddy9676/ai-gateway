@@ -8,6 +8,14 @@ A self-hosted gateway that lets any application use AI models and CLI agents wit
 - **Official authentication only:** official login flows and unmodified CLIs. No token extraction and no subscription pooling.
 - **Independent of any consuming application.**
 
+## Non-goals
+- Owning retrieval, vector storage or RAG pipelines: the application does retrieval and calls the gateway for embeddings and generation.
+- Orchestrating multi-step workflows or executing application tools; the gateway runs one call and returns tool calls to the caller.
+- Hosting models or bundling inference; Bifrost and the vendor CLIs are the execution technologies.
+- Multi-tenant identity or billing: one operator, one admin token, applications created by the operator.
+- Prompt caching, answer caching, compression, moderation, guardrails or evals.
+- Pooling one subscription across unrelated users; each account is for its owner's own use.
+
 ## Core ideas
 - **Engine:** an execution technology, fixed in code with one adapter each: `codex`, `claude_code`, `agy`, and later `openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible` through Bifrost.
 - **Account:** one configured identity for an engine, with any number of accounts per engine. Each has its own isolated authentication state, concurrency limit, health, expiry and cooldown.

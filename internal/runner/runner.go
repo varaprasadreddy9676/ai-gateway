@@ -36,6 +36,8 @@ type Request struct {
 	Speed                      string
 	Instructions               string
 	Workspace                  string
+	WorkspaceWritable          bool
+	WorkspaceCopy              bool
 	Files                      []File
 	OutputSchema               json.RawMessage
 	StateVolume                string
@@ -119,12 +121,25 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	filesDir, outDir := filepath.Join(base, "workspace"), filepath.Join(base, "out")
 	filesMountTarget := "/workspace"
 	workspaceMountSource := filesDir
+	copySource := ""
 	if req.Workspace != "" {
-		resolvedWorkspace, wsErr := ResolveWorkspace(env("GW_WORKSPACE_ROOT", ""), req.Workspace)
+		// Copy mode reads the source under the read policy (read-only root first, then the
+		// writable root) and edits a disposable copy, so it needs no writable bind at all.
+		writable := req.WorkspaceWritable && !req.WorkspaceCopy
+		resolvedWorkspace, wsErr := ResolveWorkspaceFor(env("GW_WORKSPACE_ROOT", ""), env("GW_WORKSPACE_RW_ROOT", ""), req.Workspace, writable)
 		if wsErr != nil {
 			return result, wsErr
 		}
-		workspaceMountSource = resolvedWorkspace
+		if req.WorkspaceCopy {
+			copySource = resolvedWorkspace
+			copyDir := filepath.Join(base, "workspace-copy")
+			if err = CopyWorkspace(resolvedWorkspace, copyDir); err != nil {
+				return result, err
+			}
+			workspaceMountSource = copyDir
+		} else {
+			workspaceMountSource = resolvedWorkspace
+		}
 		filesDir = filepath.Join(base, "inputs")
 		filesMountTarget = "/inputs"
 	}
@@ -205,8 +220,11 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		containerConfig.OpenStdin = true
 		containerConfig.StdinOnce = true
 	}
+	// The workspace is read-only unless the task explicitly asked to write it (in place or in
+	// a copy). With no workspace, this mount is the temporary input directory and stays read-only.
+	workspaceReadOnly := req.Workspace == "" || !(req.WorkspaceWritable || req.WorkspaceCopy)
 	mounts := []mount.Mount{
-		{Type: mount.TypeBind, Source: workspaceMountSource, Target: "/workspace", ReadOnly: true},
+		{Type: mount.TypeBind, Source: workspaceMountSource, Target: "/workspace", ReadOnly: workspaceReadOnly},
 	}
 	if req.Workspace != "" {
 		mounts = append(mounts, mount.Mount{Type: mount.TypeBind, Source: filesDir, Target: "/inputs", ReadOnly: true})
@@ -304,6 +322,11 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		return result, parseErr
 	}
 	result.Result = parsed
+	if req.WorkspaceCopy && copySource != "" {
+		if diffErr := WriteWorkspaceDiff(copySource, workspaceMountSource, outDir); diffErr != nil {
+			emit(engines.Event{Type: "workspace_diff_failed", Data: map[string]any{"error": diffErr.Error()}})
+		}
+	}
 	result.Artifacts, result.ArtifactsTruncated, err = collectArtifacts(outDir, req.MaxArtifactCount, req.MaxArtifactBytes)
 	if err != nil {
 		return result, err

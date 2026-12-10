@@ -105,7 +105,7 @@ export function SetupChecklist({
 
   return (
     <div className="g-stack">
-      <Card variant="hero-gradient">
+      <Card variant="plain">
         <div className="g-setup-hero">
           <div className="g-setup-hero-copy">
             <span className="g-setup-eyebrow">Get started</span>

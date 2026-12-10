@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ShieldCheck } from 'lucide-react'
+import { AlertTriangle, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Account, Api } from '../../api'
 import {
@@ -46,9 +46,11 @@ export function AppAccessTab({
 }: AppAccessTabProps) {
   const queryClient = useQueryClient()
   const [selectedIds, setSelectedIds] = useState<string[]>(allowedAccountIds)
-  const hasWorkspaceMounts = Boolean(app && 'allow_workspace_mounts' in app)
-  const initialWorkspaceMounts = Boolean(app?.allow_workspace_mounts)
+  const hasWorkspaceMounts = Boolean(app)
+  const initialWorkspaceMounts = Boolean(app?.allow_workspaces)
+  const initialWorkspaceWrites = Boolean(app?.allow_workspace_writes)
   const [workspaceMounts, setWorkspaceMounts] = useState<boolean>(initialWorkspaceMounts)
+  const [workspaceWrites, setWorkspaceWrites] = useState<boolean>(initialWorkspaceWrites)
   const [saveError, setSaveError] = useState<unknown>(null)
 
   useEffect(() => {
@@ -57,13 +59,16 @@ export function AppAccessTab({
 
   useEffect(() => {
     setWorkspaceMounts(initialWorkspaceMounts)
-  }, [initialWorkspaceMounts])
+    setWorkspaceWrites(initialWorkspaceWrites)
+  }, [initialWorkspaceMounts, initialWorkspaceWrites])
 
   const accountsDirty = useMemo(
     () => !sameIdSet(selectedIds, allowedAccountIds),
     [selectedIds, allowedAccountIds],
   )
-  const mountsDirty = hasWorkspaceMounts && workspaceMounts !== initialWorkspaceMounts
+  const mountsDirty =
+    hasWorkspaceMounts &&
+    (workspaceMounts !== initialWorkspaceMounts || workspaceWrites !== initialWorkspaceWrites)
   const isDirty = accountsDirty || mountsDirty
 
   const saveMutation = useMutation({
@@ -78,7 +83,10 @@ export function AppAccessTab({
             name: app.name,
             ...(app.group_name ? { group_name: app.group_name } : {}),
             disabled: app.disabled,
-            allow_workspace_mounts: workspaceMounts,
+            allow_workspaces: workspaceMounts,
+            allow_workspace_writes: workspaceWrites,
+            ...(app.max_inflight !== undefined ? { max_inflight: app.max_inflight } : {}),
+            ...(app.priority !== undefined ? { priority: app.priority } : {}),
           }),
         })
       }
@@ -105,6 +113,7 @@ export function AppAccessTab({
   function discardChanges() {
     setSelectedIds(allowedAccountIds)
     setWorkspaceMounts(initialWorkspaceMounts)
+    setWorkspaceWrites(initialWorkspaceWrites)
     setSaveError(null)
   }
 
@@ -122,8 +131,40 @@ export function AppAccessTab({
 
       <Card
         title="Allowed accounts"
-        description="Only toggled-on accounts can serve requests from this app."
+        description="Only toggled-on accounts can serve requests from this app. Requests fail with a permission error when zero accounts are enabled."
+        action={
+          accounts.length > 0 ? (
+            <div className="g-row-wrap">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={selectedIds.length === accounts.length}
+                onClick={() => setSelectedIds(accounts.map((a) => a.id))}
+              >
+                Allow all
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={selectedIds.length === 0}
+                onClick={() => setSelectedIds([])}
+              >
+                Clear all
+              </Button>
+            </div>
+          ) : undefined
+        }
       >
+        {!accountsLoading && accounts.length > 0 && selectedIds.length === 0 && (
+          <div className="g-notice-inline is-warn" style={{ marginBottom: 'var(--space-3)' }}>
+            <span className="g-notice-lead">
+              <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>
+                No accounts are allowed for this app yet. Requests using its keys will be rejected until you turn on at least one account below.
+              </span>
+            </span>
+          </div>
+        )}
         {Boolean(accountsError) ? (
           <ErrorCard
             title="Could not load accounts"
@@ -198,12 +239,24 @@ export function AppAccessTab({
           title="Workspace mounts"
           description="Control whether agent tasks for this app may mount host workspace directories."
         >
-          <Switch
-            checked={workspaceMounts}
-            onCheckedChange={setWorkspaceMounts}
-            label="Allow workspace mounts"
-            description="Only enable this for trusted apps that need access to local repositories."
-          />
+          <div className="g-form-stack">
+            <Switch
+              checked={workspaceMounts}
+              onCheckedChange={(next) => {
+                setWorkspaceMounts(next)
+                if (!next) setWorkspaceWrites(false)
+              }}
+              label="Allow workspace mounts"
+              description="Read-only access to directories under the gateway's workspace root. Only enable this for trusted apps."
+            />
+            <Switch
+              checked={workspaceWrites}
+              onCheckedChange={setWorkspaceWrites}
+              disabled={!workspaceMounts}
+              label="Allow writable workspace mounts"
+              description="Lets the agent modify files in the mounted directory. Only enable this for trusted apps, and mount working copies rather than your only checkout."
+            />
+          </div>
         </Card>
       )}
 

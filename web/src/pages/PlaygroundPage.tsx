@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
+import { useReducedMotion } from 'motion/react'
 import {
   Bot,
   Check,
@@ -21,6 +22,7 @@ import { toast } from 'sonner'
 import { ApiError, createApi } from '../api'
 import {
   Badge,
+  BorderBeam,
   Button,
   Card,
   EmptyState,
@@ -34,8 +36,10 @@ import {
   Skeleton,
   StatusPill,
   TextInput,
+  ThinkingOrb,
 } from '../components'
 import { getAdminToken } from '../lib/auth'
+import { useTheme } from '../lib/useTheme'
 import { PlaygroundInspector, type PlaygroundEvent } from './playground/PlaygroundInspector'
 import {
   clearPreselectedPlaygroundApp,
@@ -121,6 +125,8 @@ export function PlaygroundPage() {
   const token = getAdminToken()
   const api = useMemo(() => createApi(token), [token])
   const search = useSearch({ from: '/playground' })
+  const { resolvedTheme } = useTheme()
+  const reducedMotion = useReducedMotion()
 
   const appsQuery = useQuery({
     queryKey: ['applications'],
@@ -184,6 +190,23 @@ export function PlaygroundPage() {
   const controllerRef = useRef<AbortController | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const threadEndRef = useRef<HTMLDivElement>(null)
+  const [orbActive, setOrbActive] = useState(false)
+  const [beamActive, setBeamActive] = useState(false)
+
+  // Libraries.dev placement rules: Thinking Orb >= 2s wait, Border Beam > 3s wait.
+  useEffect(() => {
+    if (!busy) {
+      setOrbActive(false)
+      setBeamActive(false)
+      return
+    }
+    const orbTimer = window.setTimeout(() => setOrbActive(true), 2000)
+    const beamTimer = window.setTimeout(() => setBeamActive(true), 3000)
+    return () => {
+      window.clearTimeout(orbTimer)
+      window.clearTimeout(beamTimer)
+    }
+  }, [busy])
 
   useEffect(() => {
     clearPreselectedPlaygroundApp()
@@ -238,6 +261,7 @@ export function PlaygroundPage() {
   const effectiveKey = savedKey || keyInput.trim()
   const showKeyField = Boolean(appId) && (!savedKey || editingKey)
   const selectedAppName = apps.find((a) => a.id === appId)?.name ?? ''
+  const selectedProfileObj = profiles.find((p) => p.name === profile)
 
   function pushEvent(type: string, data: string) {
     setEvents((prev) => [
@@ -842,7 +866,14 @@ export function PlaygroundPage() {
                 )}
               </Field>
 
-              <Field label="Mode">
+              <Field
+                label="Mode"
+                hint={
+                  mode === 'chat'
+                    ? 'Streaming /v1/chat/completions turn'
+                    : 'Async /v1/tasks run with files & trace'
+                }
+              >
                 <SegmentedControl<PlayMode>
                   ariaLabel="Execution mode"
                   value={mode}
@@ -857,6 +888,27 @@ export function PlaygroundPage() {
                 />
               </Field>
             </div>
+
+            {selectedProfileObj?.kind === 'agent' && mode === 'chat' && (
+              <div className="g-notice-inline is-info">
+                <span className="g-notice-lead">
+                  <span>
+                    <strong>{selectedProfileObj.name}</strong> is an agent profile. Switch Mode to{' '}
+                    <strong>Agent task</strong> to run multi-step tasks and inspect timelines.
+                  </span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setMode('task')
+                    setModeTouched(true)
+                  }}
+                >
+                  Use Agent task
+                </Button>
+              </div>
+            )}
 
             {!appsQuery.isLoading && apps.length === 0 && (
               <div className="g-notice-inline is-warn">
@@ -896,6 +948,7 @@ export function PlaygroundPage() {
                         <Link
                           to="/apps/$appId"
                           params={{ appId }}
+                          search={{ tab: 'keys' }}
                           className="g-inline-link"
                         >
                           Create one in {selectedAppName || 'app'} Keys
@@ -1016,6 +1069,16 @@ export function PlaygroundPage() {
 
                         {msg.role === 'assistant' && (
                           <div className="g-play-msg-actions">
+                            {msg.taskId && (
+                              <Link
+                                to="/activity/tasks/$taskId"
+                                params={{ taskId: msg.taskId }}
+                                className="g-inline-link"
+                                style={{ fontSize: 'var(--text-xs)' }}
+                              >
+                                Inspect trace
+                              </Link>
+                            )}
                             <IconButton
                               aria-label="Copy response"
                               size="sm"
@@ -1070,7 +1133,15 @@ export function PlaygroundPage() {
                     <div className="g-play-msg is-assistant">
                       <div className="g-play-msg-head">
                         <span className="g-play-msg-role">
-                          <Bot size={14} aria-hidden="true" />
+                          {orbActive && !streamingContent ? (
+                            <ThinkingOrb
+                              state={mode === 'task' ? 'working' : 'composing'}
+                              size={20}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Bot size={14} aria-hidden="true" />
+                          )}
                           <span>Assistant</span>
                           <StatusPill status="running" label="Streaming" />
                         </span>
@@ -1099,121 +1170,130 @@ export function PlaygroundPage() {
             </Card>
 
             {/* Composer */}
-            <form
-              className={`g-play-composer${dragOver ? ' is-drag-over' : ''}`}
-              onSubmit={handleSubmit}
-              onDragOver={(e) => {
-                e.preventDefault()
-                setDragOver(true)
-              }}
-              onDragLeave={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                  setDragOver(false)
-                }
-              }}
-              onDrop={(e) => {
-                e.preventDefault()
-                setDragOver(false)
-                handleAddFiles(e.dataTransfer.files)
-              }}
+            <BorderBeam
+              size="md"
+              colorVariant="ocean"
+              theme={resolvedTheme}
+              active={beamActive && !reducedMotion}
+              strength={0.75}
             >
-              <textarea
-                aria-label="Prompt"
-                className="g-play-composer-input"
-                rows={3}
-                value={promptText}
-                onChange={(e) => setPromptText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault()
-                    if (canSend) void runPrompt()
+              <form
+                className={`g-play-composer${dragOver ? ' is-drag-over' : ''}`}
+                onSubmit={handleSubmit}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragOver(true)
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setDragOver(false)
                   }
                 }}
-                placeholder={
-                  mode === 'chat'
-                    ? 'Ask a question or test a prompt…'
-                    : 'Describe a task for the agent… (drop files here to attach)'
-                }
-              />
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setDragOver(false)
+                  handleAddFiles(e.dataTransfer.files)
+                }}
+              >
+                <textarea
+                  aria-label="Prompt"
+                  aria-busy={busy}
+                  className="g-play-composer-input"
+                  rows={3}
+                  value={promptText}
+                  onChange={(e) => setPromptText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault()
+                      if (canSend) void runPrompt()
+                    }
+                  }}
+                  placeholder={
+                    mode === 'chat'
+                      ? 'Ask a question or test a prompt…'
+                      : 'Describe a task for the agent… (drop files here to attach)'
+                  }
+                />
 
-              {attachedFiles.length > 0 && (
-                <div className="g-play-file-chips" aria-label="Attached files">
-                  {attachedFiles.map((item) => (
-                    <span
-                      key={item.localId}
-                      className={`g-play-file-chip${item.status === 'error' ? ' is-error' : ''}`}
-                      title={item.error || item.name}
-                    >
-                      {item.status === 'uploading' ? (
-                        <LoaderCircle size={12} className="g-spin" aria-hidden="true" />
-                      ) : (
-                        <FileText size={12} aria-hidden="true" />
-                      )}
-                      <span>{item.name}</span>
-                      {item.status === 'pending' && (
-                        <span className="g-field-hint">· uploads on send</span>
-                      )}
-                      <button
-                        type="button"
-                        className="g-copy-btn"
-                        aria-label={`Remove ${item.name}`}
-                        onClick={() => removeAttachment(item.localId)}
+                {attachedFiles.length > 0 && (
+                  <div className="g-play-file-chips" aria-label="Attached files">
+                    {attachedFiles.map((item) => (
+                      <span
+                        key={item.localId}
+                        className={`g-play-file-chip${item.status === 'error' ? ' is-error' : ''}`}
+                        title={item.error || item.name}
                       >
-                        <X size={12} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <div className="g-play-composer-foot">
-                <div className="g-play-composer-tools">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    aria-label="Attach files"
-                    className="g-file-input-hidden"
-                    onChange={(e) => {
-                      handleAddFiles(e.target.files)
-                      e.currentTarget.value = ''
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    icon={<Paperclip size={13} />}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    Attach files
-                  </Button>
-                  <span>
-                    <Kbd>⌘</Kbd> <Kbd>↵</Kbd> to send · drop files to attach
-                  </span>
-                </div>
-
-                {busy ? (
-                  <Button
-                    type="button"
-                    variant="danger"
-                    icon={<Square size={13} />}
-                    onClick={() => void handleStop()}
-                  >
-                    Stop
-                  </Button>
-                ) : (
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    icon={<Send size={14} />}
-                    disabled={!canSend}
-                  >
-                    {mode === 'chat' ? 'Send' : 'Run task'}
-                  </Button>
+                        {item.status === 'uploading' ? (
+                          <LoaderCircle size={12} className="g-spin" aria-hidden="true" />
+                        ) : (
+                          <FileText size={12} aria-hidden="true" />
+                        )}
+                        <span>{item.name}</span>
+                        {item.status === 'pending' && (
+                          <span className="g-field-hint">· uploads on send</span>
+                        )}
+                        <button
+                          type="button"
+                          className="g-copy-btn"
+                          aria-label={`Remove ${item.name}`}
+                          onClick={() => removeAttachment(item.localId)}
+                        >
+                          <X size={12} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
                 )}
-              </div>
-            </form>
+
+                <div className="g-play-composer-foot">
+                  <div className="g-play-composer-tools">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      aria-label="Attach files"
+                      className="g-file-input-hidden"
+                      onChange={(e) => {
+                        handleAddFiles(e.target.files)
+                        e.currentTarget.value = ''
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      icon={<Paperclip size={13} />}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      Attach files
+                    </Button>
+                    <span>
+                      <Kbd>⌘</Kbd> <Kbd>↵</Kbd> to send · drop files to attach
+                    </span>
+                  </div>
+
+                  {busy ? (
+                    <Button
+                      type="button"
+                      variant="danger"
+                      icon={<Square size={13} />}
+                      onClick={() => void handleStop()}
+                    >
+                      Stop
+                    </Button>
+                  ) : (
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      icon={<Send size={14} />}
+                      disabled={!canSend}
+                    >
+                      {mode === 'chat' ? 'Send' : 'Run task'}
+                    </Button>
+                  )}
+                </div>
+              </form>
+            </BorderBeam>
           </section>
 
           {/* Right pane: Inspector */}

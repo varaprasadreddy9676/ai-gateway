@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { Link, useParams } from '@tanstack/react-router'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useParams, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { AppWindow } from 'lucide-react'
 import { createApi } from '../api'
@@ -29,9 +29,14 @@ type AppDetailTab = 'quickstart' | 'keys' | 'access' | 'activity' | 'settings'
 
 export function AppDetailPage() {
   const { appId } = useParams({ from: '/apps/$appId' })
+  const search = useSearch({ from: '/apps/$appId' })
   const token = getAdminToken()
   const api = useMemo(() => createApi(token), [token])
-  const [tab, setTab] = useState<AppDetailTab>('quickstart')
+  const [tab, setTab] = useState<AppDetailTab>(search.tab ?? 'quickstart')
+
+  useEffect(() => {
+    if (search.tab) setTab(search.tab)
+  }, [search.tab])
 
   const detailsQuery = useQuery({
     queryKey: ['application-details', appId],

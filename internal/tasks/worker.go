@@ -207,13 +207,14 @@ type attemptInfo struct {
 func (w *Worker) execute(parent context.Context, id string) error {
 	var attempt int
 	var app, profile, workspace string
+	var workspaceWritable, workspaceCopy bool
 	var inputRaw, schemaRaw []byte
 	var fileIDs []string
 	var input taskInput
 	var schema json.RawMessage
 	var timeout int
 	var previousAttempt int
-	err := w.db.QueryRow(parent, `SELECT application_id,profile,input,COALESCE(output_schema,'null'::jsonb),attempt,file_ids,COALESCE(workspace,'') FROM tasks WHERE id=$1`, id).Scan(&app, &profile, &inputRaw, &schemaRaw, &previousAttempt, &fileIDs, &workspace)
+	err := w.db.QueryRow(parent, `SELECT application_id,profile,input,COALESCE(output_schema,'null'::jsonb),attempt,file_ids,COALESCE(workspace,''),COALESCE(workspace_writable,false),COALESCE(workspace_copy,false) FROM tasks WHERE id=$1`, id).Scan(&app, &profile, &inputRaw, &schemaRaw, &previousAttempt, &fileIDs, &workspace, &workspaceWritable, &workspaceCopy)
 	if err != nil {
 		return err
 	}
@@ -345,7 +346,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			// Sign-in accounts talk to their vendor directly, so they need a network with internet access.
 			network = envOr("GW_AGENT_NETWORK", "gw-agents")
 		}
-		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
+		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
 			fs, storeErr := w.fileStore()
 			if storeErr != nil {
 				return storeErr

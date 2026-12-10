@@ -58,3 +58,25 @@ func ResolveWorkspace(root, rel string) (string, error) {
 	}
 	return resolvedTarget, nil
 }
+
+// ResolveWorkspaceFor applies the two-root policy. A writable request resolves only under the
+// writable root, so it can never point at the read-only root. A read-only request tries the
+// read-only root first and then the writable root, so a working copy there can also be read.
+func ResolveWorkspaceFor(readRoot, writeRoot, rel string, writable bool) (string, error) {
+	if writable {
+		if writeRoot == "" {
+			return "", ErrWorkspaceNotAllowed
+		}
+		return ResolveWorkspace(writeRoot, rel)
+	}
+	path, err := ResolveWorkspace(readRoot, rel)
+	if err == nil {
+		return path, nil
+	}
+	if writeRoot != "" {
+		if writablePath, writeErr := ResolveWorkspace(writeRoot, rel); writeErr == nil {
+			return writablePath, nil
+		}
+	}
+	return "", err
+}

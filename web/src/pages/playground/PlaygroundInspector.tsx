@@ -21,6 +21,8 @@ import {
   EmptyState,
   ProviderMark,
   StatusPill,
+  Thinking,
+  type ThinkingStep,
 } from '../../components'
 import { engineLabel } from '../../lib/engines'
 import { compactNumber, duration } from '../../lib/format'
@@ -246,6 +248,14 @@ export function PlaygroundInspector({
   const inputTokens = meta.inputTokens ?? resultUsage?.inputTokens
   const outputTokens = meta.outputTokens ?? resultUsage?.outputTokens
   const displayTimeline = buildDisplayTimeline(events, accountNameById)
+  const thinkingSteps: ThinkingStep[] = displayTimeline.map((item, idx) => {
+    const isLast = idx === displayTimeline.length - 1
+    const isFail =
+      item.type === 'attempt_failed' || item.type === 'failed' || item.type === 'stream_error'
+    const isRetry = item.type === 'requeued' || isFail
+    const state: ThinkingStep['state'] = isRetry ? 'retry' : busy && isLast ? 'running' : 'done'
+    return { label: item.line, state }
+  })
   const hasRunData = Boolean(status || taskId || requestId || events.length > 0 || busy)
 
   return (
@@ -370,22 +380,34 @@ export function PlaygroundInspector({
               {displayTimeline.length === 0 ? (
                 <span className="g-field-hint">Waiting for events…</span>
               ) : (
-                <ol className="g-play-timeline" role="log" aria-live="polite">
-                  {displayTimeline.map((item) => (
-                    <li key={item.key} className="g-play-timeline-item">
-                      <div className="g-play-timeline-line">
-                        <EventIcon type={item.type} />
-                        <span>{item.line}</span>
-                      </div>
-                      {item.raw && (
-                        <details className="g-play-timeline-raw">
-                          <summary>Raw payload</summary>
-                          <pre>{item.raw}</pre>
-                        </details>
-                      )}
-                    </li>
-                  ))}
-                </ol>
+                <>
+                  {mode === 'task' && (
+                    <Thinking
+                      title={busy ? 'Running task' : 'Task trace'}
+                      summary={`${thinkingSteps.length} ${thinkingSteps.length === 1 ? 'event' : 'events'}`}
+                      running={busy}
+                      collapseWhenDone={false}
+                      defaultOpen
+                      steps={thinkingSteps}
+                    />
+                  )}
+                  <ol className="g-play-timeline" role="log" aria-live="polite">
+                    {displayTimeline.map((item) => (
+                      <li key={item.key} className="g-play-timeline-item">
+                        <div className="g-play-timeline-line">
+                          <EventIcon type={item.type} />
+                          <span>{item.line}</span>
+                        </div>
+                        {item.raw && (
+                          <details className="g-play-timeline-raw">
+                            <summary>Raw payload</summary>
+                            <pre>{item.raw}</pre>
+                          </details>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                </>
               )}
             </div>
 

@@ -22,6 +22,7 @@ func TestNormalizeApplication(t *testing.T) {
 		{"rejects negative max_inflight", store.Application{Name: "app", MaxInflight: -1}, store.Application{}, ErrMaxInflight},
 		{"rejects a negative budget", store.Application{Name: "app", BudgetUSD: -1}, store.Application{}, ErrBudget},
 		{"rejects an out-of-range alert threshold", store.Application{Name: "app", BudgetAlertPct: 101}, store.Application{}, ErrBudgetAlert},
+		{"writes require read access", store.Application{Name: "app", AllowWorkspaceWrites: true}, store.Application{}, ErrWorkspaceWrites},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

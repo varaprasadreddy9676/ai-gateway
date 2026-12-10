@@ -96,6 +96,23 @@ const response = await client.chat.completions.create({
 });
 console.log(response.choices[0]?.message.content);`,
     },
+    {
+      id: 'agent-task',
+      label: 'Agent task (curl)',
+      code: `# Submit an async agent task (pass session_id to continue a conversation)
+TASK=$(curl -sS ${baseUrl}/tasks \\
+  -H "Authorization: Bearer ${maskedKey}" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "profile": "${profileName}",
+    "input": { "instructions": "Review this repository and summarize key changes" }
+  }')
+echo "$TASK"
+
+# Fetch result & artifacts or stream live events via:
+# GET ${baseUrl}/tasks/<TASK_ID>
+# GET ${baseUrl}/tasks/<TASK_ID>/events`,
+    },
   ]
 
   function handleTryInPlayground() {
@@ -110,7 +127,7 @@ console.log(response.choices[0]?.message.content);`,
     <div className="g-quickstart-stack">
       <Card
         title="Connection details"
-        description="Use this gateway URL, an app key, and a profile name to send requests from your code."
+        description="Point any OpenAI-compatible client or async script here. Pass the Profile name below as model (for /v1/chat/completions) or profile (for /v1/tasks); optionally send X-Session-Id to reuse context."
         action={
           <Button
             variant="primary"

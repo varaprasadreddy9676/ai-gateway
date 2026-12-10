@@ -26,10 +26,12 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Profile string `json:"profile"`
 		Input   struct {
-			Instructions string   `json:"instructions"`
-			Workspace    string   `json:"workspace"`
-			FileIDs      []string `json:"file_ids"`
-			Files        []struct {
+			Instructions   string   `json:"instructions"`
+			Workspace      string   `json:"workspace"`
+			WorkspaceWrite bool     `json:"workspace_write"`
+			WorkspaceCopy  bool     `json:"workspace_copy"`
+			FileIDs        []string `json:"file_ids"`
+			Files          []struct {
 				Name string `json:"name"`
 				Text string `json:"text"`
 			} `json:"files"`
@@ -44,19 +46,40 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_task", "profile and input.instructions are required", nil)
 		return
 	}
+	if in.Input.WorkspaceWrite && in.Input.Workspace == "" {
+		fail(w, r, 400, "invalid_task", "workspace_write requires input.workspace", nil)
+		return
+	}
+	if in.Input.WorkspaceCopy && in.Input.Workspace == "" {
+		fail(w, r, 400, "invalid_task", "workspace_copy requires input.workspace", nil)
+		return
+	}
+	if in.Input.WorkspaceCopy && in.Input.WorkspaceWrite {
+		fail(w, r, 400, "invalid_task", "workspace_copy and workspace_write are mutually exclusive", nil)
+		return
+	}
 	if in.Input.Workspace != "" {
-		root := strings.TrimSpace(os.Getenv("GW_WORKSPACE_ROOT"))
-		var allowWorkspaces bool
-		err := s.Store.DB.QueryRow(r.Context(), `SELECT allow_workspaces FROM applications WHERE id=$1`, appID(r)).Scan(&allowWorkspaces)
+		readRoot := strings.TrimSpace(os.Getenv("GW_WORKSPACE_ROOT"))
+		writeRoot := strings.TrimSpace(os.Getenv("GW_WORKSPACE_RW_ROOT"))
+		var allowRead, allowWrite bool
+		err := s.Store.DB.QueryRow(r.Context(), `SELECT allow_workspaces, allow_workspace_writes FROM applications WHERE id=$1`, appID(r)).Scan(&allowRead, &allowWrite)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			internalError(w, r)
 			return
 		}
-		if root == "" || !filepath.IsAbs(root) || !allowWorkspaces {
+		if (readRoot == "" && writeRoot == "") || !allowRead {
 			fail(w, r, 403, "workspace_not_allowed", "workspace mounts are not allowed", nil)
 			return
 		}
-		if _, err = runner.ResolveWorkspace(root, in.Input.Workspace); err != nil {
+		if in.Input.WorkspaceWrite && (writeRoot == "" || !allowWrite) {
+			fail(w, r, 403, "workspace_write_not_allowed", "writable workspace mounts are not allowed", nil)
+			return
+		}
+		if in.Input.WorkspaceCopy && !allowWrite {
+			fail(w, r, 403, "workspace_write_not_allowed", "workspace copy mode requires allow_workspace_writes", nil)
+			return
+		}
+		if _, err = runner.ResolveWorkspaceFor(readRoot, writeRoot, in.Input.Workspace, in.Input.WorkspaceWrite); err != nil {
 			if errors.Is(err, runner.ErrWorkspaceNotAllowed) {
 				fail(w, r, 403, "workspace_not_allowed", "workspace mounts are not allowed", nil)
 			} else {
@@ -199,8 +222,14 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	storedInput := map[string]any{"instructions": in.Input.Instructions, "files": in.Input.Files, "file_ids": fileIDs, "uploaded_files": uploadedFileSnapshot}
 	if in.Input.Workspace != "" {
 		storedInput["workspace"] = in.Input.Workspace
+		if in.Input.WorkspaceWrite {
+			storedInput["workspace_write"] = true
+		}
+		if in.Input.WorkspaceCopy {
+			storedInput["workspace_copy"] = true
+		}
 	}
-	inserted, e := tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash,file_ids,client_request_id,workspace,priority) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8,$9,NULLIF($10,''),NULLIF($11,''),$12) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(storedInput), nullableJSON(in.OutputSchema), idem, hash[:], fileIDs, clientRequestID, in.Input.Workspace, priority)
+	inserted, e := tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash,file_ids,client_request_id,workspace,priority,workspace_writable,workspace_copy) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8,$9,NULLIF($10,''),NULLIF($11,''),$12,$13,$14) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(storedInput), nullableJSON(in.OutputSchema), idem, hash[:], fileIDs, clientRequestID, in.Input.Workspace, priority, in.Input.WorkspaceWrite, in.Input.WorkspaceCopy)
 	if e != nil {
 		fail(w, r, 500, "internal", "task could not be created", nil)
 		return

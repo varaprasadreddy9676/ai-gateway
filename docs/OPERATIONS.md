@@ -85,6 +85,29 @@ When an application has a webhook URL, terminal task events go to a separate `we
 to five times; other `4xx` responses stop. The receiver should be idempotent on `task_id` and
 `event`. See [API.md](API.md#webhooks) for the payload and headers.
 
+## Workspace mounts
+
+Agent tasks can mount a host directory at `/workspace` instead of copying files in.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `GW_WORKSPACE_ROOT` | empty (off) | Root for read-only workspace mounts. |
+| `GW_WORKSPACE_RW_ROOT` | empty (writes off) | Root for writable mounts; requires `allow_workspace_writes` on the application. |
+| `GW_WORKSPACE_COPY_MAX_BYTES` | `2147483648` (2 GiB) | Largest workspace tree that copy mode will duplicate. |
+
+Set the same absolute host path on the host, in `gw` (read-only is enough) and in `gw-worker`
+(read-write for the writable root), because the worker passes bind sources to the Docker daemon.
+Directories must be readable by UID 1000, and writable by it for writable mounts. A read
+request falls back from the read-only root to the writable root; a writable request resolves
+only under the writable root. Treat the writable root as disposable working copies, not as a
+backup or the only checkout.
+
+Copy mode (`input.workspace_copy`) needs no writable root: the worker duplicates the source into
+its task temp directory (`GW_RUNNER_TMP_DIR`), mounts the copy writable, and writes
+`changes.diff` and `changes.txt` into the task's `/out` artifacts. `.git` is excluded from the
+diff. The copy is removed with the task directory; a crashed worker can leave one behind there.
+Size the temp volume for the largest repository you allow.
+
 ## Data retention
 
 The worker prunes history at startup and hourly, in batches of 1000 rows, so a large backlog
