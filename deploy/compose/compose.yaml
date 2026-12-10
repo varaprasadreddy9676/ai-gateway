@@ -21,6 +21,14 @@ services:
     image: ai-gateway-fakecli:local
     command: ["python3", "-c", "pass"]
     restart: "no"
+  gw-migrate:
+    build: ../..
+    command: ["migrate"]
+    environment:
+      GW_DATABASE_URL: postgres://gw:gw@postgres:5432/gw?sslmode=disable
+    restart: "no"
+    depends_on:
+      postgres: {condition: service_healthy}
   gw:
     build: ../..
     command: ["serve"]
@@ -29,20 +37,28 @@ services:
       GW_ADMIN_TOKEN_FILE: /run/secrets/admin_token
       GW_LISTEN: :8080
     secrets: [admin_token]
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]
     depends_on:
       gw-init: {condition: service_completed_successfully}
-      postgres: {condition: service_healthy}
+      gw-migrate: {condition: service_completed_successfully}
   gw-worker:
     build: ../..
     command: ["worker"]
     environment:
       GW_DATABASE_URL: postgres://gw:gw@postgres:5432/gw?sslmode=disable
       DOCKER_HOST: unix:///var/run/docker.sock
-      GW_RUNNER_IMAGE: ai-gateway-fakecli:local
-    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+      GW_RUNNER_IMAGE: ${GW_RUNNER_IMAGE:-ai-gateway-fakecli:local}
+      GW_RUNNER_TMP_DIR: /tmp/ai-gateway-tasks
+    # The worker is the only service with Docker access. It runs as root inside its container so it can
+    # use the Docker socket; agent sandboxes it starts run as uid 1000 with no Docker access.
+    user: "0:0"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock"
+      # Task folders are bind-mounted into sandboxes by the Docker daemon, so the same path must exist
+      # on the host and inside the worker.
+      - "/tmp/ai-gateway-tasks:/tmp/ai-gateway-tasks"
     depends_on:
-      postgres: {condition: service_healthy}
+      gw-migrate: {condition: service_completed_successfully}
       fakecli-image: {condition: service_completed_successfully}
 secrets:
   admin_token:
