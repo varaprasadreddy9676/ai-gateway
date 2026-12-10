@@ -2,7 +2,8 @@ package main
 
 import (
 	"context"
-	"log"
+	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -20,8 +21,9 @@ import (
 )
 
 func main() {
+	setupLogging(os.Stderr)
 	if len(os.Args) < 2 {
-		log.Fatal("usage: gw serve|worker|migrate")
+		fatal("usage: gw serve|worker|migrate")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -31,95 +33,95 @@ func main() {
 	}
 	s, e := store.Open(ctx, dsn)
 	if e != nil {
-		log.Fatal(e)
+		fatal(e)
 	}
 	defer s.Close()
 	switch os.Args[1] {
 	case "migrate":
 		if e = s.Migrate(ctx); e != nil {
-			log.Fatal(e)
+			fatal(e)
 		}
 		if e = tasks.MigrateRiver(ctx, s.DB); e != nil {
-			log.Fatal(e)
+			fatal(e)
 		}
 	case "serve":
 		if e = s.Migrate(ctx); e != nil {
-			log.Fatal(e)
+			fatal(e)
 		}
 		if e = tasks.MigrateRiver(ctx, s.DB); e != nil {
-			log.Fatal(e)
+			fatal(e)
 		}
 		producer, err := tasks.NewProducer(s.DB)
 		if err != nil {
-			log.Fatal(err)
+			fatal(err)
 		}
 		defer producer.Stop(ctx)
 		path := os.Getenv("GW_ADMIN_TOKEN_FILE")
 		if path == "" {
-			log.Fatal("GW_ADMIN_TOKEN_FILE is required")
+			fatal("GW_ADMIN_TOKEN_FILE is required")
 		}
 		loginService, err := logins.New(s)
 		if err != nil {
-			log.Fatal(err)
+			fatal(err)
 		}
 		started := time.Now()
 		if err = heartbeat(ctx, s, "gateway", env("GW_VERSION", "dev"), started); err != nil {
-			log.Fatal(err)
+			fatal(err)
 		}
 		var models modelgw.Backend
 		if bifrostURL := os.Getenv("GW_BIFROST_URL"); bifrostURL != "" {
 			models, err = modelgw.NewBifrost(bifrostURL, os.Getenv("GW_BIFROST_TOKEN"))
 			if err != nil {
-				log.Fatal(err)
+				fatal(err)
 			}
 		}
 		go heartbeatLoop(ctx, s, "gateway", env("GW_VERSION", "dev"), started, 15*time.Second)
 		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: (&api.Server{Store: s, AdminToken: path, River: producer, Tasks: &api.DBSubmitter{DB: s.DB, River: producer}, Logins: loginService, ModelGW: models, Sessions: sessions.New(s.DB, nil)}).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 		listener, listenErr := net.Listen("tcp", srv.Addr)
 		if listenErr != nil {
-			log.Fatal(listenErr)
+			fatal(listenErr)
 		}
-		log.Printf("gw serving on %s", listener.Addr())
+		slog.Info("gw serving", "addr", listener.Addr().String())
 		if e = serveHTTP(ctx, srv, listener, shutdownTimeout()); e != nil {
-			log.Fatal(e)
+			fatal(e)
 		}
-		log.Print("gw stopped")
+		slog.Info("gw stopped")
 	case "worker":
 		runnerClient, err := runner.NewFromEnv()
 		if err != nil {
-			log.Fatal(err)
+			fatal(err)
 		}
 		defer runnerClient.Docker.Close()
 		if runnerClient.Instance, err = tasks.InstanceID(ctx, s.DB); err != nil {
-			log.Fatal("gateway instance ID: ", err)
+			fatal("gateway instance ID: ", err)
 		}
 		if err = runnerClient.EnsureAgentNetwork(ctx, agentNetwork()); err != nil {
-			log.Fatal("agent network: ", err)
+			fatal("agent network: ", err)
 		}
 		sessionService := sessions.New(s.DB, runnerClient.Docker)
 		if err = tasks.RemoveOrphans(ctx, s.DB, runnerClient); err != nil {
-			log.Fatal("initial runner cleanup: ", err)
+			fatal("initial runner cleanup: ", err)
 		}
 		if _, err = sessionService.Cleanup(ctx); err != nil {
-			log.Printf("session cleanup: %v", err)
+			slog.Warn("session cleanup", "error", err)
 		}
 		worker := tasks.NewWorker(s.DB, runnerClient)
 		loginService, err := logins.New(s)
 		if err != nil {
-			log.Fatal(err)
+			fatal(err)
 		}
 		loginWorker := logins.NewWorker(loginService, runnerClient.Docker)
 		go func() {
 			if err := loginWorker.Run(ctx); err != nil {
-				log.Printf("login worker stopped: %v", err)
+				slog.Warn("login worker stopped", "error", err)
 			}
 		}()
 		client, err := worker.Client()
 		if err != nil {
-			log.Fatal(err)
+			fatal(err)
 		}
 		if err = client.Start(ctx); err != nil {
-			log.Fatal(err)
+			fatal(err)
 		}
 		// Stop waits for in-flight jobs, but only as long as the shutdown timeout: the task
 		// recovery loop re-queues anything a hard exit leaves behind.
@@ -127,14 +129,14 @@ func main() {
 			stopCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout())
 			defer cancel()
 			if err := client.Stop(stopCtx); err != nil {
-				log.Printf("worker stop: %v", err)
+				slog.Warn("worker stop", "error", err)
 			}
 		}()
 		if err = worker.RecoverStuckTasks(ctx); err != nil {
-			log.Printf("task recovery at start-up: %v", err)
+			slog.Warn("task recovery at start-up", "error", err)
 		}
 		if err = worker.CleanupFiles(ctx); err != nil {
-			log.Printf("file cleanup at start-up: %v", err)
+			slog.Warn("file cleanup at start-up", "error", err)
 		}
 		ticker := time.NewTicker(tasks.RecoveryInterval)
 		defer ticker.Stop()
@@ -142,31 +144,38 @@ func main() {
 		defer sessionTicker.Stop()
 		fileTicker := time.NewTicker(5 * time.Minute)
 		defer fileTicker.Stop()
-		log.Print("gw worker started on queue tasks")
+		slog.Info("gw worker started", "queue", "tasks")
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
 				if err = worker.RecoverStuckTasks(ctx); err != nil {
-					log.Printf("task recovery: %v", err)
+					slog.Warn("task recovery", "error", err)
 				}
 				if err = tasks.RemoveOrphans(ctx, s.DB, runnerClient); err != nil {
-					log.Printf("runner cleanup: %v", err)
+					slog.Warn("runner cleanup", "error", err)
 				}
 			case <-sessionTicker.C:
 				if _, err = sessionService.Cleanup(ctx); err != nil {
-					log.Printf("session cleanup: %v", err)
+					slog.Warn("session cleanup", "error", err)
 				}
 			case <-fileTicker.C:
 				if err = worker.CleanupFiles(ctx); err != nil {
-					log.Printf("file cleanup: %v", err)
+					slog.Warn("file cleanup", "error", err)
 				}
 			}
 		}
 	default:
-		log.Fatal("unknown subcommand")
+		fatal("unknown subcommand")
 	}
+}
+
+// fatal logs at error level and exits. It replaces log.Fatal so fatal errors are not
+// reported as info by the standard-library bridge.
+func fatal(values ...any) {
+	slog.Error(fmt.Sprint(values...))
+	os.Exit(1)
 }
 
 func heartbeat(ctx context.Context, s *store.Store, name, version string, started time.Time) error {
@@ -183,7 +192,7 @@ func heartbeatLoop(ctx context.Context, s *store.Store, name, version string, st
 			return
 		case <-t.C:
 			if err := heartbeat(ctx, s, name, version, started); err != nil {
-				log.Printf("%s heartbeat: %v", name, err)
+				slog.Warn("heartbeat failed", "service", name, "error", err)
 			}
 		}
 	}

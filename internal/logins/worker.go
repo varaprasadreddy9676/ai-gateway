@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"os"
 	"regexp"
 	"strconv"
@@ -72,11 +72,11 @@ func (w *Worker) Run(ctx context.Context) error {
 			return nil
 		case <-short.C:
 			if err := w.process(ctx); err != nil {
-				fmt.Fprintf(os.Stderr, "worker request poll: %v\n", err)
+				slog.Warn("worker request poll", "error", err)
 			}
 		case <-heart.C:
 			if err := w.heartbeat(ctx, "worker", os.Getenv("GW_VERSION"), started, "online"); err != nil {
-				fmt.Fprintf(os.Stderr, "worker heartbeat: %v\n", err)
+				slog.Warn("worker heartbeat", "error", err)
 			}
 		}
 	}
@@ -85,7 +85,7 @@ func (w *Worker) Run(ctx context.Context) error {
 func (w *Worker) runHealthSchedule(ctx context.Context, interval time.Duration) {
 	runSchedule(ctx, interval, func() {
 		if err := w.CheckAll(ctx); err != nil {
-			fmt.Fprintf(os.Stderr, "scheduled account health check: %v\n", err)
+			slog.Warn("scheduled account health check", "error", err)
 		}
 	})
 }
@@ -93,7 +93,7 @@ func (w *Worker) runHealthSchedule(ctx context.Context, interval time.Duration) 
 func (w *Worker) runModelSchedule(ctx context.Context, interval time.Duration) {
 	refresh := func() {
 		if err := w.refreshAllModels(ctx); err != nil {
-			fmt.Fprintf(os.Stderr, "scheduled account model refresh: %v\n", err)
+			slog.Warn("scheduled account model refresh", "error", err)
 		}
 	}
 	refresh() // at start too, so new installs and upgraded gateways get catalogs without waiting a day
@@ -435,7 +435,7 @@ func (w *Worker) processJobs(ctx context.Context) error {
 		if e != nil {
 			status = "failed"
 			detail = "health check failed"
-			log.Printf("account %s %s job failed: %v", j.id, j.kind, Redact(e.Error()))
+			slog.Warn("account job failed", "account", j.id, "kind", j.kind, "error", Redact(e.Error()))
 		}
 		_, _ = w.Service.Store.DB.Exec(ctx, `UPDATE account_jobs SET status=$2,updated_at=now() WHERE account_id=$1`, j.id, status)
 		if e != nil && j.kind != "models" {
