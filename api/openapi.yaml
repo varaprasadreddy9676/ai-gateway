@@ -1,0 +1,1833 @@
+openapi: 3.1.0
+info:
+  title: ai-gateway API
+  version: 0.1.0
+  description: |
+    Self-hosted gateway for executing AI model requests and CLI agent tasks
+    (`codex`, `claude_code`, `agy`) behind application-scoped API keys and
+    ordered routing profiles.
+
+    - Public endpoints under `/v1/*` authenticate with an application key (`gwk_...`).
+    - Admin endpoints under `/admin/v1/*` authenticate with the admin bearer token.
+    - All responses include an `X-Request-ID` header.
+    - Request bodies are capped at 2 MiB and decoded strictly (unknown JSON fields are rejected with `400 invalid_request`).
+  license:
+    name: Apache-2.0
+
+servers:
+  - url: http://localhost:8080
+    description: Local development gateway
+
+tags:
+  - name: Public - Chat & Models
+    description: OpenAI-compatible endpoints authenticated with an application key.
+  - name: Public - Tasks
+    description: Asynchronous and long-polled agent/model task execution authenticated with an application key.
+  - name: Admin - Accounts
+    description: Manage execution engine accounts, credentials, interactive logins, and health checks.
+  - name: Admin - Login Sessions
+    description: Monitor, interact with, and cancel subscription login sessions.
+  - name: Admin - Applications & Keys
+    description: Manage consuming applications, API keys, and per-application account allowlists.
+  - name: Admin - Profiles
+    description: Manage routing profiles and ordered engine/model targets.
+  - name: Admin - Usage & Logs
+    description: Query aggregated usage metrics and per-request execution logs.
+
+components:
+  securitySchemes:
+    AppKeyAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: gwk_...
+      description: Application API key created via `POST /admin/v1/applications/{id}/keys`.
+    AdminTokenAuth:
+      type: http
+      scheme: bearer
+      description: Gateway admin token configured via `GW_ADMIN_TOKEN_FILE`.
+
+  parameters:
+    AccountID:
+      name: id
+      in: path
+      required: true
+      description: Account ID.
+      schema:
+        type: string
+    LoginSessionID:
+      name: sid
+      in: path
+      required: true
+      description: Login session ID.
+      schema:
+        type: string
+    ApplicationID:
+      name: id
+      in: path
+      required: true
+      description: Application ID.
+      schema:
+        type: string
+    KeyID:
+      name: id
+      in: path
+      required: true
+      description: Application key ID.
+      schema:
+        type: string
+    ProfileID:
+      name: id
+      in: path
+      required: true
+      description: Profile ID.
+      schema:
+        type: string
+    TaskID:
+      name: id
+      in: path
+      required: true
+      description: Task ID.
+      schema:
+        type: string
+    UsageApplicationFilter:
+      name: application
+      in: query
+      required: false
+      description: Filter by application ID.
+      schema:
+        type: string
+    UsageAccountFilter:
+      name: account
+      in: query
+      required: false
+      description: Filter by account ID.
+      schema:
+        type: string
+    UsageEngineFilter:
+      name: engine
+      in: query
+      required: false
+      description: Filter by engine name.
+      schema:
+        type: string
+    UsageFromFilter:
+      name: from
+      in: query
+      required: false
+      description: Inclusive start timestamp (`started_at >= from`), RFC 3339 or PostgreSQL `timestamptz`.
+      schema:
+        type: string
+        format: date-time
+    UsageToFilter:
+      name: to
+      in: query
+      required: false
+      description: Exclusive end timestamp (`started_at < to`), RFC 3339 or PostgreSQL `timestamptz`.
+      schema:
+        type: string
+        format: date-time
+
+  headers:
+    X-Request-ID:
+      description: Unique request identifier generated per HTTP request.
+      schema:
+        type: string
+
+  responses:
+    ErrorResponse:
+      description: Standard error envelope.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/X-Request-ID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+
+  schemas:
+    Engine:
+      type: string
+      enum:
+        - codex
+        - claude_code
+        - agy
+
+    AuthMethod:
+      type: string
+      enum:
+        - subscription
+        - api_key
+
+    ErrorEnvelope:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          $ref: '#/components/schemas/APIError'
+
+    APIError:
+      type: object
+      required:
+        - type
+        - message
+        - request_id
+        - details
+      properties:
+        type:
+          type: string
+          example: invalid_request
+        message:
+          type: string
+          example: invalid JSON request
+        request_id:
+          type: string
+          example: 0123456789abcdef0123456789abcdef
+        details:
+          description: Optional structured details, error string, or `null`.
+          type:
+            - object
+            - array
+            - string
+            - number
+            - boolean
+            - "null"
+
+    InlineFile:
+      type: object
+      required:
+        - name
+        - text
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Relative path mounted read-only under `/workspace`. Must not be empty, `.`, `..`, absolute, or escape the workspace.
+        text:
+          type: string
+          description: UTF-8 file contents. Combined length across all files in one task must not exceed 1 MiB.
+
+    TaskInput:
+      type: object
+      required:
+        - instructions
+      properties:
+        instructions:
+          type: string
+          minLength: 1
+        files:
+          type:
+            - array
+            - "null"
+          items:
+            $ref: '#/components/schemas/InlineFile'
+
+    SubmitTaskRequest:
+      type: object
+      required:
+        - profile
+        - input
+      additionalProperties: false
+      properties:
+        profile:
+          type: string
+          minLength: 1
+          description: Name of the configured routing profile.
+          example: chat-fast
+        input:
+          $ref: '#/components/schemas/TaskInput'
+        output_schema:
+          description: Optional JSON Schema written to `/workspace/.gw-output-schema.json` for structured output.
+          type:
+            - object
+            - array
+            - string
+            - number
+            - boolean
+            - "null"
+        session_id:
+          type: string
+          description: Optional session identifier stored on the task record.
+
+    TaskArtifact:
+      type: object
+      required:
+        - name
+        - size
+      properties:
+        name:
+          type: string
+        size:
+          type: integer
+          format: int64
+
+    TaskResult:
+      type: object
+      required:
+        - text
+      properties:
+        text:
+          type: string
+        structured:
+          description: Optional parsed JSON matching `output_schema` when emitted by the engine.
+          type:
+            - object
+            - array
+            - string
+            - number
+            - boolean
+            - "null"
+        input_tokens:
+          type: integer
+          format: int64
+        output_tokens:
+          type: integer
+          format: int64
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/TaskArtifact'
+
+    TaskErrorBody:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+
+    Task:
+      type: object
+      required:
+        - id
+        - profile
+        - status
+        - input
+        - created_at
+      properties:
+        id:
+          type: string
+        profile:
+          type: string
+        status:
+          type: string
+          enum:
+            - queued
+            - running
+            - succeeded
+            - failed
+            - timed_out
+            - cancelled
+            - canceled
+        input:
+          $ref: '#/components/schemas/TaskInput'
+        created_at:
+          type: string
+          format: date-time
+        result:
+          $ref: '#/components/schemas/TaskResult'
+        error:
+          $ref: '#/components/schemas/TaskErrorBody'
+
+    ChatMessageInput:
+      type: object
+      required:
+        - role
+        - content
+      additionalProperties: false
+      properties:
+        role:
+          type: string
+          enum:
+            - system
+            - user
+            - assistant
+        content:
+          type: string
+
+    ChatCompletionRequest:
+      type: object
+      required:
+        - model
+        - messages
+      additionalProperties: false
+      properties:
+        model:
+          type: string
+          minLength: 1
+          description: Gateway profile name (for example `chat-fast`).
+          example: chat-fast
+        messages:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ChatMessageInput'
+        stream:
+          type: boolean
+          default: false
+
+    ChatCompletionMessage:
+      type: object
+      required:
+        - role
+        - content
+      properties:
+        role:
+          type: string
+          enum:
+            - assistant
+        content:
+          type: string
+
+    ChatCompletionChoice:
+      type: object
+      required:
+        - index
+        - finish_reason
+      properties:
+        index:
+          type: integer
+        message:
+          $ref: '#/components/schemas/ChatCompletionMessage'
+        finish_reason:
+          type:
+            - string
+            - "null"
+          example: stop
+
+    ChatUsage:
+      type: object
+      required:
+        - prompt_tokens
+        - completion_tokens
+        - total_tokens
+      properties:
+        prompt_tokens:
+          type: integer
+          format: int64
+        completion_tokens:
+          type: integer
+          format: int64
+        total_tokens:
+          type: integer
+          format: int64
+
+    ChatCompletionResponse:
+      type: object
+      required:
+        - id
+        - object
+        - created
+        - model
+        - choices
+      properties:
+        id:
+          type: string
+          example: chatcmpl-0123456789abcdef01234567
+        object:
+          type: string
+          const: chat.completion
+        created:
+          type: integer
+          format: int64
+        model:
+          type: string
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatCompletionChoice'
+        usage:
+          $ref: '#/components/schemas/ChatUsage'
+
+    ModelItem:
+      type: object
+      required:
+        - id
+        - object
+        - owned_by
+      properties:
+        id:
+          type: string
+          description: Profile name usable by the authenticated application.
+          example: chat-fast
+        object:
+          type: string
+          const: model
+        owned_by:
+          type: string
+          const: ai-gateway
+
+    ModelListResponse:
+      type: object
+      required:
+        - object
+        - data
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelItem'
+
+    AccountRequest:
+      type: object
+      required:
+        - name
+        - engine
+        - auth_method
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+        engine:
+          $ref: '#/components/schemas/Engine'
+        auth_method:
+          $ref: '#/components/schemas/AuthMethod'
+        config:
+          type: object
+          additionalProperties: true
+          description: Optional runner/engine configuration (for example `memory_bytes`, `nano_cpus`, `fakecli_auth_failure`).
+        enabled:
+          type: boolean
+          default: true
+        max_concurrency:
+          type: integer
+          minimum: 1
+          default: 1
+          description: Passing `0` or omitting defaults to `1`; negative values are rejected.
+        group_name:
+          type: string
+
+    Account:
+      type: object
+      required:
+        - id
+        - name
+        - engine
+        - auth_method
+        - state_volume
+        - health
+        - config
+        - enabled
+        - max_concurrency
+        - health_detail
+        - login_expires_at
+        - group_name
+        - cooldown_until
+        - created_at
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        engine:
+          $ref: '#/components/schemas/Engine'
+        auth_method:
+          $ref: '#/components/schemas/AuthMethod'
+        state_volume:
+          type: string
+        health:
+          type: string
+          enum:
+            - unknown
+            - up
+            - down
+            - healthy
+        config:
+          type: object
+          additionalProperties: true
+        enabled:
+          type: boolean
+        max_concurrency:
+          type: integer
+        health_detail:
+          type:
+            - string
+            - "null"
+        login_expires_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        group_name:
+          type:
+            - string
+            - "null"
+        cooldown_until:
+          type:
+            - string
+            - "null"
+          format: date-time
+        created_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: Timestamp when listed; `null` in `POST`/`PUT` responses.
+
+    LoginSession:
+      type: object
+      required:
+        - id
+        - account_id
+        - status
+        - verification_url
+        - user_code
+        - output
+        - created_at
+        - finished_at
+      properties:
+        id:
+          type: string
+        account_id:
+          type: string
+        status:
+          type: string
+          enum:
+            - pending
+            - waiting_for_user
+            - succeeded
+            - failed
+            - expired
+            - cancelled
+        verification_url:
+          type:
+            - string
+            - "null"
+        user_code:
+          type:
+            - string
+            - "null"
+        output:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        finished_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+
+    StartLoginResponse:
+      type: object
+      required:
+        - session
+      properties:
+        session:
+          $ref: '#/components/schemas/LoginSession'
+
+    LoginInputRequest:
+      type: object
+      required:
+        - text
+      additionalProperties: false
+      properties:
+        text:
+          type: string
+          description: Single line of text (must not contain `\r` or `\n`).
+
+    SetCredentialsRequest:
+      type: object
+      required:
+        - api_key
+      additionalProperties: false
+      properties:
+        api_key:
+          type: string
+          minLength: 1
+
+    StatusResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+
+    ApplicationRequest:
+      type: object
+      required:
+        - name
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+        group_name:
+          type: string
+        disabled:
+          type: boolean
+          default: false
+
+    Application:
+      type: object
+      required:
+        - id
+        - name
+        - group_name
+        - disabled
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        group_name:
+          type:
+            - string
+            - "null"
+        disabled:
+          type: boolean
+
+    CreatedAppKey:
+      type: object
+      required:
+        - id
+        - key
+        - prefix
+      properties:
+        id:
+          type: string
+        key:
+          type: string
+          description: Plaintext key (`gwk_...`), returned only once at creation.
+        prefix:
+          type: string
+
+    AppKeySummary:
+      type: object
+      required:
+        - id
+        - prefix
+      properties:
+        id:
+          type: string
+        prefix:
+          type: string
+
+    ApplicationAccountsResponse:
+      type: object
+      required:
+        - account_ids
+      properties:
+        account_ids:
+          type: array
+          items:
+            type: string
+
+    ProfileTarget:
+      type: object
+      required:
+        - engine
+        - model
+      additionalProperties: false
+      properties:
+        engine:
+          $ref: '#/components/schemas/Engine'
+        model:
+          type: string
+          minLength: 1
+        account_id:
+          type:
+            - string
+            - "null"
+          description: Optional specific account ID to pin this target to.
+
+    ProfileRequest:
+      type: object
+      required:
+        - name
+        - kind
+        - targets
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+        kind:
+          type: string
+          enum:
+            - agent
+            - model
+        capability:
+          type: string
+          maxLength: 80
+          pattern: '^[a-z0-9_-]+$'
+        defaults:
+          type: object
+          additionalProperties: true
+          default: {}
+        timeout_s:
+          type: integer
+          minimum: 1
+          default: 600
+          description: Passing `0` or omitting defaults to `600`; negative values are rejected.
+        targets:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ProfileTarget'
+
+    Profile:
+      type: object
+      required:
+        - id
+        - name
+        - kind
+        - defaults
+        - timeout_s
+        - targets
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+            - agent
+            - model
+        capability:
+          type:
+            - string
+            - "null"
+        defaults:
+          type: object
+          additionalProperties: true
+        timeout_s:
+          type: integer
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProfileTarget'
+
+    UsageSummary:
+      type: object
+      required:
+        - requests
+        - failures
+        - input_tokens
+        - output_tokens
+        - duration_ms
+      properties:
+        requests:
+          type: integer
+          format: int64
+        failures:
+          type: integer
+          format: int64
+        input_tokens:
+          type: integer
+          format: int64
+        output_tokens:
+          type: integer
+          format: int64
+        duration_ms:
+          type: integer
+          format: int64
+
+    RequestRow:
+      type: object
+      required:
+        - id
+        - application_id
+        - profile
+        - kind
+        - started_at
+        - duration_ms
+        - status
+      properties:
+        id:
+          type: integer
+          format: int64
+        application_id:
+          type:
+            - string
+            - "null"
+        profile:
+          type: string
+        kind:
+          type: string
+        engine:
+          type:
+            - string
+            - "null"
+        account_id:
+          type:
+            - string
+            - "null"
+        model:
+          type:
+            - string
+            - "null"
+        task_id:
+          type:
+            - string
+            - "null"
+        started_at:
+          type: string
+          format: date-time
+        duration_ms:
+          type: integer
+          format: int64
+        status:
+          type: string
+        error:
+          type:
+            - object
+            - array
+            - string
+            - number
+            - boolean
+            - "null"
+        input_tokens:
+          type:
+            - integer
+            - "null"
+          format: int64
+        output_tokens:
+          type:
+            - integer
+            - "null"
+          format: int64
+
+    RequestListResponse:
+      type: object
+      required:
+        - data
+        - limit
+        - offset
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/RequestRow'
+        limit:
+          type: integer
+        offset:
+          type: integer
+
+paths:
+  /v1/tasks:
+    post:
+      tags:
+        - Public - Tasks
+      summary: Submit a task
+      description: |
+        Queues a task for execution against a named profile. When `wait` is
+        between `1` and `120` seconds, long-polls until the task reaches a
+        terminal state (`200 OK`) or the wait deadline expires (`202 Accepted`).
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: wait
+          in: query
+          required: false
+          description: Seconds to wait for completion (`0` to `120`, default `0`).
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 120
+            default: 0
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Optional idempotency key scoped to the calling application.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitTaskRequest'
+      responses:
+        '200':
+          description: Task finished within `wait` or matched an existing `Idempotency-Key`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '202':
+          description: Task accepted and queued/running.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/tasks/{id}:
+    get:
+      tags:
+        - Public - Tasks
+      summary: Get task status and result
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskID'
+      responses:
+        '200':
+          description: Task state and output.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags:
+        - Public - Tasks
+      summary: Cancel an active task
+      description: Cancels a task owned by the calling application if its status is `queued` or `running`.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskID'
+      responses:
+        '200':
+          description: Cancelled task object.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/tasks/{id}/events:
+    get:
+      tags:
+        - Public - Tasks
+      summary: Stream task events (SSE)
+      description: |
+        Streams Server-Sent Events (`id`, `event`, `data`) from `task_events`.
+        Supports resuming via `Last-Event-ID`. Remains open until the client disconnects.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskID'
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: Replay only events with numeric ID greater than this value.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Server-Sent Events stream (`queued`, `attempt_started`, `message`, `usage`, `attempt_failed`, `result`, `failed`, `timed_out`, `cancelled`).
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/chat/completions:
+    post:
+      tags:
+        - Public - Chat & Models
+      summary: OpenAI-compatible chat completions
+      description: |
+        Executes a chat completion using a configured gateway profile name in `model`.
+        Supports synchronous JSON (`stream: false`) and SSE chunks (`stream: true`)
+        up to a 10-minute execution wait timeout.
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatCompletionRequest'
+      responses:
+        '200':
+          description: 'Chat completion JSON (`application/json`) or SSE stream (`text/event-stream`) when `stream: true`.'
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCompletionResponse'
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/models:
+    get:
+      tags:
+        - Public - Chat & Models
+      summary: List usable profile names
+      description: Lists profile names that have at least one target matching an account allowed for the calling application.
+      security:
+        - AppKeyAuth: []
+      responses:
+        '200':
+          description: OpenAI-compatible model list containing profile IDs.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelListResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/accounts:
+    get:
+      tags:
+        - Admin - Accounts
+      summary: List accounts
+      security:
+        - AdminTokenAuth: []
+      responses:
+        '200':
+          description: Accounts ordered by creation time.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+    post:
+      tags:
+        - Admin - Accounts
+      summary: Create an account
+      security:
+        - AdminTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountRequest'
+      responses:
+        '201':
+          description: Created account.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/accounts/{id}:
+    put:
+      tags:
+        - Admin - Accounts
+      summary: Update an account
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountRequest'
+      responses:
+        '200':
+          description: Updated account.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags:
+        - Admin - Accounts
+      summary: Delete an account
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      responses:
+        '204':
+          description: Account deleted.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/accounts/{id}/login:
+    post:
+      tags:
+        - Admin - Accounts
+      summary: Start interactive subscription login
+      description: Starts a device-code or interactive CLI login session for `codex` or `claude_code` subscription accounts.
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      responses:
+        '202':
+          description: Login session started.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartLoginResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/accounts/{id}/test:
+    post:
+      tags:
+        - Admin - Accounts
+      summary: Check account health and credentials
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      responses:
+        '200':
+          description: 'Health check completed (`{"status": "checked"}`).'
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/accounts/{id}/credentials:
+    post:
+      tags:
+        - Admin - Accounts
+      summary: Store an API key for an account
+      description: 'Encrypts and stores an API key for an account configured with `auth_method: "api_key"`.'
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetCredentialsRequest'
+      responses:
+        '200':
+          description: 'Credentials stored (`{"status": "configured"}`).'
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags:
+        - Admin - Accounts
+      summary: Clear account credentials or log out
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      responses:
+        '204':
+          description: Credentials cleared.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/logins/{sid}:
+    get:
+      tags:
+        - Admin - Login Sessions
+      summary: Get login session status
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/LoginSessionID'
+      responses:
+        '200':
+          description: Login session details.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginSession'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags:
+        - Admin - Login Sessions
+      summary: Cancel a login session
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/LoginSessionID'
+      responses:
+        '204':
+          description: Login session cancelled.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/logins/{sid}/input:
+    post:
+      tags:
+        - Admin - Login Sessions
+      summary: Send single-line input to an active login session
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/LoginSessionID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginInputRequest'
+      responses:
+        '204':
+          description: Input delivered to login container stdin.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications:
+    get:
+      tags:
+        - Admin - Applications & Keys
+      summary: List applications
+      security:
+        - AdminTokenAuth: []
+      responses:
+        '200':
+          description: Applications ordered by name.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Application'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+    post:
+      tags:
+        - Admin - Applications & Keys
+      summary: Create an application
+      security:
+        - AdminTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationRequest'
+      responses:
+        '201':
+          description: Created application.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}:
+    put:
+      tags:
+        - Admin - Applications & Keys
+      summary: Update an application
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationRequest'
+      responses:
+        '200':
+          description: Updated application.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags:
+        - Admin - Applications & Keys
+      summary: Delete an application
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      responses:
+        '204':
+          description: Application deleted.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}/keys:
+    get:
+      tags:
+        - Admin - Applications & Keys
+      summary: List active application keys
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      responses:
+        '200':
+          description: Non-revoked keys (`id` and `prefix` only).
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AppKeySummary'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+    post:
+      tags:
+        - Admin - Applications & Keys
+      summary: Issue an application API key
+      description: Generates a new `gwk_...` API key for the application. No request body is required (any body is ignored). The plaintext key is returned once.
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      responses:
+        '201':
+          description: Newly issued key.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedAppKey'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/keys/{id}:
+    delete:
+      tags:
+        - Admin - Applications & Keys
+      summary: Revoke an application API key
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/KeyID'
+      responses:
+        '204':
+          description: Key revoked.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}/accounts:
+    get:
+      tags:
+        - Admin - Applications & Keys
+      summary: List allowed accounts for an application
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      responses:
+        '200':
+          description: Allowed account IDs.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationAccountsResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+    put:
+      tags:
+        - Admin - Applications & Keys
+      summary: Replace allowed accounts for an application
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: string
+      responses:
+        '200':
+          description: Updated allowed account IDs.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationAccountsResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/profiles:
+    get:
+      tags:
+        - Admin - Profiles
+      summary: List profiles
+      security:
+        - AdminTokenAuth: []
+      responses:
+        '200':
+          description: Configured routing profiles.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Profile'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+    post:
+      tags:
+        - Admin - Profiles
+      summary: Create a profile
+      security:
+        - AdminTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileRequest'
+      responses:
+        '201':
+          description: Created profile.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/profiles/{id}:
+    put:
+      tags:
+        - Admin - Profiles
+      summary: Update a profile
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProfileID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileRequest'
+      responses:
+        '200':
+          description: Updated profile.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags:
+        - Admin - Profiles
+      summary: Delete a profile
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProfileID'
+      responses:
+        '204':
+          description: Profile deleted.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/usage:
+    get:
+      tags:
+        - Admin - Usage & Logs
+      summary: Get aggregated usage summary
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UsageApplicationFilter'
+        - $ref: '#/components/parameters/UsageAccountFilter'
+        - $ref: '#/components/parameters/UsageEngineFilter'
+        - $ref: '#/components/parameters/UsageFromFilter'
+        - $ref: '#/components/parameters/UsageToFilter'
+      responses:
+        '200':
+          description: Aggregated request, failure, token, and duration counts.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageSummary'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/requests:
+    get:
+      tags:
+        - Admin - Usage & Logs
+      summary: List request execution logs
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UsageApplicationFilter'
+        - $ref: '#/components/parameters/UsageAccountFilter'
+        - $ref: '#/components/parameters/UsageEngineFilter'
+        - $ref: '#/components/parameters/UsageFromFilter'
+        - $ref: '#/components/parameters/UsageToFilter'
+        - name: limit
+          in: query
+          required: false
+          description: Page size (`1` to `1000`, default `100`).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: offset
+          in: query
+          required: false
+          description: Pagination offset (`>= 0`, default `0`).
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Paginated request logs ordered newest first.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestListResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
