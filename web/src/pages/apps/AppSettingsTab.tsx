@@ -10,9 +10,17 @@ import {
   ConfirmDialog,
   ErrorCard,
   Field,
+  Select,
   StatusPill,
   TextInput,
 } from '../../components'
+
+const PRIORITY_OPTIONS = [
+  { value: '1', label: '1 — Highest' },
+  { value: '2', label: '2 — High' },
+  { value: '3', label: '3 — Normal' },
+  { value: '4', label: '4 — Low' },
+]
 
 export interface AppSettingsTabProps {
   app: Application
@@ -24,20 +32,38 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
   const queryClient = useQueryClient()
   const [name, setName] = useState(app.name)
   const [group, setGroup] = useState(app.group_name ?? '')
+  const [maxInflight, setMaxInflight] = useState(String(app.max_inflight ?? 0))
+  const [priority, setPriority] = useState(String(app.priority ?? 2))
   const [error, setError] = useState<unknown>(null)
 
   useEffect(() => {
     setName(app.name)
     setGroup(app.group_name ?? '')
-  }, [app.id, app.name, app.group_name])
+    setMaxInflight(String(app.max_inflight ?? 0))
+    setPriority(String(app.priority ?? 2))
+  }, [app.id, app.name, app.group_name, app.max_inflight, app.priority])
 
   const trimmedName = name.trim()
   const trimmedGroup = group.trim()
-  const isDirty = trimmedName !== app.name || trimmedGroup !== (app.group_name ?? '')
-  const canSave = trimmedName.length > 0 && isDirty
+  const inflight = Number(maxInflight)
+  const inflightValid = maxInflight.trim() !== '' && Number.isInteger(inflight) && inflight >= 0
+  const storedInflight = app.max_inflight ?? 0
+  const storedPriority = app.priority ?? 2
+  const isDirty =
+    trimmedName !== app.name ||
+    trimmedGroup !== (app.group_name ?? '') ||
+    inflight !== storedInflight ||
+    Number(priority) !== storedPriority
+  const canSave = trimmedName.length > 0 && inflightValid && isDirty
 
   const updateMutation = useMutation({
-    mutationFn: (payload: { name: string; group_name?: string; disabled: boolean }) =>
+    mutationFn: (payload: {
+      name: string
+      group_name?: string
+      disabled: boolean
+      max_inflight?: number
+      priority?: number
+    }) =>
       api.request<Application>(`/admin/v1/applications/${encodeURIComponent(app.id)}`, {
         method: 'PUT',
         body: JSON.stringify(payload),
@@ -82,6 +108,8 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
       name: trimmedName,
       ...(trimmedGroup ? { group_name: trimmedGroup } : {}),
       disabled: app.disabled,
+      max_inflight: inflight,
+      priority: Number(priority),
     })
   }
 
@@ -99,7 +127,10 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
         />
       )}
 
-      <Card title="App identity" description="Rename this app or update its optional group label.">
+      <Card
+        title="App settings"
+        description="Rename this app, update its group label, or cap how much work it can queue."
+      >
         <form className="g-form-stack" onSubmit={handleSave}>
           <div className="g-form-row">
             <Field label="App name" htmlFor="settings-app-name" required>
@@ -116,6 +147,35 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
                 value={group}
                 onChange={(e) => setGroup(e.target.value)}
                 placeholder="e.g. production"
+              />
+            </Field>
+          </div>
+          <div className="g-form-row">
+            <Field
+              label="Max in-flight tasks"
+              htmlFor="settings-max-inflight"
+              hint={inflightValid ? '0 uses the gateway default' : 'Enter a whole number, 0 or more'}
+            >
+              <TextInput
+                id="settings-max-inflight"
+                type="number"
+                min={0}
+                step={1}
+                value={maxInflight}
+                invalid={!inflightValid}
+                onChange={(e) => setMaxInflight(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Queue priority"
+              htmlFor="settings-priority"
+              hint="Lower numbers are fetched first; use 3 or 4 for batch work"
+            >
+              <Select
+                id="settings-priority"
+                value={priority}
+                onChange={setPriority}
+                options={PRIORITY_OPTIONS}
               />
             </Field>
           </div>

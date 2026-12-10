@@ -1,5 +1,13 @@
 export type Account = { id: string; name: string; engine: string; auth_method: string; health: string; health_detail?: string | null; enabled: boolean; max_concurrency: number; group_name?: string | null; cooldown_until?: string | null; login_expires_at?: string | null; config: Record<string, unknown> }
-export type Application = { id: string; name: string; group_name?: string | null; disabled: boolean }
+export type Application = {
+  id: string
+  name: string
+  group_name?: string | null
+  disabled: boolean
+  allow_workspaces?: boolean
+  max_inflight?: number
+  priority?: number
+}
 export type Target = { engine: string; model: string; account_id?: string; effort?: string; speed?: 'standard'|'fast'; allow_custom_model?: boolean }
 export type ModelOption = { model: string; label: string; description: string; efforts: string[]; default_effort: string; speeds: {id:string;name:string;description:string}[]; accounts: {account_id:string;account:string}[] }
 export type AccountModels = { models: {model:string;label:string;description:string;efforts:string[];default_effort:string;speeds:{id:string;name:string;description:string}[];visible:boolean}[]; last_refreshed_at?: string|null; last_error?: string }
