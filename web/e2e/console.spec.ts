@@ -63,6 +63,7 @@ interface MockState {
   revokedKeys: string[]
   savedAccountLists: { appId: string; accountIds: string[] }[]
   savedProfiles: unknown[]
+  requestQueries: URLSearchParams[]
   taskQueries: URLSearchParams[]
 }
 
@@ -227,6 +228,7 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
     revokedKeys: [],
     savedAccountLists: [],
     savedProfiles: [],
+    requestQueries: [],
     taskQueries: [],
   }
 
@@ -710,7 +712,36 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
       return
     }
 
+    if (pathname === '/admin/v1/usage/profiles') {
+      await route.fulfill({
+        json: {
+          from: '2026-12-04T00:00:00Z',
+          to: '2026-12-11T00:00:00Z',
+          profiles: empty
+            ? []
+            : [
+                {
+                  profile: 'rag-answer',
+                  requests: 120,
+                  failures: 3,
+                  success_rate: 0.975,
+                  avg_duration_ms: 1840.5,
+                  p50_duration_ms: 1502,
+                  p95_duration_ms: 4200,
+                  input_tokens: 984000,
+                  output_tokens: 61000,
+                  cached_read_tokens: 720000,
+                  cached_write_tokens: 40000,
+                  cost_usd: 12.4,
+                },
+              ],
+        },
+      })
+      return
+    }
+
     if (pathname === '/admin/v1/requests') {
+      state.requestQueries.push(url.searchParams)
       await route.fulfill({
         json: { data: empty ? [] : DEFAULT_REQUESTS, limit: 50, offset: 0 },
       })
@@ -1087,6 +1118,18 @@ test('7. Activity: filter chips update query params and row opens task trace wit
 
   await expect(page.getByRole('heading', { name: 'Response' })).toBeVisible()
   await expect(page.getByText('The final answer is 42.')).toBeVisible()
+
+  // Usage tab -> By profile -> View requests drill-down
+  await page.getByRole('button', { name: 'Back' }).click()
+  await page.getByRole('tab', { name: 'Usage' }).click()
+  await expect(page.getByRole('heading', { name: 'By profile' })).toBeVisible()
+  await expect(page.getByText('rag-answer')).toBeVisible()
+  await expect(page.getByText('97.5%')).toBeVisible()
+  await expect(page.getByText('$12.40')).toBeVisible()
+  await page.getByRole('button', { name: 'View requests' }).first().click()
+  await expect
+    .poll(() => state.requestQueries.some((q) => q.get('profile') === 'rag-answer'))
+    .toBe(true)
 })
 
 test('8. Command palette: Ctrl+K opens, typing profiles and Enter navigates to Profiles', async ({
