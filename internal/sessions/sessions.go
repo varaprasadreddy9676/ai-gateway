@@ -28,13 +28,23 @@ type Service struct {
 }
 
 type Session struct {
-	ID             string     `json:"id"`
-	Profile        string     `json:"profile"`
-	Engine         string     `json:"engine"`
-	AccountID      *string    `json:"account_id,omitempty"`
-	AgentSessionID *string    `json:"agent_session_id,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	LastUsedAt     *time.Time `json:"last_used_at,omitempty"`
+	ID                string     `json:"id"`
+	Profile           string     `json:"profile"`
+	Engine            string     `json:"engine"`
+	AccountID         *string    `json:"account_id,omitempty"`
+	AgentSessionID    *string    `json:"agent_session_id,omitempty"`
+	Workspace         string     `json:"workspace,omitempty"`
+	WorkspaceWritable bool       `json:"workspace_writable,omitempty"`
+	WorkspaceCopy     bool       `json:"workspace_copy,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	LastUsedAt        *time.Time `json:"last_used_at,omitempty"`
+}
+
+// Options pins the working directory a conversation runs over. Later turns inherit it.
+type Options struct {
+	Workspace         string
+	WorkspaceWritable bool
+	WorkspaceCopy     bool
 }
 
 func New(db *pgxpool.Pool, docker *client.Client) *Service {
@@ -47,7 +57,7 @@ func New(db *pgxpool.Pool, docker *client.Client) *Service {
 	return &Service{DB: db, Docker: docker, Image: os.Getenv("GW_RUNNER_IMAGE"), Retention: retention}
 }
 
-func (s *Service) Create(ctx context.Context, app, profile, id string) (Session, error) {
+func (s *Service) Create(ctx context.Context, app, profile, id string, opts Options) (Session, error) {
 	var exists bool
 	if err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM profiles WHERE name=$1)`, profile).Scan(&exists); err != nil {
 		return Session{}, err
@@ -65,7 +75,8 @@ func (s *Service) Create(ctx context.Context, app, profile, id string) (Session,
 			return Session{}, err
 		}
 	}
-	_, err := s.DB.Exec(ctx, `INSERT INTO sessions(id,application_id,profile,engine,volume,last_used_at) VALUES($1,$2,$3,'',$4,now())`, id, app, profile, vol)
+	_, err := s.DB.Exec(ctx, `INSERT INTO sessions(id,application_id,profile,engine,volume,last_used_at,workspace,workspace_writable,workspace_copy)
+		VALUES($1,$2,$3,'',$4,now(),NULLIF($5,''),$6,$7)`, id, app, profile, vol, opts.Workspace, opts.WorkspaceWritable, opts.WorkspaceCopy)
 	if err != nil {
 		if s.Docker != nil {
 			_ = s.Docker.VolumeRemove(context.Background(), vol, true)
@@ -77,8 +88,9 @@ func (s *Service) Create(ctx context.Context, app, profile, id string) (Session,
 
 func (s *Service) Get(ctx context.Context, app, id string) (Session, error) {
 	var v Session
-	err := s.DB.QueryRow(ctx, `SELECT id,profile,engine,account_id,agent_session_id,created_at,last_used_at FROM sessions WHERE id=$1 AND application_id=$2 AND NOT delete_requested`, id, app).
-		Scan(&v.ID, &v.Profile, &v.Engine, &v.AccountID, &v.AgentSessionID, &v.CreatedAt, &v.LastUsedAt)
+	err := s.DB.QueryRow(ctx, `SELECT id,profile,engine,account_id,agent_session_id,COALESCE(workspace,''),workspace_writable,workspace_copy,created_at,last_used_at
+		FROM sessions WHERE id=$1 AND application_id=$2 AND NOT delete_requested`, id, app).
+		Scan(&v.ID, &v.Profile, &v.Engine, &v.AccountID, &v.AgentSessionID, &v.Workspace, &v.WorkspaceWritable, &v.WorkspaceCopy, &v.CreatedAt, &v.LastUsedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}

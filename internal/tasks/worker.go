@@ -23,6 +23,7 @@ import (
 	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
 	filedata "github.com/varaprasadreddy9676/ai-gateway/internal/files"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/profiles"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/secrets"
@@ -346,7 +347,8 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			// Sign-in accounts talk to their vendor directly, so they need a network with internet access.
 			network = envOr("GW_AGENT_NETWORK", "gw-agents")
 		}
-		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
+		policy, _ := profiles.ParsePolicy(w.profilePolicy(ctx, profile))
+		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
 			fs, storeErr := w.fileStore()
 			if storeErr != nil {
 				return storeErr
@@ -514,6 +516,15 @@ func (w *Worker) event(ctx context.Context, id string, attempt int, typ string, 
 	}
 	_, err = w.db.Exec(ctx, `INSERT INTO task_events(task_id,type,data) SELECT $1,$3,$4 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND attempt=$2 AND status='running')`, id, attempt, typ, raw)
 	return err
+}
+
+// profilePolicy returns the profile's stored agent policy, or an empty object.
+func (w *Worker) profilePolicy(ctx context.Context, profile string) []byte {
+	var raw []byte
+	if err := w.db.QueryRow(ctx, `SELECT COALESCE(policy,'{}') FROM profiles WHERE name=$1`, profile).Scan(&raw); err != nil {
+		return nil
+	}
+	return raw
 }
 
 // notifyWebhook queues the task's terminal event for the application's callback, when one is

@@ -11,7 +11,10 @@ import (
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Profile string `json:"profile"`
+		Profile        string `json:"profile"`
+		Workspace      string `json:"workspace"`
+		WorkspaceWrite bool   `json:"workspace_write"`
+		WorkspaceCopy  bool   `json:"workspace_copy"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -24,7 +27,19 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 503, "session_unavailable", "session storage is unavailable", nil)
 		return
 	}
-	v, err := s.Sessions.Create(r.Context(), appID(r), in.Profile, randomID())
+	if status, typ, message := s.validateWorkspaceRequest(r, appID(r), workspaceRequest{
+		Workspace: in.Workspace,
+		Write:     in.WorkspaceWrite,
+		Copy:      in.WorkspaceCopy,
+	}, "invalid_session"); status != 0 {
+		fail(w, r, status, typ, message, nil)
+		return
+	}
+	v, err := s.Sessions.Create(r.Context(), appID(r), in.Profile, randomID(), sessions.Options{
+		Workspace:         in.Workspace,
+		WorkspaceWritable: in.WorkspaceWrite,
+		WorkspaceCopy:     in.WorkspaceCopy,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, r, 400, "invalid_profile", "unknown profile", nil)
 		return

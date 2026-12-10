@@ -116,6 +116,43 @@ authenticated like the other `/admin/v1` routes.
 - Empty and error states are handled; no layout overflow at 375/768/1024/1440 px.
 - No backend or migration changes.
 
+## Second handoff: profile policy and session workspaces
+
+The backend also added two DSH-inspired fields that need console surfaces. Both are admin-only;
+no app API changes beyond what is documented.
+
+### Profile execution policy
+
+`Profile` now returns `policy?: { sandbox?: string; allowed_tools?: string[] }`. Add to
+`web/src/api.ts`:
+
+```ts
+export type AgentPolicy = { sandbox?: string; allowed_tools?: string[] }
+// add to Profile: policy?: AgentPolicy
+```
+
+In `web/src/pages/profiles/ProfileEditorSheet.tsx`, add a **Policy** section to the editor:
+
+- Sandbox: a Select with `Default`, `read-only`, `workspace-write`, `danger-full-access`
+  (send `""`/omit for Default). Help text: "Codex sandbox inside the task container. The container
+  is the isolation boundary; narrower modes may break agents that need to write."
+- Allowed tools: a comma-separated TextInput for Claude Code tools, placeholder
+  `Read, Glob, Grep`. Empty means the default. Help text warns that widening it gives the model
+  more power inside the container.
+- Send `policy: { sandbox, allowed_tools }` in the profile create/update payload. When the user
+  did not touch the policy section, omit `policy` entirely: the backend preserves the stored
+  policy on update. (Add a dirty flag so a save does not write defaults over a stored policy.)
+- Validation: sandbox values above only; tool names 1–64 characters, at most 32, no duplicates;
+  show the backend error from `invalid_profile` if it rejects.
+- Show the policy in the profile card summary (e.g. `read-only · Read, Glob, Grep`).
+
+### Session workspaces
+
+`GET /admin/v1/sessions` rows now include `workspace`, `workspace_writable` and
+`workspace_copy`. Add these to the `AdminSession` type and show them in the Sessions tab:
+workspace path or "none", plus `read-only` / `write` / `copy`. Session creation itself is an
+application API (`POST /v1/sessions`), not a console action, so no create form is needed.
+
 ## Notes
 
 - The console already has sessions, runtime configuration, budgets/alerts, webhooks, workspace

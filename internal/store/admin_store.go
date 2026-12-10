@@ -27,7 +27,7 @@ func (s *Store) DeleteProfile(ctx context.Context, id string) (bool, error) {
 }
 
 func (s *Store) ListProfiles(ctx context.Context) ([]Profile, error) {
-	rows, err := s.DB.Query(ctx, `SELECT p.id,p.name,p.kind,p.capability,p.defaults,p.timeout_s,COALESCE((SELECT jsonb_agg(jsonb_build_object('engine',t.engine,'model',t.model,'account_id',t.account_id,'effort',t.effort,'speed',t.speed,'allow_custom_model',t.allow_custom_model) ORDER BY t.position) FROM profile_targets t WHERE t.profile_id=p.id),'[]'::jsonb) FROM profiles p ORDER BY p.name`)
+	rows, err := s.DB.Query(ctx, `SELECT p.id,p.name,p.kind,p.capability,p.defaults,p.timeout_s,p.policy,COALESCE((SELECT jsonb_agg(jsonb_build_object('engine',t.engine,'model',t.model,'account_id',t.account_id,'effort',t.effort,'speed',t.speed,'allow_custom_model',t.allow_custom_model) ORDER BY t.position) FROM profile_targets t WHERE t.profile_id=p.id),'[]'::jsonb) FROM profiles p ORDER BY p.name`)
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +36,7 @@ func (s *Store) ListProfiles(ctx context.Context) ([]Profile, error) {
 	for rows.Next() {
 		var p Profile
 		var targets []byte
-		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.Capability, &p.Defaults, &p.TimeoutS, &targets); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.Capability, &p.Defaults, &p.TimeoutS, &p.Policy, &targets); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(targets, &p.Targets); err != nil {

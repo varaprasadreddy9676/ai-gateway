@@ -17,6 +17,7 @@ import (
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/profiles"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/sessions"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
 
@@ -79,7 +80,7 @@ func testServerWithModelGW(t *testing.T, backend modelgw.Backend, submitters ...
 	if len(submitters) > 0 {
 		tasks = submitters[0]
 	}
-	ts := httptest.NewServer((&Server{Store: apiTestStore, AdminToken: tokenPath, ModelGW: backend, Tasks: tasks}).Handler())
+	ts := httptest.NewServer((&Server{Store: apiTestStore, AdminToken: tokenPath, ModelGW: backend, Tasks: tasks, Sessions: sessions.New(apiTestStore.DB, nil)}).Handler())
 	t.Cleanup(ts.Close)
 	return ts, "test-admin-secret"
 }

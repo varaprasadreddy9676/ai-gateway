@@ -22,6 +22,8 @@ var errSessionAccountUnavailable = errors.New("session_account_unavailable")
 
 type taskSession struct {
 	ID, Profile, Engine, AccountID, Volume, AgentID string
+	Workspace                                       string
+	WorkspaceWritable, WorkspaceCopy                bool
 }
 
 // Claim the next queued turn and either pin its first account or enforce the pinned one.
@@ -34,7 +36,10 @@ func (w *Worker) selectTaskCandidate(ctx context.Context, taskID, app, profile s
 		return router.Select(ctx, w.db, app, profile, nil)
 	}
 	var s taskSession
-	err := w.db.QueryRow(ctx, `SELECT id,profile,engine,COALESCE(account_id,''),COALESCE(volume,''),COALESCE(agent_session_id,'') FROM sessions WHERE id=$1 AND application_id=$2 AND NOT delete_requested`, sid, app).Scan(&s.ID, &s.Profile, &s.Engine, &s.AccountID, &s.Volume, &s.AgentID)
+	err := w.db.QueryRow(ctx, `SELECT id,profile,engine,COALESCE(account_id,''),COALESCE(volume,''),COALESCE(agent_session_id,''),
+			COALESCE(workspace,''), workspace_writable, workspace_copy
+		FROM sessions WHERE id=$1 AND application_id=$2 AND NOT delete_requested`, sid, app).
+		Scan(&s.ID, &s.Profile, &s.Engine, &s.AccountID, &s.Volume, &s.AgentID, &s.Workspace, &s.WorkspaceWritable, &s.WorkspaceCopy)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && s.Profile != profile) {
 		return router.Candidate{}, nil, fmt.Errorf("session not found")
 	}
@@ -210,12 +215,21 @@ func taskInt64(v int64) *int64 { return &v }
 
 func (w *Worker) runSessionTask(ctx context.Context, req runner.Request, emit func(engines.Event)) (runner.Result, error) {
 	var s taskSession
-	err := w.db.QueryRow(ctx, `SELECT COALESCE(t.session_id,''),COALESCE(s.volume,''),COALESCE(s.agent_session_id,'') FROM tasks t LEFT JOIN sessions s ON s.id=t.session_id WHERE t.id=$1`, req.TaskID).Scan(&s.ID, &s.Volume, &s.AgentID)
+	err := w.db.QueryRow(ctx, `SELECT COALESCE(t.session_id,''),COALESCE(s.volume,''),COALESCE(s.agent_session_id,''),
+			COALESCE(s.workspace,''), COALESCE(s.workspace_writable,false), COALESCE(s.workspace_copy,false)
+		FROM tasks t LEFT JOIN sessions s ON s.id=t.session_id WHERE t.id=$1`, req.TaskID).
+		Scan(&s.ID, &s.Volume, &s.AgentID, &s.Workspace, &s.WorkspaceWritable, &s.WorkspaceCopy)
 	if err != nil {
 		return runner.Result{}, err
 	}
 	if s.ID != "" {
 		req.StateVolume = s.Volume
+		// A session's pinned workspace applies when the task did not override it.
+		if req.Workspace == "" && s.Workspace != "" {
+			req.Workspace = s.Workspace
+			req.WorkspaceWritable = s.WorkspaceWritable
+			req.WorkspaceCopy = s.WorkspaceCopy
+		}
 	}
 	result, runErr := w.sessionRun(ctx, req, s.ID, s.AgentID, emit)
 	if s.ID != "" {

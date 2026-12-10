@@ -164,3 +164,25 @@ func TestIsModel(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentPolicyCommands(t *testing.T) {
+	codex := strings.Join((Codex{}).Command(Spec{Model: "m", Policy: Policy{Sandbox: "read-only"}}), " ")
+	if !strings.Contains(codex, "--sandbox read-only") {
+		t.Fatalf("codex sandbox policy missing: %s", codex)
+	}
+	def := strings.Join((Codex{}).Command(Spec{Model: "m"}), " ")
+	if !strings.Contains(def, "--sandbox danger-full-access") {
+		t.Fatalf("codex default sandbox changed: %s", def)
+	}
+	resume := strings.Join((Codex{}).Resume(Spec{Model: "m", Policy: Policy{Sandbox: "workspace-write"}}, "id"), " ")
+	if !strings.Contains(resume, `sandbox_mode="workspace-write"`) {
+		t.Fatalf("codex resume policy missing: %s", resume)
+	}
+	claude := strings.Join((ClaudeCode{}).Command(Spec{Model: "m", Policy: Policy{AllowedTools: []string{"Read", "Bash"}}}), " ")
+	if !strings.Contains(claude, "--allowedTools Read,Bash") {
+		t.Fatalf("claude tools policy missing: %s", claude)
+	}
+	if !strings.Contains(strings.Join((ClaudeCode{}).Command(Spec{Model: "m"}), " "), "--allowedTools Read,Glob,Grep") {
+		t.Fatal("claude default tools changed")
+	}
+}

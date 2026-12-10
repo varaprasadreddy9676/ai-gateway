@@ -122,6 +122,7 @@ type Profile struct {
 	Kind       string          `json:"kind"`
 	Capability *string         `json:"capability,omitempty"`
 	Defaults   json.RawMessage `json:"defaults"`
+	Policy     json.RawMessage `json:"policy,omitempty"`
 	TimeoutS   int             `json:"timeout_s"`
 	Targets    []Target        `json:"targets"`
 }
@@ -224,15 +225,18 @@ func (s *Store) SetApplicationAccounts(ctx context.Context, app string, ids []st
 	return tx.Commit(ctx)
 }
 func (s *Store) SaveProfile(ctx context.Context, p Profile, create bool) error {
+	if len(p.Policy) == 0 {
+		p.Policy = json.RawMessage(`{}`)
+	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 	if create {
-		_, err = tx.Exec(ctx, `INSERT INTO profiles(id,name,kind,capability,defaults,timeout_s) VALUES($1,$2,$3,$4,$5,$6)`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS)
+		_, err = tx.Exec(ctx, `INSERT INTO profiles(id,name,kind,capability,defaults,timeout_s,policy) VALUES($1,$2,$3,$4,$5,$6,$7)`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy)
 	} else {
-		tag, e := tx.Exec(ctx, `UPDATE profiles SET name=$2,kind=$3,capability=$4,defaults=$5,timeout_s=$6 WHERE id=$1`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS)
+		tag, e := tx.Exec(ctx, `UPDATE profiles SET name=$2,kind=$3,capability=$4,defaults=$5,timeout_s=$6,policy=$7 WHERE id=$1`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy)
 		err = e
 		if err == nil && tag.RowsAffected() == 0 {
 			return pgx.ErrNoRows
