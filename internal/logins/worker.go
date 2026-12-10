@@ -156,7 +156,7 @@ func (w *Worker) process(ctx context.Context) error {
 			defer func() { w.mu.Lock(); delete(w.active, id); w.mu.Unlock() }()
 			if e := w.runLogin(ctx, id); e != nil {
 				if strings.Contains(e.Error(), "account already has a login or check in progress") {
-					_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status='requested' WHERE id=$1 AND status='pending'`)
+					_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status='requested' WHERE id=$1 AND status='pending'`, id)
 					return
 				}
 				_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status='failed',output=$2,finished_at=now() WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id, Redact(e.Error()))
@@ -480,7 +480,7 @@ func (w *Worker) CheckAll(ctx context.Context) error {
 }
 
 func (w *Worker) refreshAllModels(ctx context.Context) error {
-	rows, err := w.Service.Store.DB.Query(ctx, `SELECT id FROM accounts WHERE enabled AND engine IN ('codex','claude_code','agy') ORDER BY id`)
+	rows, err := w.Service.Store.DB.Query(ctx, `SELECT id FROM accounts WHERE enabled AND health IN ('up','healthy') AND engine IN ('codex','claude_code','agy') ORDER BY id`)
 	if err != nil {
 		return err
 	}
