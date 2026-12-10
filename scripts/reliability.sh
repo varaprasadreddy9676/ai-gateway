@@ -9,7 +9,7 @@ export GW_RUNNER_IMAGE=ai-gateway-fakecli:local
 export GOCACHE=${GOCACHE:-${TMPDIR:-/tmp}/gw-rel-go-cache}
 export BUILDX_CONFIG=${BUILDX_CONFIG:-${TMPDIR:-/tmp}/gw-rel-buildx}
 master_key_file="${TMPDIR:-/tmp}/gw-rel-master-key-$$"
-admin_token_file="$compose_dir/admin-token"
+admin_token_file="$compose_dir/secrets/admin-token"
 admin_token_created=0
 if [ ! -s "$admin_token_file" ]; then
 	admin_token_created=1
@@ -41,5 +41,5 @@ trap 'exit 143' TERM
 "$root/scripts/init-admin-token.sh"
 compose up -d --build --wait
 (cd "$root" && GW_RELIABILITY_URL=${GW_RELIABILITY_URL:-http://127.0.0.1:18280} \
-	GW_RELIABILITY_ADMIN_TOKEN_FILE="$compose_dir/admin-token" \
+	GW_RELIABILITY_ADMIN_TOKEN_FILE="$compose_dir/secrets/admin-token" \
 	go test -tags reliability -count=1 ./test/reliability -v ${GW_REL_RUN:+-run "$GW_REL_RUN"})

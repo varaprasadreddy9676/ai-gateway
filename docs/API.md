@@ -28,7 +28,7 @@ Every `/v1/*` request only routes to accounts in that application's allowlist (`
 
 ### Admin token (`/admin/v1/*`)
 
-Send the contents of `GW_ADMIN_TOKEN_FILE` as a Bearer token:
+Send the contents of `GW_ADMIN_TOKEN_FILE` (with Compose, `deploy/compose/secrets/admin-token`) as a Bearer token:
 
 ```http
 Authorization: Bearer gw_admin_xxx

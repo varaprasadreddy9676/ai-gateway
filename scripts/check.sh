@@ -45,7 +45,7 @@ fi
 
 step 'End-to-end test (isolated Compose project gw-ci)'
 master_key_file=$(mktemp "${TMPDIR:-/tmp}/gw-ci-master-key.XXXXXX")
-admin_token_file=$root/deploy/compose/admin-token
+admin_token_file=$root/deploy/compose/secrets/admin-token
 remove_admin_token=0
 if [ ! -e "$admin_token_file" ]; then
   remove_admin_token=1

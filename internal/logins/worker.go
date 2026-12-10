@@ -158,22 +158,22 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 	if timeout <= 0 {
 		timeout = sessionLimit
 	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
+	setupCtx, setupCancel := context.WithCancel(parent)
+	defer setupCancel()
 	var accountID string
 	var eng, volume, auth string
-	if err := w.Service.Store.DB.QueryRow(ctx, `SELECT a.id,a.engine,a.state_volume,a.auth_method FROM login_sessions l JOIN accounts a ON a.id=l.account_id WHERE l.id=$1`, id).Scan(&accountID, &eng, &volume, &auth); err != nil {
+	if err := w.Service.Store.DB.QueryRow(setupCtx, `SELECT a.id,a.engine,a.state_volume,a.auth_method FROM login_sessions l JOIN accounts a ON a.id=l.account_id WHERE l.id=$1`, id).Scan(&accountID, &eng, &volume, &auth); err != nil {
 		return err
 	}
-	lock, err := w.lockAccount(ctx, accountID)
+	lock, err := w.lockAccount(setupCtx, accountID)
 	if err != nil {
 		return err
 	}
 	defer lock.Release()
-	if _, err := w.Docker.Ping(ctx); err != nil {
+	if _, err := w.Docker.Ping(setupCtx); err != nil {
 		return err
 	}
-	if err := w.prepareVolume(ctx, volume); err != nil {
+	if err := w.prepareVolume(setupCtx, volume); err != nil {
 		return err
 	}
 	cmd, env, dest := loginCommand(eng)
@@ -181,20 +181,22 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 	if auth == "subscription" {
 		network = "gw-agents"
 	}
-	cont, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", OpenStdin: true, AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true}, &container.HostConfig{CapDrop: []string{"ALL"}, NetworkMode: container.NetworkMode(network), LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}}, nil, nil, "")
+	cont, err := w.Docker.ContainerCreate(setupCtx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", OpenStdin: true, AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true}, &container.HostConfig{CapDrop: []string{"ALL"}, NetworkMode: container.NetworkMode(network), LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}}, nil, nil, "")
 	if err != nil {
 		return err
 	}
 	defer w.Docker.ContainerRemove(context.Background(), cont.ID, container.RemoveOptions{Force: true, RemoveVolumes: false})
-	attach, err := w.Docker.ContainerAttach(ctx, cont.ID, container.AttachOptions{Stream: true, Stdin: true, Stdout: true, Stderr: true})
+	attach, err := w.Docker.ContainerAttach(setupCtx, cont.ID, container.AttachOptions{Stream: true, Stdin: true, Stdout: true, Stderr: true})
 	if err != nil {
 		return err
 	}
 	defer attach.Close()
-	if err = w.Docker.ContainerStart(ctx, cont.ID, container.StartOptions{}); err != nil {
+	if err = w.Docker.ContainerStart(setupCtx, cont.ID, container.StartOptions{}); err != nil {
 		return err
 	}
-	_, _ = w.Service.Store.DB.Exec(ctx, `UPDATE login_sessions SET container_id=$2 WHERE id=$1`, id, cont.ID)
+	_, _ = w.Service.Store.DB.Exec(setupCtx, `UPDATE login_sessions SET container_id=$2 WHERE id=$1`, id, cont.ID)
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
 	output := make(chan string, 16)
 	go func() {
 		rd := bufio.NewReader(attach.Reader)
@@ -215,7 +217,8 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 	for {
 		select {
 		case <-ctx.Done():
-			_ = w.Docker.ContainerStop(context.Background(), cont.ID, container.StopOptions{})
+			stopTimeout := 0
+			_ = w.Docker.ContainerStop(context.Background(), cont.ID, container.StopOptions{Timeout: &stopTimeout})
 			_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'expired' END,finished_at=now() WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id)
 			return nil
 		case line := <-output:
@@ -250,7 +253,10 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 			var cancel bool
 			_ = w.Service.Store.DB.QueryRow(ctx, `SELECT cancel_requested FROM login_sessions WHERE id=$1`, id).Scan(&cancel)
 			if cancel {
-				_ = w.Docker.ContainerStop(context.Background(), cont.ID, container.StopOptions{})
+				stopTimeout := 0
+				_ = w.Docker.ContainerStop(context.Background(), cont.ID, container.StopOptions{Timeout: &stopTimeout})
+				_, err = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status='cancelled',finished_at=now() WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id)
+				return err
 			}
 			if err := w.deliverInput(ctx, id, attach.Conn); err != nil {
 				return err

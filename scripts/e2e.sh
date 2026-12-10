@@ -8,7 +8,7 @@ cd "$root/deploy/compose"
 cleanup() { docker compose down -v; }
 trap cleanup EXIT INT TERM
 docker compose up -d --build --wait
-admin_token=$(cat ./admin-token)
+admin_token=$(cat ./secrets/admin-token)
 base=${GW_E2E_URL:-http://127.0.0.1:8080}
 admin() { curl --fail-with-body -sS -H "Authorization: Bearer $admin_token" -H 'Content-Type: application/json' "$@"; }
 
