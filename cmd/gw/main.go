@@ -59,10 +59,11 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		defer loginService.Docker.Close()
-		if err = loginService.Recover(ctx); err != nil {
+		started := time.Now()
+		if err = heartbeat(ctx, s, "gateway", env("GW_VERSION", "dev"), started); err != nil {
 			log.Fatal(err)
 		}
+		go heartbeatLoop(ctx, s, "gateway", env("GW_VERSION", "dev"), started, 15*time.Second)
 		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: (&api.Server{Store: s, AdminToken: path, River: producer, Tasks: &api.DBSubmitter{DB: s.DB, River: producer}, Logins: loginService}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 		log.Printf("gw serving on %s", srv.Addr)
 		if e = srv.ListenAndServe(); e != nil && e != http.ErrServerClosed {
@@ -78,6 +79,16 @@ func main() {
 			log.Fatal("initial runner cleanup: ", err)
 		}
 		worker := tasks.NewWorker(s.DB, runnerClient)
+		loginService, err := logins.New(s)
+		if err != nil {
+			log.Fatal(err)
+		}
+		loginWorker := logins.NewWorker(loginService, runnerClient.Docker)
+		go func() {
+			if err := loginWorker.Run(ctx); err != nil {
+				log.Printf("login worker stopped: %v", err)
+			}
+		}()
 		client, err := worker.Client()
 		if err != nil {
 			log.Fatal(err)
@@ -101,6 +112,26 @@ func main() {
 		}
 	default:
 		log.Fatal("unknown subcommand")
+	}
+}
+
+func heartbeat(ctx context.Context, s *store.Store, name, version string, started time.Time) error {
+	_, err := s.DB.Exec(ctx, `INSERT INTO services_heartbeat(name,version,started_at,last_seen,detail) VALUES($1,$2,$3,now(),'online') ON CONFLICT(name) DO UPDATE SET version=EXCLUDED.version,started_at=EXCLUDED.started_at,last_seen=now(),detail='online'`, name, version, started)
+	return err
+}
+
+func heartbeatLoop(ctx context.Context, s *store.Store, name, version string, started time.Time, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := heartbeat(ctx, s, name, version, started); err != nil {
+				log.Printf("%s heartbeat: %v", name, err)
+			}
+		}
 	}
 }
 func env(k, d string) string {

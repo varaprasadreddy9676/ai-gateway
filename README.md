@@ -16,9 +16,11 @@ make web
 docker compose -f deploy/compose/compose.yaml up -d --build --wait
 ```
 
-The init script creates `deploy/compose/admin-token` with mode `0600` the first time it runs. Compose exposes it only
-to `gw` as `GW_ADMIN_TOKEN_FILE=/run/secrets/admin_token`; `gw-worker` receives the Docker socket, while `gw` does
-not. Keep the token file private. The API listens at `http://localhost:8080`.
+The init script creates `deploy/compose/admin-token` and a base64-encoded 32-byte `deploy/compose/master-key`, both
+with mode `0600`, the first time it runs. Compose exposes the admin token and master key only as file secrets. The key
+encrypts account API credentials; back it up securely because losing it makes those credentials unreadable. `gw-worker`
+alone receives the Docker socket, while `gw` does not. See [docs/SECURITY.md](docs/SECURITY.md). The API listens at
+`http://localhost:8080`.
 
 Build the admin console with `make web` (requires Node.js 22.12 or newer and npm). Then open
 [`http://localhost:8080/console/`](http://localhost:8080/console/) and sign in with the admin token. The console keeps

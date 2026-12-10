@@ -114,6 +114,6 @@ func (s *Server) testAccount(w http.ResponseWriter, r *http.Request) {
 	} else if err != nil {
 		fail(w, r, 409, "health_check_failed", "account check could not run", err.Error())
 	} else {
-		writeJSON(w, 200, map[string]string{"status": "checked"})
+		writeJSON(w, 202, map[string]string{"status": "queued"})
 	}
 }

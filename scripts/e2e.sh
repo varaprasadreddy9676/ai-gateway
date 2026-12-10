@@ -2,6 +2,7 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+export GW_RUNNER_IMAGE=${GW_RUNNER_IMAGE:-ai-gateway-fakecli:local}
 "$root/scripts/init-admin-token.sh"
 cd "$root/deploy/compose"
 cleanup() { docker compose down -v; }

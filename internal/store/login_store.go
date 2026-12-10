@@ -23,7 +23,7 @@ func (s *Store) LoginAccount(ctx context.Context, id string) (LoginAccount, erro
 }
 
 func (s *Store) CreateLoginSession(ctx context.Context, id, accountID string) error {
-	_, err := s.DB.Exec(ctx, `INSERT INTO login_sessions(id,account_id,status) VALUES($1,$2,'pending')`, id, accountID)
+	_, err := s.DB.Exec(ctx, `INSERT INTO login_sessions(id,account_id,status) VALUES($1,$2,'requested')`, id, accountID)
 	return err
 }
 

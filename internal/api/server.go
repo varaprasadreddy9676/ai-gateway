@@ -76,6 +76,8 @@ func (s *Server) Handler() http.Handler {
 		r.Delete("/profiles/{id}", s.deleteProfile)
 		r.Get("/usage", s.usage)
 		r.Get("/requests", s.listRequests)
+		r.Get("/system", s.system)
+		r.Post("/system/engines/refresh", s.refreshEngines)
 	})
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(s.appAuth)
