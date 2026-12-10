@@ -8,6 +8,8 @@ export type Application = {
   allow_workspace_writes?: boolean
   max_inflight?: number
   priority?: number
+  webhook_url?: string | null
+  webhook_secret_set?: boolean
 }
 export type Target = { engine: string; model: string; account_id?: string; effort?: string; speed?: 'standard'|'fast'; allow_custom_model?: boolean }
 export type ModelOption = { model: string; label: string; description: string; efforts: string[]; default_effort: string; speeds: {id:string;name:string;description:string}[]; accounts: {account_id:string;account:string}[] }
@@ -61,6 +63,13 @@ export function createApi(token: string, base = '') {
     models: (engine: string, signal?: AbortSignal) => request<ModelOption[]>(admin(`/models?engine=${encodeURIComponent(engine)}`), { signal }),
     applications: (signal?: AbortSignal) => request<Application[]>(admin('/applications'), { signal }),
     createApplication: (data: { name: string; group_name?: string }) => request<Application>(admin('/applications'), json('POST', data)),
+    setApplicationWebhook: (id: string, data: { url: string; secret?: string }) =>
+      request<{ url: string; secret_set: boolean }>(
+        admin(`/applications/${encodeURIComponent(id)}/webhook`),
+        json('PUT', data),
+      ),
+    deleteApplicationWebhook: (id: string) =>
+      request<void>(admin(`/applications/${encodeURIComponent(id)}/webhook`), json('DELETE')),
     createKey: (id: string) => request<{ id: string; key: string; prefix: string }>(admin(`/applications/${encodeURIComponent(id)}/keys`), json('POST', {})),
     applicationKeys: (id: string) => request<{ id: string; prefix: string }[]>(admin(`/applications/${encodeURIComponent(id)}/keys`)),
     revokeKey: (id: string) => request<void>(admin(`/keys/${encodeURIComponent(id)}`), json('DELETE')),

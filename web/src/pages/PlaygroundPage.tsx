@@ -261,6 +261,7 @@ export function PlaygroundPage() {
   const effectiveKey = savedKey || keyInput.trim()
   const showKeyField = Boolean(appId) && (!savedKey || editingKey)
   const selectedAppName = apps.find((a) => a.id === appId)?.name ?? ''
+  const selectedProfileObj = profiles.find((p) => p.name === profile)
 
   function pushEvent(type: string, data: string) {
     setEvents((prev) => [
@@ -865,7 +866,14 @@ export function PlaygroundPage() {
                 )}
               </Field>
 
-              <Field label="Mode">
+              <Field
+                label="Mode"
+                hint={
+                  mode === 'chat'
+                    ? 'Streaming /v1/chat/completions turn'
+                    : 'Async /v1/tasks run with files & trace'
+                }
+              >
                 <SegmentedControl<PlayMode>
                   ariaLabel="Execution mode"
                   value={mode}
@@ -880,6 +888,27 @@ export function PlaygroundPage() {
                 />
               </Field>
             </div>
+
+            {selectedProfileObj?.kind === 'agent' && mode === 'chat' && (
+              <div className="g-notice-inline is-info">
+                <span className="g-notice-lead">
+                  <span>
+                    <strong>{selectedProfileObj.name}</strong> is an agent profile. Switch Mode to{' '}
+                    <strong>Agent task</strong> to run multi-step tasks and inspect timelines.
+                  </span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setMode('task')
+                    setModeTouched(true)
+                  }}
+                >
+                  Use Agent task
+                </Button>
+              </div>
+            )}
 
             {!appsQuery.isLoading && apps.length === 0 && (
               <div className="g-notice-inline is-warn">
@@ -919,6 +948,7 @@ export function PlaygroundPage() {
                         <Link
                           to="/apps/$appId"
                           params={{ appId }}
+                          search={{ tab: 'keys' }}
                           className="g-inline-link"
                         >
                           Create one in {selectedAppName || 'app'} Keys
@@ -1039,6 +1069,16 @@ export function PlaygroundPage() {
 
                         {msg.role === 'assistant' && (
                           <div className="g-play-msg-actions">
+                            {msg.taskId && (
+                              <Link
+                                to="/activity/tasks/$taskId"
+                                params={{ taskId: msg.taskId }}
+                                className="g-inline-link"
+                                style={{ fontSize: 'var(--text-xs)' }}
+                              >
+                                Inspect trace
+                              </Link>
+                            )}
                             <IconButton
                               aria-label="Copy response"
                               size="sm"

@@ -35,6 +35,9 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
   const [maxInflight, setMaxInflight] = useState(String(app.max_inflight ?? 0))
   const [priority, setPriority] = useState(String(app.priority ?? 2))
   const [error, setError] = useState<unknown>(null)
+  const [webhookUrl, setWebhookUrl] = useState(app.webhook_url ?? '')
+  const [webhookSecret, setWebhookSecret] = useState('')
+  const [webhookError, setWebhookError] = useState<unknown>(null)
 
   useEffect(() => {
     setName(app.name)
@@ -42,6 +45,12 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
     setMaxInflight(String(app.max_inflight ?? 0))
     setPriority(String(app.priority ?? 2))
   }, [app.id, app.name, app.group_name, app.max_inflight, app.priority])
+
+  useEffect(() => {
+    setWebhookUrl(app.webhook_url ?? '')
+    setWebhookSecret('')
+    setWebhookError(null)
+  }, [app.id, app.webhook_url, app.webhook_secret_set])
 
   const trimmedName = name.trim()
   const trimmedGroup = group.trim()
@@ -111,6 +120,62 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
       max_inflight: inflight,
       priority: Number(priority),
     })
+  }
+
+  const trimmedWebhookUrl = webhookUrl.trim()
+  const trimmedWebhookSecret = webhookSecret.trim()
+  const hasSavedWebhook = Boolean(app.webhook_url)
+  const webhookSecretSet = Boolean(app.webhook_secret_set)
+  const webhookDirty =
+    trimmedWebhookUrl !== (app.webhook_url ?? '') || trimmedWebhookSecret.length > 0
+  const canSaveWebhook =
+    trimmedWebhookUrl.length > 0 &&
+    webhookDirty &&
+    (webhookSecretSet ? trimmedWebhookSecret.length === 0 || trimmedWebhookSecret.length >= 16 : trimmedWebhookSecret.length >= 16)
+
+  const saveWebhookMutation = useMutation({
+    mutationFn: () =>
+      api.setApplicationWebhook(app.id, {
+        url: trimmedWebhookUrl,
+        ...(trimmedWebhookSecret ? { secret: trimmedWebhookSecret } : {}),
+      }),
+    onSuccess: async () => {
+      setWebhookError(null)
+      setWebhookSecret('')
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['applications'] }),
+        queryClient.invalidateQueries({ queryKey: ['application-details', app.id] }),
+      ])
+      toast.success('Webhook saved')
+    },
+    onError: (err) => {
+      setWebhookError(err)
+      toast.error(err instanceof Error ? err.message : 'Could not save webhook')
+    },
+  })
+
+  async function handleRemoveWebhook() {
+    try {
+      setWebhookError(null)
+      await api.deleteApplicationWebhook(app.id)
+      setWebhookUrl('')
+      setWebhookSecret('')
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['applications'] }),
+        queryClient.invalidateQueries({ queryKey: ['application-details', app.id] }),
+      ])
+      toast.success('Webhook removed')
+    } catch (err) {
+      setWebhookError(err)
+      toast.error(err instanceof Error ? err.message : 'Could not remove webhook')
+      throw err
+    }
+  }
+
+  function handleSaveWebhook(e: FormEvent) {
+    e.preventDefault()
+    if (!canSaveWebhook || saveWebhookMutation.isPending) return
+    saveWebhookMutation.mutate()
   }
 
   return (
@@ -188,6 +253,89 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
             >
               Save changes
             </Button>
+          </div>
+        </form>
+      </Card>
+
+      <Card
+        title="Task webhooks"
+        description="Send signed HTTP POST callbacks when an agent task completes, fails, times out, or is cancelled."
+        action={
+          <StatusPill
+            status={hasSavedWebhook ? 'connected' : 'unknown'}
+            label={hasSavedWebhook ? 'Configured' : 'Not set'}
+          />
+        }
+      >
+        <form className="g-form-stack" onSubmit={handleSaveWebhook}>
+          {Boolean(webhookError) && (
+            <ErrorCard
+              title="Could not update webhook"
+              error={webhookError}
+              onRetry={() => {
+                if (canSaveWebhook && !saveWebhookMutation.isPending) {
+                  saveWebhookMutation.mutate()
+                }
+              }}
+            />
+          )}
+
+          <div className="g-form-row">
+            <Field
+              label="Webhook URL"
+              htmlFor="settings-webhook-url"
+              hint="Must be a public HTTPS URL reachable by the gateway worker"
+            >
+              <TextInput
+                id="settings-webhook-url"
+                type="url"
+                value={webhookUrl}
+                onChange={(e) => setWebhookUrl(e.target.value)}
+                placeholder="https://example.com/webhooks/ai-gateway"
+              />
+            </Field>
+            <Field
+              label="Signing secret"
+              htmlFor="settings-webhook-secret"
+              hint={
+                webhookSecretSet
+                  ? 'A secret is already stored. Leave blank to keep it, or enter >= 16 characters to rotate.'
+                  : 'Required when setting a webhook (at least 16 characters, encrypted at rest).'
+              }
+            >
+              <TextInput
+                id="settings-webhook-secret"
+                type="password"
+                autoComplete="new-password"
+                value={webhookSecret}
+                onChange={(e) => setWebhookSecret(e.target.value)}
+                placeholder={webhookSecretSet ? 'Leave blank to keep existing secret' : 'Minimum 16 characters'}
+              />
+            </Field>
+          </div>
+
+          <div className="g-row-wrap">
+            <Button
+              type="submit"
+              variant="primary"
+              loading={saveWebhookMutation.isPending}
+              disabled={!canSaveWebhook}
+            >
+              Save webhook
+            </Button>
+            {hasSavedWebhook && (
+              <ConfirmDialog
+                title="Remove webhook?"
+                description="The callback URL and stored signing secret will be deleted immediately."
+                trigger="Remove webhook"
+                triggerVariant="ghost"
+                triggerSize="md"
+                confirmLabel="Remove webhook"
+                tone="danger"
+                disabled={saveWebhookMutation.isPending}
+                onConfirm={handleRemoveWebhook}
+              />
+            )}
           </div>
         </form>
       </Card>

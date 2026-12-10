@@ -27,6 +27,8 @@ interface MockState {
     name: string
     group_name?: string | null
     disabled: boolean
+    webhook_url?: string | null
+    webhook_secret_set?: boolean
   }[]
   profiles: {
     id: string
@@ -395,6 +397,26 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
         return
       }
 
+      if (sub === 'webhook') {
+        if (method === 'PUT') {
+          const body = req.postDataJSON() as { url: string; secret?: string }
+          if (app) {
+            app.webhook_url = body.url
+            app.webhook_secret_set = Boolean(body.secret) || Boolean(app.webhook_secret_set)
+          }
+          await route.fulfill({ json: { url: body.url, secret_set: true } })
+          return
+        }
+        if (method === 'DELETE') {
+          if (app) {
+            app.webhook_url = null
+            app.webhook_secret_set = false
+          }
+          await route.fulfill({ status: 204, body: '' })
+          return
+        }
+      }
+
       if (sub === 'details') {
         const account = state.accounts.find((a) => a.id === accountId) ?? DEFAULT_ACCOUNT
         await route.fulfill({
@@ -528,6 +550,26 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
         }
         await route.fulfill({ json: { account_ids: state.allowedByApp.get(appId) ?? [] } })
         return
+      }
+
+      if (sub === 'webhook') {
+        if (method === 'PUT') {
+          const body = req.postDataJSON() as { url: string; secret?: string }
+          if (app) {
+            app.webhook_url = body.url
+            app.webhook_secret_set = Boolean(body.secret) || Boolean(app.webhook_secret_set)
+          }
+          await route.fulfill({ json: { url: body.url, secret_set: true } })
+          return
+        }
+        if (method === 'DELETE') {
+          if (app) {
+            app.webhook_url = null
+            app.webhook_secret_set = false
+          }
+          await route.fulfill({ status: 204, body: '' })
+          return
+        }
       }
 
       if (sub === 'details') {
@@ -890,8 +932,9 @@ test('4. Apps: create app, single-reveal key, reload masks prefix, revoke, and a
   await expect.poll(() => state.revokedKeys).toEqual(['key-1'])
   await expect(page.getByText('Revoked', { exact: true })).toBeVisible()
 
-  // Access tab: toggle account shows Save bar and sends bare array
+  // Access tab: warns when 0 accounts selected, toggle account shows Save bar and sends bare array
   await page.getByRole('tab', { name: /Access/ }).click()
+  await expect(page.getByText(/No accounts are allowed for this app yet/)).toBeVisible()
   await page.getByRole('switch', { name: 'Personal Codex' }).click()
   const saveBar = page.getByRole('region', { name: 'Unsaved access changes' })
   await expect(saveBar).toBeVisible()
@@ -900,6 +943,14 @@ test('4. Apps: create app, single-reveal key, reload masks prefix, revoke, and a
   await expect.poll(() => state.savedAccountLists).toEqual([
     { appId: 'app-new-1', accountIds: ['acct-codex'] },
   ])
+
+  // Settings tab: configure and remove task webhook
+  await page.getByRole('tab', { name: /Settings/ }).click()
+  await expect(page.getByText('Not set')).toBeVisible()
+  await page.getByLabel('Webhook URL').fill('https://hooks.example.test/gateway')
+  await page.getByLabel('Signing secret').fill('super-secret-signing-key-16')
+  await page.getByRole('button', { name: 'Save webhook' }).click()
+  await expect(page.getByText('Configured', { exact: true })).toBeVisible()
 })
 
 test('5. Profiles: picks engine, model option, effort, Fast, shows validation error, then saves', async ({

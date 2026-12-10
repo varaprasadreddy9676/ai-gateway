@@ -219,6 +219,9 @@ export function AccountDetailPage() {
   }, [detailRecord.active_tasks, tasksQuery.data])
 
   const busySlots = account ? countBusySlots(recentTasks, account) : 0
+  const coolingDown =
+    Boolean(account?.cooldown_until) &&
+    new Date(account!.cooldown_until as string).getTime() > Date.now()
 
   const lastHealthCheck =
     typeof detailRecord.last_health_check === 'string' ? detailRecord.last_health_check : null
@@ -556,6 +559,15 @@ export function AccountDetailPage() {
               <span className="g-detail-value">{account.health_detail}</span>
             </div>
           )}
+
+          {coolingDown && account.cooldown_until && (
+            <div className="g-detail-item">
+              <span className="g-detail-label">Cooldown</span>
+              <span className="g-detail-value" title={formatDateTime(account.cooldown_until)}>
+                Active · resumes {formatRelativeTime(account.cooldown_until)} ({formatDateTime(account.cooldown_until)})
+              </span>
+            </div>
+          )}
         </div>
       </Card>
 
@@ -739,7 +751,7 @@ export function AccountDetailPage() {
 
         <Card
           title="Apps allowed to use it"
-          description="Applications permitted to route traffic through this account."
+          description="Only listed apps can route requests through this account. Grant or revoke access inside an app's Access tab."
           action={
             <Link to="/apps">
               <Button variant="ghost" size="sm">
@@ -755,6 +767,7 @@ export function AccountDetailPage() {
                   key={app.id}
                   to="/apps/$appId"
                   params={{ appId: app.id }}
+                  search={{ tab: 'access' }}
                   className="g-list-row g-list-row-clickable"
                 >
                   <div className="g-list-row-main">

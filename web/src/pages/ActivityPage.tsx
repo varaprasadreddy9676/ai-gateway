@@ -47,6 +47,12 @@ export type ActivityTab = 'requests' | 'tasks' | 'usage'
 const PAGE_SIZE = 50
 const POLL_INTERVAL_MS = 5000
 
+const ACTIVITY_TAB_DESCRIPTIONS: Record<ActivityTab, string> = {
+  requests: 'Fast synchronous calls sent to /v1/chat/completions and /v1/embeddings.',
+  tasks: 'Asynchronous multi-step runs submitted to /v1/tasks with full timelines, files, and cancellation.',
+  usage: 'Aggregated request counts, failures, and token totals across apps and accounts.',
+}
+
 const ACTIVITY_TABS: TabItem<ActivityTab>[] = [
   { value: 'requests', label: 'Requests' },
   { value: 'tasks', label: 'Agent tasks' },
@@ -370,6 +376,10 @@ export function ActivityPage() {
         onChange={handleTabChange}
         ariaLabel="Activity sections"
       />
+
+      <p className="g-field-hint" style={{ margin: '-8px 0 0' }}>
+        {ACTIVITY_TAB_DESCRIPTIONS[tab]}
+      </p>
 
       <div className="g-activity-toolbar" role="region" aria-label="Activity filters">
         <div className="g-activity-filters">

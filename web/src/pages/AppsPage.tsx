@@ -10,6 +10,7 @@ import {
   CopyText,
   EmptyState,
   ErrorCard,
+  FlowGuide,
   PageHeader,
   ProviderMark,
   SearchInput,
@@ -69,7 +70,7 @@ export function AppsPage() {
     <>
       <PageHeader
         title="Apps"
-        description="An app is anything that calls the gateway (a service, a script). Each app has its own keys and the accounts it may use."
+        description="Client software that calls this gateway (APIs, scripts, bots). Each app gets its own gwk_ key, chooses which Accounts it may use, and sets optional webhook or workspace rules."
         action={
           <Button
             variant="primary"
@@ -80,6 +81,8 @@ export function AppsPage() {
           </Button>
         }
       />
+
+      <FlowGuide active="apps" counts={{ apps: apps.length }} />
 
       {Boolean(appsQuery.error) && (
         <ErrorCard
@@ -165,7 +168,7 @@ export function AppsPage() {
                 variant="interactive"
                 className="g-app-card"
                 onClick={() =>
-                  void navigate({ to: '/apps/$appId', params: { appId: app.id } })
+                  void navigate({ to: '/apps/$appId', params: { appId: app.id }, search: { tab: undefined } })
                 }
               >
                 <div className="g-app-card-head">
@@ -173,6 +176,7 @@ export function AppsPage() {
                     <Link
                       to="/apps/$appId"
                       params={{ appId: app.id }}
+                      search={{ tab: undefined }}
                       className="g-app-card-title"
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -181,6 +185,11 @@ export function AppsPage() {
                     <div className="g-app-card-badges">
                       <CopyText value={app.id} display={app.id.slice(0, 12)} label="app ID" />
                       {app.group_name && <Badge size="sm">{app.group_name}</Badge>}
+                      {(parsed?.application?.webhook_url || app.webhook_url) && (
+                        <Badge size="sm" variant="info">
+                          Webhook
+                        </Badge>
+                      )}
                     </div>
                   </div>
                   {app.disabled && <StatusPill status="disabled" label="Disabled" />}
@@ -207,7 +216,9 @@ export function AppsPage() {
                       )}
                     </div>
                   ) : (
-                    <span className="g-field-hint">No accounts allowed</span>
+                    <span className="g-field-hint" style={{ color: 'var(--warn-text)' }}>
+                      No accounts allowed yet — grant access to route requests
+                    </span>
                   )}
                 </div>
 
@@ -261,7 +272,7 @@ export function AppsPage() {
         onOpenChange={setCreateOpen}
         api={api}
         onCreated={(created) =>
-          void navigate({ to: '/apps/$appId', params: { appId: created.id } })
+          void navigate({ to: '/apps/$appId', params: { appId: created.id }, search: { tab: undefined } })
         }
       />
     </>

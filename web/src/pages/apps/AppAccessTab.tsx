@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ShieldCheck } from 'lucide-react'
+import { AlertTriangle, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Account, Api } from '../../api'
 import {
@@ -85,6 +85,8 @@ export function AppAccessTab({
             disabled: app.disabled,
             allow_workspaces: workspaceMounts,
             allow_workspace_writes: workspaceWrites,
+            ...(app.max_inflight !== undefined ? { max_inflight: app.max_inflight } : {}),
+            ...(app.priority !== undefined ? { priority: app.priority } : {}),
           }),
         })
       }
@@ -129,8 +131,40 @@ export function AppAccessTab({
 
       <Card
         title="Allowed accounts"
-        description="Only toggled-on accounts can serve requests from this app."
+        description="Only toggled-on accounts can serve requests from this app. Requests fail with a permission error when zero accounts are enabled."
+        action={
+          accounts.length > 0 ? (
+            <div className="g-row-wrap">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={selectedIds.length === accounts.length}
+                onClick={() => setSelectedIds(accounts.map((a) => a.id))}
+              >
+                Allow all
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={selectedIds.length === 0}
+                onClick={() => setSelectedIds([])}
+              >
+                Clear all
+              </Button>
+            </div>
+          ) : undefined
+        }
       >
+        {!accountsLoading && accounts.length > 0 && selectedIds.length === 0 && (
+          <div className="g-notice-inline is-warn" style={{ marginBottom: 'var(--space-3)' }}>
+            <span className="g-notice-lead">
+              <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>
+                No accounts are allowed for this app yet. Requests using its keys will be rejected until you turn on at least one account below.
+              </span>
+            </span>
+          </div>
+        )}
         {Boolean(accountsError) ? (
           <ErrorCard
             title="Could not load accounts"
