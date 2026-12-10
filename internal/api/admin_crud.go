@@ -66,6 +66,8 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		in.MaxConcurrency = 1
 	}
 	input := accounts.Input{ID: chi.URLParam(r, "id"), Name: strings.TrimSpace(in.Name), Engine: in.Engine, AuthMethod: in.AuthMethod, Config: in.Config, Enabled: enabled, MaxConcurrency: in.MaxConcurrency, GroupName: in.GroupName}
+	var previousEngine string
+	_ = s.Store.DB.QueryRow(r.Context(), `SELECT engine FROM accounts WHERE id=$1`, input.ID).Scan(&previousEngine)
 	a, err := accounts.Validate(input)
 	if err != nil {
 		fail(w, r, 400, "invalid_account", "invalid account fields", nil)
@@ -80,10 +82,24 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 404, "not_found", "account not found", nil)
 		return
 	}
+	if isModelEngine(previousEngine) && !isModelEngine(a.Engine) && s.ModelGW != nil {
+		if err := s.ModelGW.Delete(r.Context(), a.ID); err != nil {
+			fail(w, r, 503, "model_sync_failed", "account was updated but Bifrost could not be synchronized", nil)
+			return
+		}
+	} else if err := s.syncModelAccount(r.Context(), a.ID); err != nil {
+		fail(w, r, 503, "model_sync_failed", "account was updated but Bifrost could not be synchronized", nil)
+		return
+	}
 	writeJSON(w, 200, a)
 }
 func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
-	ok, err := s.Store.DeleteAccount(r.Context(), chi.URLParam(r, "id"))
+	id := chi.URLParam(r, "id")
+	if err := s.deleteModelAccount(r.Context(), id); err != nil {
+		fail(w, r, 503, "model_sync_failed", "Bifrost could not remove the account provider", nil)
+		return
+	}
+	ok, err := s.Store.DeleteAccount(r.Context(), id)
 	if err != nil {
 		fail(w, r, 409, "account_in_use", "account is referenced and cannot be deleted", nil)
 		return

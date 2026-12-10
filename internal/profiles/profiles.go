@@ -19,7 +19,7 @@ func Save(ctx context.Context, s *store.Store, p store.Profile, create bool) err
 		return ErrInvalid
 	}
 	for _, t := range p.Targets {
-		if t.Engine != "codex" && t.Engine != "claude_code" && t.Engine != "agy" || t.Model == "" {
+		if !validEngine(t.Engine) || t.Model == "" {
 			return ErrInvalid
 		}
 	}
@@ -30,6 +30,15 @@ func Save(ctx context.Context, s *store.Store, p store.Profile, create bool) err
 		return ErrInvalid
 	}
 	return s.SaveProfile(ctx, p, create)
+}
+
+func validEngine(v string) bool {
+	switch v {
+	case "codex", "claude_code", "agy", "openai", "anthropic", "gemini", "ollama", "openai_compatible":
+		return true
+	default:
+		return false
+	}
 }
 
 func validCapability(v string) bool {

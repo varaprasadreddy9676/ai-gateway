@@ -1,0 +1,27 @@
+services:
+  bifrost:
+    image: maximhq/bifrost@sha256:39bd5dd8eb9c827e23521d8814b7b620e68b6a85e5ba6c6f49f59180893870f5
+    restart: unless-stopped
+    environment:
+      BIFROST_SETUP_TOKEN: ${GW_BIFROST_TOKEN:-gateway-models-local-setup}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - bifrostdata:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  gw:
+    environment:
+      GW_BIFROST_URL: http://bifrost:8080
+      GW_BIFROST_TOKEN: ${GW_BIFROST_TOKEN:-gateway-models-local-setup}
+    depends_on:
+      bifrost:
+        condition: service_healthy
+
+volumes:
+  bifrostdata:

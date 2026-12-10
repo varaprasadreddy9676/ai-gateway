@@ -221,3 +221,35 @@ func TestRetryAfterOverridesBackoff(t *testing.T) {
 		t.Fatalf("cooldown=%d err=%v", got, e)
 	}
 }
+
+func TestRouterSkipsModelAccountWithoutCredential(t *testing.T) {
+	app := "model-app-" + fmt.Sprint(time.Now().UnixNano())
+	profile := "model-profile-" + app
+	account := "model-account-" + app
+	ctx := context.Background()
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO applications(id,name) VALUES($1,$1)`, []any{app}},
+		{`INSERT INTO profiles(id,name,kind) VALUES($1,$1,'model')`, []any{profile}},
+		{`INSERT INTO accounts(id,name,engine,auth_method,state_volume) VALUES($1,$1,'openai','api_key',$1)`, []any{account}},
+		{`INSERT INTO application_accounts(application_id,account_id) VALUES($1,$2)`, []any{app, account}},
+		{`INSERT INTO profile_targets(profile_id,position,engine,model) VALUES($1,0,'openai','gpt-test')`, []any{profile}},
+	} {
+		if _, err := testDB.Exec(ctx, q.sql, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, skips, err := Select(ctx, testDB, app, profile, nil)
+	if err == nil || len(skips) != 1 || skips[0].Reason != "credentials_missing" {
+		t.Fatalf("skips=%+v err=%v", skips, err)
+	}
+	if _, err = testDB.Exec(ctx, `UPDATE accounts SET secret_enc='configured' WHERE id=$1`, account); err != nil {
+		t.Fatal(err)
+	}
+	candidate, _, err := Select(ctx, testDB, app, profile, nil)
+	if err != nil || candidate.AccountID != account {
+		t.Fatalf("candidate=%+v err=%v", candidate, err)
+	}
+}

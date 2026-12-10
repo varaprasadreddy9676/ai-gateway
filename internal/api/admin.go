@@ -52,6 +52,10 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_account", "account could not be created", nil)
 		return
 	}
+	if err := s.syncModelAccount(r.Context(), a.ID); err != nil {
+		fail(w, r, 503, "model_sync_failed", "account was created but Bifrost could not be synchronized", nil)
+		return
+	}
 	writeJSON(w, 201, a)
 }
 func (s *Server) listApps(w http.ResponseWriter, r *http.Request) {

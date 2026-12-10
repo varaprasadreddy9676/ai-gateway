@@ -26,7 +26,7 @@ type Candidate struct {
 type Skip struct {
 	AccountID string `json:"account_id"`
 	Name      string `json:"name"`
-	Reason    string `json:"reason"` // disabled | health_down | cooldown | at_capacity | already_tried
+	Reason    string `json:"reason"` // disabled | health_down | cooldown | at_capacity | credentials_missing | already_tried
 }
 
 // ErrNoEligibleAccount means no allowed account can run the request now; the skips say why.
@@ -42,7 +42,8 @@ const (
 // to use never appear, because the join goes through application_accounts.
 const candidatesSQL = `
 SELECT t.position, t.engine, t.model, a.id, a.name, a.enabled, a.health, a.cooldown_until, a.max_concurrency,
-       (SELECT count(*) FROM tasks x WHERE x.account_id = a.id AND x.status = 'running') AS busy
+       (SELECT count(*) FROM tasks x WHERE x.account_id = a.id AND x.status = 'running') AS busy,
+       a.auth_method, a.secret_enc IS NOT NULL
   FROM profiles p
   JOIN profile_targets t       ON t.profile_id = p.id
   JOIN application_accounts aa ON aa.application_id = $1
@@ -64,17 +65,18 @@ func Select(ctx context.Context, db *pgxpool.Pool, appID, profile string, exclud
 	var skips []Skip
 	for rows.Next() {
 		var (
-			position      int
-			c             Candidate
-			name, health  string
-			enabled       bool
-			cooldownUntil *time.Time
+			position                 int
+			c                        Candidate
+			name, health, authMethod string
+			enabled                  bool
+			credentialConfigured     bool
+			cooldownUntil            *time.Time
 		)
 		if err := rows.Scan(&position, &c.Engine, &c.Model, &c.AccountID, &name, &enabled, &health,
-			&cooldownUntil, &c.MaxConcurrency, &c.Busy); err != nil {
+			&cooldownUntil, &c.MaxConcurrency, &c.Busy, &authMethod, &credentialConfigured); err != nil {
 			return Candidate{}, skips, err
 		}
-		if reason := skipReason(c, enabled, health, cooldownUntil, now, exclude); reason != "" {
+		if reason := skipReason(c, enabled, health, cooldownUntil, now, exclude, authMethod, credentialConfigured); reason != "" {
 			skips = append(skips, Skip{AccountID: c.AccountID, Name: name, Reason: reason})
 			continue
 		}
@@ -86,7 +88,7 @@ func Select(ctx context.Context, db *pgxpool.Pool, appID, profile string, exclud
 	return Candidate{}, skips, ErrNoEligibleAccount
 }
 
-func skipReason(c Candidate, enabled bool, health string, cooldownUntil *time.Time, now time.Time, exclude map[string]bool) string {
+func skipReason(c Candidate, enabled bool, health string, cooldownUntil *time.Time, now time.Time, exclude map[string]bool, authMethod string, credentialConfigured bool) string {
 	switch {
 	case exclude[c.AccountID]:
 		return "already_tried"
@@ -94,12 +96,18 @@ func skipReason(c Candidate, enabled bool, health string, cooldownUntil *time.Ti
 		return "disabled"
 	case health == "down":
 		return "health_down"
+	case isModelEngine(c.Engine) && authMethod == "api_key" && !credentialConfigured:
+		return "credentials_missing"
 	case cooldownUntil != nil && cooldownUntil.After(now):
 		return "cooldown"
 	case c.Busy >= c.MaxConcurrency:
 		return "at_capacity"
 	}
 	return ""
+}
+
+func isModelEngine(engine string) bool {
+	return engine == "openai" || engine == "anthropic" || engine == "gemini" || engine == "ollama" || engine == "openai_compatible"
 }
 
 // CooldownFor returns the cooldown after the given number of consecutive failures:
