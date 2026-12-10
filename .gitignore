@@ -1,0 +1,10 @@
+bin/
+dist/
+*.test
+coverage.out
+.env
+deploy/compose/.env
+deploy/compose/secrets/
+node_modules/
+web/dist/
+.DS_Store
