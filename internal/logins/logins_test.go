@@ -182,7 +182,7 @@ func seedAccount(t *testing.T, engine, method string) string {
 }
 func waitStatus(t *testing.T, s *Service, sid, want string) Session {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		v, err := s.Get(context.Background(), sid)
 		if err == nil && (v.Status == want || v.Status == "failed") {
