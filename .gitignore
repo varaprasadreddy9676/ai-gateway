@@ -8,3 +8,6 @@ deploy/compose/secrets/
 node_modules/
 web/dist/
 .DS_Store
+!web/dist/
+web/dist/*
+!web/dist/NOT_BUILT.txt
