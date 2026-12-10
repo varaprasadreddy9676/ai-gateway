@@ -65,7 +65,7 @@ func testServerWithModelGW(t *testing.T, backend modelgw.Backend, submitters ...
 	if apiTestStore == nil {
 		t.Skip("PostgreSQL via Docker is unavailable")
 	}
-	if _, err := apiTestStore.DB.Exec(context.Background(), `TRUNCATE requests, sessions, task_events, tasks, profile_targets, profiles, application_accounts, app_keys, applications, accounts CASCADE`); err != nil {
+	if _, err := apiTestStore.DB.Exec(context.Background(), `TRUNCATE requests, sessions, task_events, tasks, profile_targets, profiles, application_accounts, app_keys, applications, accounts, services_heartbeat, engine_versions CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	tokenPath := t.TempDir() + "/admin-token"
@@ -79,6 +79,45 @@ func testServerWithModelGW(t *testing.T, backend modelgw.Backend, submitters ...
 	ts := httptest.NewServer((&Server{Store: apiTestStore, AdminToken: tokenPath, ModelGW: backend, Tasks: tasks}).Handler())
 	t.Cleanup(ts.Close)
 	return ts, "test-admin-secret"
+}
+
+func TestSystemEndpoint(t *testing.T) {
+	ts, admin := testServer(t)
+	status, out := requestJSON(t, http.MethodGet, ts.URL+"/admin/v1/system", admin, nil)
+	if status != http.StatusOK {
+		t.Fatalf("system status=%d body=%v", status, out)
+	}
+	worker, ok := out["worker"].(map[string]any)
+	if !ok {
+		t.Fatalf("worker shape: %v", out["worker"])
+	}
+	if worker["online"] != false {
+		t.Fatalf("worker should be offline without heartbeat: %v", worker)
+	}
+	if _, err := apiTestStore.DB.Exec(context.Background(), `INSERT INTO services_heartbeat(name,version,started_at,last_seen,detail) VALUES('worker','test',now()-interval '1 minute',now()-interval '1 minute','stale')`); err != nil {
+		t.Fatal(err)
+	}
+	status, out = requestJSON(t, http.MethodGet, ts.URL+"/admin/v1/system", admin, nil)
+	worker = out["worker"].(map[string]any)
+	if status != http.StatusOK || worker["online"] != false {
+		t.Fatalf("stale worker heartbeat was online: status=%d response=%v", status, out)
+	}
+	if _, err := apiTestStore.DB.Exec(context.Background(), `UPDATE services_heartbeat SET last_seen=now(),detail='online' WHERE name='worker'`); err != nil {
+		t.Fatal(err)
+	}
+	status, out = requestJSON(t, http.MethodGet, ts.URL+"/admin/v1/system", admin, nil)
+	worker = out["worker"].(map[string]any)
+	if status != http.StatusOK || worker["online"] != true {
+		t.Fatalf("fresh worker heartbeat was offline: status=%d response=%v", status, out)
+	}
+	services := out["services"].([]any)
+	if len(services) != 3 {
+		t.Fatalf("services=%v", services)
+	}
+	engines := out["engines"].([]any)
+	if len(engines) != 3 {
+		t.Fatalf("engines=%v", engines)
+	}
 }
 func requestJSON(t *testing.T, method, url, token string, body any) (int, map[string]any) {
 	t.Helper()

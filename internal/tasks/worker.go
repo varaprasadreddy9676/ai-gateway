@@ -133,9 +133,9 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			cancel()
 			break
 		}
-		var volume string
+		var volume, authMethod string
 		var configRaw []byte
-		if err = w.db.QueryRow(ctx, "SELECT state_volume,config FROM accounts WHERE id=$1", accountID).Scan(&volume, &configRaw); err != nil {
+		if err = w.db.QueryRow(ctx, "SELECT state_volume,config,auth_method FROM accounts WHERE id=$1", accountID).Scan(&volume, &configRaw, &authMethod); err != nil {
 			finalErr = err
 			break
 		}
@@ -146,7 +146,11 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		cpus := int64From(config["nano_cpus"], 2_000_000_000)
 		fakeAuthEnabled, configured := config["fakecli_auth_failure"].(bool)
 		fakeAuthDisabled := configured && !fakeAuthEnabled
-		res, runErr := w.runner.Run(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Instructions: input.Instructions, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, FakeCLIAuthFailureDisabled: fakeAuthDisabled}, func(e engines.Event) { _ = w.event(ctx, id, attempt, e.Type, e.Data) })
+		network := "none"
+		if authMethod == "subscription" {
+			network = "gw-agents"
+		}
+		res, runErr := w.runner.Run(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Instructions: input.Instructions, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled}, func(e engines.Event) { _ = w.event(ctx, id, attempt, e.Type, e.Data) })
 		if ctx.Err() != nil {
 			break
 		}

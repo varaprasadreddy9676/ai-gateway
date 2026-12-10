@@ -20,6 +20,8 @@ import (
 var testStore *store.Store
 var dockerClient *client.Client
 var dockerAvailable bool
+var workers = map[*Service]*Worker{}
+var createdAgentNetwork bool
 
 func TestMain(m *testing.M) {
 	ctx := context.Background()
@@ -30,6 +32,13 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	dockerAvailable = true
+	if err := exec.Command("docker", "network", "inspect", "gw-agents").Run(); err != nil {
+		if err = exec.Command("docker", "network", "create", "gw-agents").Run(); err != nil {
+			dockerAvailable = false
+			os.Exit(m.Run())
+		}
+		createdAgentNetwork = true
+	}
 	build := exec.Command("docker", "build", "-t", "gw-fakelogin:test", "../../test/fakelogin")
 	build.Env = append(os.Environ(), "DOCKER_BUILDKIT=0")
 	if err := build.Run(); err != nil {
@@ -78,6 +87,9 @@ func TestMain(m *testing.M) {
 	dockerClient.Close()
 	testStore.Close()
 	_ = exec.Command("docker", "rm", "-f", pg).Run()
+	if createdAgentNetwork {
+		_ = exec.Command("docker", "network", "rm", "gw-agents").Run()
+	}
 	_ = os.Remove(keyPath)
 	os.Exit(code)
 }
@@ -91,9 +103,13 @@ func service(t *testing.T) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Image = "gw-fakelogin:test"
-	s.SessionTimeout = 5 * time.Second
-	t.Cleanup(func() { s.Docker.Close() })
+	w := NewWorker(s, dockerClient)
+	w.Image = "gw-fakelogin:test"
+	w.SessionTimeout = 5 * time.Second
+	workers[s] = w
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = w.Run(ctx) }()
+	t.Cleanup(cancel)
 	return s
 }
 func seedAccount(t *testing.T, engine, method string) string {
@@ -147,6 +163,26 @@ func TestCodexDeviceLoginFlow(t *testing.T) {
 		t.Fatalf("login output was not redacted: %s", v.Output)
 	}
 }
+
+func TestLoginRunsInWorker(t *testing.T) {
+	s := service(t)
+	id := seedAccount(t, "codex", "subscription")
+	v, err := s.Start(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Status != "requested" {
+		t.Fatalf("API started container or returned status %q", v.Status)
+	}
+	var cid *string
+	if err = testStore.DB.QueryRow(context.Background(), `SELECT container_id FROM login_sessions WHERE id=$1`, v.ID).Scan(&cid); err != nil {
+		t.Fatal(err)
+	}
+	if cid != nil {
+		t.Fatalf("API assigned container %q", *cid)
+	}
+	waitStatus(t, s, v.ID, "waiting_for_user")
+}
 func TestClaudePasteCodeFlow(t *testing.T) {
 	s := service(t)
 	id := seedAccount(t, "claude_code", "subscription")
@@ -180,17 +216,19 @@ func TestLoginCancelRemovesContainer(t *testing.T) {
 	if err = s.Cancel(context.Background(), v.ID); err != nil {
 		t.Fatal(err)
 	}
-	v, _ = s.Get(context.Background(), v.ID)
-	if v.Status != "cancelled" {
-		t.Fatalf("status=%s", v.Status)
+	v = waitStatus(t, s, v.ID, "cancelled")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err = dockerClient.ContainerInspect(context.Background(), cid); err != nil {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	if _, err = s.Docker.ContainerInspect(context.Background(), cid); err == nil {
-		t.Fatal("container still exists")
-	}
+	t.Fatal("container still exists")
 }
 func TestLoginTimeoutExpires(t *testing.T) {
 	s := service(t)
-	s.SessionTimeout = 450 * time.Millisecond
+	workers[s].SessionTimeout = 450 * time.Millisecond
 	id := seedAccount(t, "codex", "subscription")
 	v, err := s.Start(context.Background(), id)
 	if err != nil {
@@ -205,7 +243,7 @@ func TestLoginRecoveryExpiresOrphan(t *testing.T) {
 	if _, err := testStore.DB.Exec(context.Background(), `INSERT INTO login_sessions(id,account_id,status) VALUES('orphan-session',$1,'pending')`, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Recover(context.Background()); err != nil {
+	if err := workers[s].recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	v, err := s.Get(context.Background(), "orphan-session")
@@ -260,6 +298,9 @@ func TestHealthCheckExpired(t *testing.T) {
 	if err = s.TestAccount(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
+	if err = workers[s].processJobs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	var health, detail string
 	_ = testStore.DB.QueryRow(context.Background(), `SELECT health,health_detail FROM accounts WHERE id=$1`, id).Scan(&health, &detail)
 	if health != "down" || detail != "login expired" {
@@ -305,5 +346,29 @@ func TestOutputRedacted(t *testing.T) {
 		if strings.Contains(v.Output, secret) {
 			t.Fatalf("stored output contains token: %s", v.Output)
 		}
+	}
+}
+
+func TestServeHasNoDockerClient(t *testing.T) {
+	keyPath := filepath.Join(t.TempDir(), "master-key")
+	if err := os.WriteFile(keyPath, []byte(base64.StdEncoding.EncodeToString(make([]byte, 32))), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GW_MASTER_KEY_FILE", keyPath)
+	t.Setenv("DOCKER_HOST", "nonsense://no-docker-client")
+	if _, err := New(&store.Store{}); err != nil {
+		t.Fatalf("API login service initialized Docker: %v", err)
+	}
+}
+
+func TestHealthScheduleRuns(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runs := make(chan struct{}, 4)
+	go runSchedule(ctx, 20*time.Millisecond, func() { runs <- struct{}{} })
+	select {
+	case <-runs:
+	case <-time.After(time.Second):
+		t.Fatal("health schedule did not run")
 	}
 }

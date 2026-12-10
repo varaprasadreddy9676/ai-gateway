@@ -60,7 +60,7 @@ func NewFromEnv() (*Runner, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Runner{Docker: c, Image: env("GW_RUNNER_IMAGE", "gw-fakecli:test")}, nil
+	return &Runner{Docker: c, Image: env("GW_RUNNER_IMAGE", "gw-runner:dev")}, nil
 }
 
 func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result Result, runErr error) {

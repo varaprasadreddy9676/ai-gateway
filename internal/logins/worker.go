@@ -1,0 +1,660 @@
+package logins
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/mount"
+	"github.com/docker/docker/client"
+	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Worker is the only login component allowed to talk to Docker.
+type Worker struct {
+	Service        *Service
+	Docker         *client.Client
+	Image          string
+	SessionTimeout time.Duration
+	mu             sync.Mutex
+	active         map[string]bool
+}
+
+func NewWorker(s *Service, d *client.Client) *Worker {
+	image := strings.TrimSpace(os.Getenv("GW_RUNNER_IMAGE"))
+	if image == "" {
+		image = "gw-runner:dev"
+	}
+	return &Worker{Service: s, Docker: d, Image: image, SessionTimeout: sessionLimit, active: map[string]bool{}}
+}
+
+func (w *Worker) Run(ctx context.Context) error {
+	if err := w.recover(ctx); err != nil {
+		return err
+	}
+	started := time.Now()
+	if err := w.heartbeat(ctx, "worker", os.Getenv("GW_VERSION"), started, "starting"); err != nil {
+		return err
+	}
+	if err := w.refreshEngines(ctx); err != nil {
+		return err
+	}
+	short := time.NewTicker(time.Second)
+	defer short.Stop()
+	heart := time.NewTicker(15 * time.Second)
+	defer heart.Stop()
+	checkEvery := 5 * time.Minute
+	if v := os.Getenv("GW_HEALTH_INTERVAL"); v != "" {
+		if d, e := time.ParseDuration(v); e == nil && d > 0 {
+			checkEvery = d
+		}
+	}
+	go w.runHealthSchedule(ctx, checkEvery)
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-short.C:
+			if err := w.process(ctx); err != nil {
+				fmt.Fprintf(os.Stderr, "worker request poll: %v\n", err)
+			}
+		case <-heart.C:
+			if err := w.heartbeat(ctx, "worker", os.Getenv("GW_VERSION"), started, "online"); err != nil {
+				fmt.Fprintf(os.Stderr, "worker heartbeat: %v\n", err)
+			}
+		}
+	}
+}
+
+func (w *Worker) runHealthSchedule(ctx context.Context, interval time.Duration) {
+	runSchedule(ctx, interval, func() {
+		if err := w.CheckAll(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "scheduled account health check: %v\n", err)
+		}
+	})
+}
+
+func runSchedule(ctx context.Context, interval time.Duration, fn func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			fn()
+		}
+	}
+}
+
+func (w *Worker) heartbeat(ctx context.Context, name, version string, started time.Time, detail string) error {
+	_, err := w.Service.Store.DB.Exec(ctx, `INSERT INTO services_heartbeat(name,version,started_at,last_seen,detail) VALUES($1,$2,$3,now(),$4) ON CONFLICT(name) DO UPDATE SET version=EXCLUDED.version,started_at=EXCLUDED.started_at,last_seen=now(),detail=EXCLUDED.detail`, name, version, started, detail)
+	return err
+}
+
+func (w *Worker) process(ctx context.Context) error {
+	_, _ = w.Service.Store.DB.Exec(ctx, `DELETE FROM login_inputs WHERE session_id IN (SELECT id FROM login_sessions WHERE status IN ('succeeded','failed','cancelled','expired')) OR delivered_at < now()-interval '1 day'`)
+	if _, err := w.Service.Store.DB.Exec(ctx, `UPDATE login_sessions SET status='cancelled',finished_at=now() WHERE cancel_requested=true AND status='requested'`); err != nil {
+		return err
+	}
+	rows, err := w.Service.Store.DB.Query(ctx, `SELECT id FROM login_sessions WHERE status='requested' AND NOT cancel_requested ORDER BY created_at LIMIT 20`)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		tag, e := w.Service.Store.DB.Exec(ctx, `UPDATE login_sessions SET status='pending' WHERE id=$1 AND status='requested' AND NOT cancel_requested`, id)
+		if e != nil {
+			return e
+		}
+		if tag.RowsAffected() == 0 {
+			continue
+		}
+		w.mu.Lock()
+		w.active[id] = true
+		w.mu.Unlock()
+		go func(id string) {
+			defer func() { w.mu.Lock(); delete(w.active, id); w.mu.Unlock() }()
+			if e := w.runLogin(ctx, id); e != nil {
+				if strings.Contains(e.Error(), "account already has a login or check in progress") {
+					_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status='requested' WHERE id=$1 AND status='pending'`)
+					return
+				}
+				_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status='failed',output=$2,finished_at=now() WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id, Redact(e.Error()))
+			}
+		}(id)
+	}
+	if err = w.processJobs(ctx); err != nil {
+		return err
+	}
+	return w.processRefresh(ctx)
+}
+
+func (w *Worker) runLogin(parent context.Context, id string) error {
+	timeout := w.SessionTimeout
+	if timeout <= 0 {
+		timeout = sessionLimit
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	var accountID string
+	var eng, volume, auth string
+	if err := w.Service.Store.DB.QueryRow(ctx, `SELECT a.id,a.engine,a.state_volume,a.auth_method FROM login_sessions l JOIN accounts a ON a.id=l.account_id WHERE l.id=$1`, id).Scan(&accountID, &eng, &volume, &auth); err != nil {
+		return err
+	}
+	lock, err := w.lockAccount(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	if _, err := w.Docker.Ping(ctx); err != nil {
+		return err
+	}
+	if err := w.prepareVolume(ctx, volume); err != nil {
+		return err
+	}
+	cmd, env, dest := loginCommand(eng)
+	network := "none"
+	if auth == "subscription" {
+		network = "gw-agents"
+	}
+	cont, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", OpenStdin: true, AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true}, &container.HostConfig{CapDrop: []string{"ALL"}, NetworkMode: container.NetworkMode(network), LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}}, nil, nil, "")
+	if err != nil {
+		return err
+	}
+	defer w.Docker.ContainerRemove(context.Background(), cont.ID, container.RemoveOptions{Force: true, RemoveVolumes: false})
+	attach, err := w.Docker.ContainerAttach(ctx, cont.ID, container.AttachOptions{Stream: true, Stdin: true, Stdout: true, Stderr: true})
+	if err != nil {
+		return err
+	}
+	defer attach.Close()
+	if err = w.Docker.ContainerStart(ctx, cont.ID, container.StartOptions{}); err != nil {
+		return err
+	}
+	_, _ = w.Service.Store.DB.Exec(ctx, `UPDATE login_sessions SET container_id=$2 WHERE id=$1`, id, cont.ID)
+	output := make(chan string, 16)
+	go func() {
+		rd := bufio.NewReader(attach.Reader)
+		for {
+			line, e := rd.ReadString('\n')
+			if line != "" {
+				select {
+				case output <- line:
+				default:
+				}
+			}
+			if e != nil {
+				return
+			}
+		}
+	}()
+	wait, errs := w.Docker.ContainerWait(ctx, cont.ID, container.WaitConditionNotRunning)
+	for {
+		select {
+		case <-ctx.Done():
+			_ = w.Docker.ContainerStop(context.Background(), cont.ID, container.StopOptions{})
+			_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'expired' END,finished_at=now() WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id)
+			return nil
+		case line := <-output:
+			w.capture(id, line)
+		case result := <-wait:
+			if result.Error != nil {
+				return errors.New(result.Error.Message)
+			}
+			status := "failed"
+			var expires *time.Time
+			if result.StatusCode == 0 {
+				checkCmd, checkEnv, checkDest := healthCommand(eng)
+				ok, detail, checkExpires := w.runOne(ctx, volume, checkCmd, checkEnv, checkDest, "none")
+				expires = checkExpires
+				if ok {
+					status = "succeeded"
+					_ = w.Service.Store.UpdateAccountHealth(ctx, accountID, "up", detail, expires)
+				} else {
+					_ = w.Service.Store.UpdateAccountHealth(ctx, accountID, "down", detail, expires)
+				}
+			}
+			var cancelled bool
+			_ = w.Service.Store.DB.QueryRow(ctx, `SELECT cancel_requested FROM login_sessions WHERE id=$1`, id).Scan(&cancelled)
+			if cancelled {
+				status = "cancelled"
+			}
+			_, err = w.Service.Store.DB.Exec(ctx, `UPDATE login_sessions SET status=$2,finished_at=now() WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id, status)
+			return err
+		case <-errs:
+			return errors.New("login container failed")
+		case <-time.After(time.Second):
+			var cancel bool
+			_ = w.Service.Store.DB.QueryRow(ctx, `SELECT cancel_requested FROM login_sessions WHERE id=$1`, id).Scan(&cancel)
+			if cancel {
+				_ = w.Docker.ContainerStop(context.Background(), cont.ID, container.StopOptions{})
+			}
+			if err := w.deliverInput(ctx, id, attach.Conn); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func loginCommand(engine string) ([]string, []string, string) {
+	if engine == "codex" {
+		return []string{"codex", "login", "--device-auth"}, []string{"CODEX_HOME=/home/agent/.codex", "CODEX_CLI_AUTH_CREDENTIALS_STORE=file"}, "/home/agent/.codex"
+	}
+	return []string{"claude", "auth", "login"}, []string{"CLAUDE_CONFIG_DIR=/home/agent/.claude"}, "/home/agent/.claude"
+}
+func (w *Worker) capture(id, line string) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return
+	}
+	clean := Redact(line)
+	_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET output=right(output || $2 || E'\n',12000),status=CASE WHEN $3 THEN 'waiting_for_user' ELSE status END,verification_url=COALESCE($4,verification_url),user_code=COALESCE($5,user_code) WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id, clean, strings.Contains(strings.ToLower(line), "code"), loginURL(line), loginCode(line))
+}
+func loginURL(line string) *string {
+	for _, v := range strings.Fields(line) {
+		if strings.HasPrefix(v, "https://") {
+			x := strings.TrimRight(v, ".,)")
+			return &x
+		}
+	}
+	return nil
+}
+func loginCode(line string) *string {
+	if !strings.Contains(strings.ToLower(line), "code") {
+		return nil
+	}
+	f := strings.Fields(line)
+	if len(f) == 0 {
+		return nil
+	}
+	x := strings.Trim(f[len(f)-1], " :")
+	if len(x) < 4 || len(x) > 16 {
+		return nil
+	}
+	return &x
+}
+func (w *Worker) deliverInput(ctx context.Context, id string, conn io.Writer) error {
+	rows, err := w.Service.Store.DB.Query(ctx, `SELECT id,text FROM login_inputs WHERE session_id=$1 AND delivered_at IS NULL ORDER BY id`, id)
+	if err != nil {
+		return err
+	}
+	type v struct {
+		id   int64
+		text string
+	}
+	var items []v
+	for rows.Next() {
+		var x v
+		if err = rows.Scan(&x.id, &x.text); err != nil {
+			rows.Close()
+			return err
+		}
+		items = append(items, x)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, x := range items {
+		if _, err = io.WriteString(conn, x.text+"\n"); err != nil {
+			return err
+		}
+		_, err = w.Service.Store.DB.Exec(ctx, `UPDATE login_inputs SET delivered_at=now() WHERE id=$1 AND delivered_at IS NULL`, x.id)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *Worker) prepareVolume(ctx context.Context, volume string) error {
+	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: []string{"sh", "-c", "mkdir -p /state && chown -R 1000:1000 /state"}, User: "0:0"}, &container.HostConfig{CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN"}, NetworkMode: "none", LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: "/state"}}}, nil, nil, "")
+	if err != nil {
+		return err
+	}
+	defer w.Docker.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+	if err = w.Docker.ContainerStart(ctx, c.ID, container.StartOptions{}); err != nil {
+		return err
+	}
+	wait, errs := w.Docker.ContainerWait(ctx, c.ID, container.WaitConditionNotRunning)
+	select {
+	case v := <-wait:
+		if v.Error != nil || v.StatusCode != 0 {
+			return errors.New("account state volume setup failed")
+		}
+	case <-errs:
+		return errors.New("account state volume setup failed")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (w *Worker) processJobs(ctx context.Context) error {
+	rows, err := w.Service.Store.DB.Query(ctx, `SELECT account_id,kind FROM account_jobs WHERE status='requested' ORDER BY updated_at LIMIT 20`)
+	if err != nil {
+		return err
+	}
+	type job struct{ id, kind string }
+	var jobs []job
+	for rows.Next() {
+		var j job
+		if err = rows.Scan(&j.id, &j.kind); err != nil {
+			rows.Close()
+			return err
+		}
+		jobs = append(jobs, j)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, j := range jobs {
+		tag, e := w.Service.Store.DB.Exec(ctx, `UPDATE account_jobs SET status='running' WHERE account_id=$1 AND status='requested'`, j.id)
+		if e != nil {
+			return e
+		}
+		if tag.RowsAffected() == 0 {
+			continue
+		}
+		if j.kind == "logout" {
+			e = w.logout(ctx, j.id)
+		} else {
+			e = w.checkAccount(ctx, j.id)
+		}
+		if e != nil && strings.Contains(e.Error(), "account already has a login or check in progress") {
+			_, _ = w.Service.Store.DB.Exec(ctx, `UPDATE account_jobs SET status='requested',updated_at=now() WHERE account_id=$1`, j.id)
+			continue
+		}
+		status := "done"
+		detail := "checked"
+		if e != nil {
+			status = "failed"
+			detail = "health check failed"
+		}
+		_, _ = w.Service.Store.DB.Exec(ctx, `UPDATE account_jobs SET status=$2,updated_at=now() WHERE account_id=$1`, j.id, status)
+		if e != nil {
+			_, _ = w.Service.Store.DB.Exec(ctx, `UPDATE accounts SET health='down',health_detail=$2 WHERE id=$1`, j.id, detail)
+		}
+	}
+	return nil
+}
+
+func (w *Worker) CheckAll(ctx context.Context) error {
+	rows, err := w.Service.Store.DB.Query(ctx, `SELECT id FROM accounts ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	var errs []string
+	for _, id := range ids {
+		if err = w.checkAccount(ctx, id); err != nil {
+			if strings.Contains(err.Error(), "account already has a login or check in progress") {
+				continue
+			}
+			errs = append(errs, id+": "+err.Error())
+		}
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+func (w *Worker) checkAccount(ctx context.Context, id string) error {
+	lock, err := w.lockAccount(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	var eng, auth, volume string
+	var secret bool
+	if err := w.Service.Store.DB.QueryRow(ctx, `SELECT engine,auth_method,state_volume,secret_enc IS NOT NULL FROM accounts WHERE id=$1`, id).Scan(&eng, &auth, &volume, &secret); err != nil {
+		return err
+	}
+	if auth == "api_key" {
+		h, d := "up", "configured"
+		if !secret {
+			h, d = "down", "api key not configured"
+		}
+		return w.Service.Store.UpdateAccountHealth(ctx, id, h, d, nil)
+	}
+	cmd, env, dest := healthCommand(eng)
+	ok, detail, expires := w.runOne(ctx, volume, cmd, env, dest, "none")
+	health := "down"
+	if ok {
+		health = "up"
+	}
+	return w.Service.Store.UpdateAccountHealth(ctx, id, health, detail, expires)
+}
+func healthCommand(eng string) ([]string, []string, string) {
+	if eng == "claude_code" {
+		return []string{"claude", "auth", "status"}, []string{"CLAUDE_CONFIG_DIR=/home/agent/.claude"}, "/home/agent/.claude"
+	}
+	return []string{"codex", "login", "status"}, []string{"CODEX_HOME=/home/agent/.codex", "CODEX_CLI_AUTH_CREDENTIALS_STORE=file"}, "/home/agent/.codex"
+}
+func (w *Worker) runOne(ctx context.Context, volume string, cmd, env []string, dest, network string) (bool, string, *time.Time) {
+	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", AttachStdout: true, AttachStderr: true}, &container.HostConfig{CapDrop: []string{"ALL"}, NetworkMode: container.NetworkMode(network), LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}}, nil, nil, "")
+	if err != nil {
+		return false, "could not create health container", nil
+	}
+	defer w.Docker.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+	a, err := w.Docker.ContainerAttach(ctx, c.ID, container.AttachOptions{Stream: true, Stdout: true, Stderr: true})
+	if err != nil {
+		return false, "health output unavailable", nil
+	}
+	defer a.Close()
+	if err = w.Docker.ContainerStart(ctx, c.ID, container.StartOptions{}); err != nil {
+		return false, "could not start health container", nil
+	}
+	var out bytes.Buffer
+	done := make(chan struct{})
+	go func() { _, _ = stdcopy.StdCopy(&out, &out, a.Reader); close(done) }()
+	wait, errs := w.Docker.ContainerWait(ctx, c.ID, container.WaitConditionNotRunning)
+	select {
+	case r := <-wait:
+		<-done
+		logged, expires, parseErr := parseClaudeStatus(out.String())
+		if parseErr == nil {
+			if logged && expires != nil && expires.Before(time.Now()) {
+				return false, "login expired", expires
+			}
+			if logged && r.Error == nil && r.StatusCode == 0 {
+				return true, "authenticated", expires
+			}
+			return false, "login required", expires
+		}
+		if r.Error != nil || r.StatusCode != 0 {
+			return false, "login required", nil
+		}
+		if strings.Contains(strings.ToLower(out.String()), "logged in") || strings.Contains(strings.ToLower(out.String()), "true") {
+			return true, "authenticated", nil
+		}
+		return false, "login required", nil
+	case <-errs:
+		return false, "health command failed", nil
+	case <-ctx.Done():
+		return false, "health check timed out", nil
+	}
+}
+func (w *Worker) logout(ctx context.Context, id string) error {
+	lock, err := w.lockAccount(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	var eng, vol, auth string
+	if err := w.Service.Store.DB.QueryRow(ctx, `SELECT engine,state_volume,auth_method FROM accounts WHERE id=$1`, id).Scan(&eng, &vol, &auth); err != nil {
+		return err
+	}
+	if auth == "api_key" {
+		return w.Service.ClearAPIKey(ctx, id)
+	}
+	cmd, env, dest := healthCommand(eng)
+	if eng == "claude_code" {
+		cmd = []string{"claude", "auth", "logout"}
+	} else {
+		cmd = []string{"codex", "logout"}
+	}
+	_, detail, _ := w.runOne(ctx, vol, cmd, env, dest, "none")
+	return w.Service.Store.UpdateAccountHealth(ctx, id, "unknown", "logged out: "+detail, nil)
+}
+
+type accountLock struct {
+	conn *pgxpool.Conn
+	id   string
+}
+
+func (w *Worker) lockAccount(ctx context.Context, id string) (*accountLock, error) {
+	conn, err := w.Service.Store.DB.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ok bool
+	if err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1,0))`, id).Scan(&ok); err != nil {
+		conn.Release()
+		return nil, err
+	}
+	if !ok {
+		conn.Release()
+		return nil, errors.New("account already has a login or check in progress")
+	}
+	return &accountLock{conn: conn, id: id}, nil
+}
+func (l *accountLock) Release() {
+	if l == nil {
+		return
+	}
+	_, _ = l.conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtextextended($1,0))`, l.id)
+	l.conn.Release()
+}
+
+func (w *Worker) recover(ctx context.Context) error {
+	rows, err := w.Service.Store.DB.Query(ctx, `SELECT id,COALESCE(container_id,'') FROM login_sessions WHERE status IN ('pending','waiting_for_user')`)
+	if err != nil {
+		return err
+	}
+	type old struct{ id, cid string }
+	var items []old
+	for rows.Next() {
+		var x old
+		if err = rows.Scan(&x.id, &x.cid); err != nil {
+			rows.Close()
+			return err
+		}
+		items = append(items, x)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, x := range items {
+		if x.cid != "" {
+			_ = w.Docker.ContainerStop(ctx, x.cid, container.StopOptions{})
+			_ = w.Docker.ContainerRemove(ctx, x.cid, container.RemoveOptions{Force: true})
+		}
+		_, err = w.Service.Store.DB.Exec(ctx, `UPDATE login_sessions SET status='expired',finished_at=now() WHERE id=$1 AND status IN ('pending','waiting_for_user')`, x.id)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *Worker) refreshEngines(ctx context.Context) error {
+	for _, e := range []struct{ name, bin string }{{"codex", "codex"}, {"claude_code", "claude"}, {"agy", "agy"}} {
+		installed, version := w.version(ctx, e.bin)
+		_, err := w.Service.Store.DB.Exec(ctx, `INSERT INTO engine_versions(engine,installed,version,checked_at) VALUES($1,$2,$3,now()) ON CONFLICT(engine) DO UPDATE SET installed=EXCLUDED.installed,version=EXCLUDED.version,checked_at=now()`, e.name, installed, version)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (w *Worker) version(ctx context.Context, bin string) (bool, string) {
+	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: []string{bin, "--version"}, User: "1000:1000", AttachStdout: true, AttachStderr: true}, &container.HostConfig{NetworkMode: "none", CapDrop: []string{"ALL"}, LogConfig: container.LogConfig{Type: "none"}}, nil, nil, "")
+	if err != nil {
+		return false, ""
+	}
+	defer w.Docker.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+	a, err := w.Docker.ContainerAttach(ctx, c.ID, container.AttachOptions{Stream: true, Stdout: true, Stderr: true})
+	if err != nil {
+		return false, ""
+	}
+	defer a.Close()
+	if w.Docker.ContainerStart(ctx, c.ID, container.StartOptions{}) != nil {
+		return false, ""
+	}
+	var b bytes.Buffer
+	done := make(chan struct{})
+	go func() { _, _ = stdcopy.StdCopy(&b, &b, a.Reader); close(done) }()
+	wait, errs := w.Docker.ContainerWait(ctx, c.ID, container.WaitConditionNotRunning)
+	select {
+	case r := <-wait:
+		<-done
+		if r.Error != nil || r.StatusCode != 0 {
+			return false, ""
+		}
+		return true, strings.TrimSpace(b.String())
+	case <-errs:
+		return false, ""
+	case <-ctx.Done():
+		return false, ""
+	}
+}
+func (w *Worker) processRefresh(ctx context.Context) error {
+	var requested bool
+	if err := w.Service.Store.DB.QueryRow(ctx, `SELECT requested FROM engine_refresh WHERE id=1`).Scan(&requested); err != nil {
+		return err
+	}
+	if !requested {
+		return nil
+	}
+	if err := w.refreshEngines(ctx); err != nil {
+		return err
+	}
+	_, err := w.Service.Store.DB.Exec(ctx, `UPDATE engine_refresh SET requested=false,refreshed_at=now() WHERE id=1`)
+	return err
+}
+func (s *Service) QueueEngineRefresh(ctx context.Context) error {
+	_, err := s.Store.DB.Exec(ctx, `UPDATE engine_refresh SET requested=true WHERE id=1`)
+	return err
+}

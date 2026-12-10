@@ -1,8 +1,8 @@
 services:
   gw-init:
     image: alpine:3.21
-    entrypoint: ["/bin/sh", "-c", "test -s /run/secrets/admin_token"]
-    secrets: [admin_token]
+    entrypoint: ["/bin/sh", "-c", "test -s /run/secrets/admin_token && test -s /run/secrets/master_key"]
+    secrets: [admin_token, master_key]
     restart: "no"
   postgres:
     image: postgres:17-alpine
@@ -21,6 +21,11 @@ services:
     image: ai-gateway-fakecli:local
     command: ["python3", "-c", "pass"]
     restart: "no"
+  runner-image:
+    build: ../../sandbox/runner
+    image: gw-runner:dev
+    command: ["sh", "-c", "true"]
+    restart: "no"
   gw-migrate:
     build: ../..
     command: ["migrate"]
@@ -35,8 +40,9 @@ services:
     environment:
       GW_DATABASE_URL: postgres://gw:gw@postgres:5432/gw?sslmode=disable
       GW_ADMIN_TOKEN_FILE: /run/secrets/admin_token
+      GW_MASTER_KEY_FILE: /run/secrets/master_key
       GW_LISTEN: :8080
-    secrets: [admin_token]
+    secrets: [admin_token, master_key]
     ports: ["127.0.0.1:8080:8080"]
     depends_on:
       gw-init: {condition: service_completed_successfully}
@@ -47,8 +53,10 @@ services:
     environment:
       GW_DATABASE_URL: postgres://gw:gw@postgres:5432/gw?sslmode=disable
       DOCKER_HOST: unix:///var/run/docker.sock
-      GW_RUNNER_IMAGE: ${GW_RUNNER_IMAGE:-ai-gateway-fakecli:local}
+      GW_RUNNER_IMAGE: ${GW_RUNNER_IMAGE:-gw-runner:dev}
       GW_RUNNER_TMP_DIR: /tmp/ai-gateway-tasks
+      GW_MASTER_KEY_FILE: /run/secrets/master_key
+    secrets: [master_key]
     # The worker is the only service with Docker access. It runs as root inside its container so it can
     # use the Docker socket; agent sandboxes it starts run as uid 1000 with no Docker access.
     user: "0:0"
@@ -57,11 +65,20 @@ services:
       # Task folders are bind-mounted into sandboxes by the Docker daemon, so the same path must exist
       # on the host and inside the worker.
       - "/tmp/ai-gateway-tasks:/tmp/ai-gateway-tasks"
+    networks: [default, gw-agents]
     depends_on:
+      gw-init: {condition: service_completed_successfully}
       gw-migrate: {condition: service_completed_successfully}
+      runner-image: {condition: service_completed_successfully}
       fakecli-image: {condition: service_completed_successfully}
 secrets:
   admin_token:
     file: ./admin-token
+  master_key:
+    file: ./master-key
 volumes:
   pgdata:
+networks:
+  gw-agents:
+    name: gw-agents
+    driver: bridge
