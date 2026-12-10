@@ -246,7 +246,11 @@ func decodeProfile(w http.ResponseWriter, r *http.Request) (store.Profile, bool)
 }
 func profileError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, profiles.ErrInvalid) {
-		fail(w, r, 400, "invalid_profile", "invalid profile fields or targets", nil)
+		msg := "invalid profile fields or targets"
+		if reason := profiles.Reason(err); reason != "" {
+			msg = reason
+		}
+		fail(w, r, 400, "invalid_profile", msg, nil)
 		return
 	}
 	if errors.Is(err, store.ErrNotFound) {

@@ -4,16 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/profiles"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
 
@@ -403,5 +406,15 @@ func TestUsageSummary(t *testing.T) {
 	status, list := requestJSON(t, "GET", ts.URL+"/admin/v1/requests?application="+appID+"&limit=1&offset=1", admin, nil)
 	if status != 200 || len(list["data"].([]any)) != 1 {
 		t.Fatalf("requests list %d %v", status, list)
+	}
+}
+
+func TestProfileErrorNamesTheProblem(t *testing.T) {
+	err := fmt.Errorf("%w: target 1: codex does not offer model %q", profiles.ErrInvalid, "gpt-6 Luna")
+	if got := profiles.Reason(err); !strings.Contains(got, "gpt-6 Luna") || strings.Contains(got, "invalid profile") {
+		t.Fatalf("reason = %q", got)
+	}
+	if profiles.Reason(errors.New("db down")) != "" {
+		t.Fatal("non-validation errors must not leak a reason")
 	}
 }

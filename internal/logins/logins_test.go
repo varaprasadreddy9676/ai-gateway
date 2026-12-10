@@ -454,3 +454,28 @@ func TestLoginAgainAfterPrivateDirLeftInVolume(t *testing.T) {
 	}
 	waitStatus(t, s, v.ID, "waiting_for_user")
 }
+
+// A sign-in started while the account is locked (a health check or model refresh is running)
+// must wait and then proceed, not stay pending forever.
+func TestLoginWaitsForBusyAccountThenProceeds(t *testing.T) {
+	s := service(t)
+	id := seedAccount(t, "codex", "subscription")
+	lock, err := workers[s].lockAccount(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Start(context.Background(), id)
+	if err != nil {
+		lock.Release()
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	var status string
+	_ = testStore.DB.QueryRow(context.Background(), `SELECT status FROM login_sessions WHERE id=$1`, v.ID).Scan(&status)
+	if status != "requested" && status != "pending" {
+		lock.Release()
+		t.Fatalf("while the account is busy the sign-in should be waiting, got %q", status)
+	}
+	lock.Release()
+	waitStatus(t, s, v.ID, "waiting_for_user")
+}

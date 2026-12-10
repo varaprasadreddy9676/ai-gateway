@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
@@ -11,30 +12,57 @@ import (
 
 var ErrInvalid = errors.New("invalid profile")
 
+// invalid wraps ErrInvalid with a message that tells the caller exactly what to fix.
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+}
+
+// Reason is the human-readable part of a profile validation error ("" for other errors).
+func Reason(err error) string {
+	if !errors.Is(err, ErrInvalid) {
+		return ""
+	}
+	return strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")
+}
+
 func Save(ctx context.Context, s *store.Store, p store.Profile, create bool) error {
-	if p.Name == "" || (p.Kind != "agent" && p.Kind != "model") || len(p.Targets) == 0 || p.TimeoutS < 1 {
-		return ErrInvalid
+	switch {
+	case p.Name == "":
+		return invalid("name is required")
+	case p.Kind != "agent" && p.Kind != "model":
+		return invalid("kind must be \"agent\" or \"model\"")
+	case len(p.Targets) == 0:
+		return invalid("at least one target is required")
+	case p.TimeoutS < 1:
+		return invalid("timeout_s must be at least 1")
 	}
 	if p.Capability != nil && !validCapability(*p.Capability) {
-		return ErrInvalid
+		return invalid("capability may only contain lowercase letters, digits, - and _")
 	}
-	for _, t := range p.Targets {
-		if !validEngine(t.Engine) || t.Model == "" || (t.Speed != "" && t.Speed != "standard" && t.Speed != "fast") || (t.AllowCustomModel && t.Engine != "claude_code") {
-			return ErrInvalid
+	for i, t := range p.Targets {
+		switch {
+		case !validEngine(t.Engine):
+			return invalid("target %d: unknown engine %q", i+1, t.Engine)
+		case t.Model == "":
+			return invalid("target %d: model is required", i+1)
+		case t.Speed != "" && t.Speed != "standard" && t.Speed != "fast":
+			return invalid("target %d: speed must be \"standard\" or \"fast\"", i+1)
+		case t.AllowCustomModel && t.Engine != "claude_code":
+			return invalid("target %d: a custom model name is only allowed for claude_code", i+1)
 		}
 		valid, err := s.ValidateTargetModel(ctx, t.Engine, t.Model, t.AllowCustomModel, t.Effort, t.Speed)
 		if err != nil {
 			return err
 		}
 		if !valid {
-			return ErrInvalid
+			return invalid("target %d: %s does not offer model %q with effort %q and speed %q; pick a model from the account's catalog (Accounts → Refresh models)", i+1, t.Engine, t.Model, t.Effort, t.Speed)
 		}
 	}
 	if len(p.Defaults) == 0 {
 		p.Defaults = json.RawMessage(`{}`)
 	}
 	if !json.Valid(p.Defaults) {
-		return ErrInvalid
+		return invalid("defaults must be valid JSON")
 	}
 	return s.SaveProfile(ctx, p, create)
 }
