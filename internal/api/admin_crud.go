@@ -1,8 +1,11 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/accounts"
@@ -116,15 +119,40 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 		GroupName       string `json:"group_name"`
 		Disabled        bool   `json:"disabled"`
 		AllowWorkspaces bool   `json:"allow_workspaces"`
-		MaxInflight     int    `json:"max_inflight"`
-		Priority        int    `json:"priority"`
+		MaxInflight     *int   `json:"max_inflight"`
+		Priority        *int   `json:"priority"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	a := store.Application{ID: chi.URLParam(r, "id"), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces, MaxInflight: in.MaxInflight, Priority: in.Priority}
+	a := store.Application{ID: chi.URLParam(r, "id"), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces}
 	if in.GroupName != "" {
 		a.GroupName = &in.GroupName
+	}
+	// Omitted admission fields keep their stored value, so a client that only renames an
+	// application (such as an older console) cannot silently reset its limits.
+	if in.MaxInflight == nil || in.Priority == nil {
+		var maxInflight, priority int
+		if err := s.Store.DB.QueryRow(r.Context(), `SELECT max_inflight, priority FROM applications WHERE id=$1`, a.ID).Scan(&maxInflight, &priority); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				fail(w, r, 404, "not_found", "application not found", nil)
+				return
+			}
+			internalError(w, r)
+			return
+		}
+		if in.MaxInflight == nil {
+			a.MaxInflight = maxInflight
+		}
+		if in.Priority == nil {
+			a.Priority = priority
+		}
+	}
+	if in.MaxInflight != nil {
+		a.MaxInflight = *in.MaxInflight
+	}
+	if in.Priority != nil {
+		a.Priority = *in.Priority
 	}
 	ok, err := apps.Update(r.Context(), s.Store, &a)
 	if err != nil {

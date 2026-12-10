@@ -17,6 +17,15 @@ func TestApplicationAdmissionFieldsRoundTrip(t *testing.T) {
 	}
 	id := app["id"].(string)
 
+	// A client that only renames the app (the console does not send the admission fields yet)
+	// must not reset them.
+	status, partial := requestJSON(t, http.MethodPut, base+"/admin/v1/applications/"+id, admin, map[string]any{
+		"name": "admission-renamed-" + randomID(),
+	})
+	if status != http.StatusOK || partial["max_inflight"] != float64(3) || partial["priority"] != float64(1) {
+		t.Fatalf("partial update: status=%d body=%v", status, partial)
+	}
+
 	status, updated := requestJSON(t, http.MethodPut, base+"/admin/v1/applications/"+id, admin, map[string]any{
 		"name": "admission-updated-" + randomID(), "max_inflight": 0, "priority": 4,
 	})
