@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -265,35 +266,40 @@ func loginCommand(engine string) ([]string, []string, string) {
 	return []string{"claude", "auth", "login"}, []string{"CLAUDE_CONFIG_DIR=/home/agent/.claude"}, "/home/agent/.claude"
 }
 func (w *Worker) capture(id, line string) {
-	line = strings.TrimSpace(line)
+	line = strings.TrimSpace(stripANSI(line))
 	if line == "" {
 		return
 	}
 	clean := Redact(line)
-	_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET output=right(output || $2 || E'\n',12000),status=CASE WHEN $3 THEN 'waiting_for_user' ELSE status END,verification_url=COALESCE($4,verification_url),user_code=COALESCE($5,user_code) WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id, clean, strings.Contains(strings.ToLower(line), "code"), loginURL(line), loginCode(line))
+	_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET output=right(output || $2 || E'\n',12000),status=CASE WHEN $3 THEN 'waiting_for_user' ELSE status END,verification_url=COALESCE($4,verification_url),user_code=COALESCE($5,user_code) WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id, clean, strings.Contains(strings.ToLower(line), "code") || loginURL(line) != nil, loginURL(line), loginCode(line))
 }
+
+// ansiRE matches terminal colour and cursor escape codes, which the CLIs print around links and codes.
+var ansiRE = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+
+func stripANSI(s string) string { return ansiRE.ReplaceAllString(s, "") }
+
+var (
+	loginURLRE = regexp.MustCompile(`https://[^\s"'<>]+`)
+	// deviceCodeRE matches one-time device codes such as "TK9C-ENMX9" (Codex prints the code on its own line).
+	deviceCodeRE = regexp.MustCompile(`\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b`)
+)
+
 func loginURL(line string) *string {
-	for _, v := range strings.Fields(line) {
-		if strings.HasPrefix(v, "https://") {
-			x := strings.TrimRight(v, ".,)")
-			return &x
-		}
+	m := loginURLRE.FindString(line)
+	if m == "" {
+		return nil
 	}
-	return nil
+	m = strings.TrimRight(m, ".,)")
+	return &m
 }
+
 func loginCode(line string) *string {
-	if !strings.Contains(strings.ToLower(line), "code") {
+	m := deviceCodeRE.FindString(line)
+	if m == "" {
 		return nil
 	}
-	f := strings.Fields(line)
-	if len(f) == 0 {
-		return nil
-	}
-	x := strings.Trim(f[len(f)-1], " :")
-	if len(x) < 4 || len(x) > 16 {
-		return nil
-	}
-	return &x
+	return &m
 }
 func (w *Worker) deliverInput(ctx context.Context, id string, conn io.Writer) error {
 	rows, err := w.Service.Store.DB.Query(ctx, `SELECT id,text FROM login_inputs WHERE session_id=$1 AND delivered_at IS NULL ORDER BY id`, id)
