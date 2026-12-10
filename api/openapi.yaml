@@ -1437,7 +1437,7 @@ components:
         type:
           type: string
         data:
-          description: Event payload with credential fields and tokens redacted.
+          description: Event payload with credential fields redacted; usage token counts remain visible.
           type:
             - object
             - array
@@ -1524,27 +1524,39 @@ components:
       type: object
       required:
         - task
+        - request
+        - timeline
         - events
-        - events_limit
-        - events_offset
+        - response
         - result_summary
         - artifacts
         - attempts
       properties:
         task:
           $ref: '#/components/schemas/AdminTask'
+        request:
+          description: Full request context. Inline file text is limited to 64 KiB per file.
+          type: object
+          additionalProperties: true
+        timeline:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
         events:
           type: array
           items:
             $ref: '#/components/schemas/AdminTaskEvent'
-        events_limit:
-          type: integer
-        events_offset:
-          type: integer
+        response:
+          type: object
+          additionalProperties: true
+        result:
+          description: Raw task result, when one exists.
+          type:
+            - object
+            - "null"
         result_summary:
-          oneOf:
-            - $ref: '#/components/schemas/AdminTaskResultSummary'
-            - type: "null"
+          $ref: '#/components/schemas/AdminTaskResultSummary'
         artifacts:
           type: array
           items:
@@ -3162,6 +3174,34 @@ paths:
         '401':
           $ref: '#/components/responses/ErrorResponse'
 
+  /admin/v1/requests/{id}:
+    get:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: Get request trace details (admin)
+      description: Returns request metadata and captured messages and response text when GW_TRACE_BODIES is enabled.
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Request trace metadata, with optional bodies.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
   /admin/v1/tasks:
     get:
       tags:
@@ -3211,13 +3251,11 @@ paths:
       tags:
         - Admin - Usage, Activity & Tasks
       summary: Get task details (admin)
-      description: Returns task metadata, a paginated redacted event list, result summary, artifact metadata, and attempt history.
+      description: Returns the complete request, ordered timeline, redacted events, attempt details, final response, and artifact metadata.
       security:
         - AdminTokenAuth: []
       parameters:
         - $ref: '#/components/parameters/TaskID'
-        - $ref: '#/components/parameters/PageLimit'
-        - $ref: '#/components/parameters/PageOffset'
       responses:
         '200':
           description: Admin task detail view.
@@ -3235,6 +3273,33 @@ paths:
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/tasks/{id}/files/{fileID}:
+    get:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: Download a task input file or artifact (admin)
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskID'
+        - name: fileID
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: File content associated with this task.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
           $ref: '#/components/responses/ErrorResponse'
 
   /admin/v1/tasks/{id}/cancel:

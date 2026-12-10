@@ -14,10 +14,11 @@ const services = createRoute({ getParentRoute: () => root, path: '/services', co
 const applications = createRoute({ getParentRoute: () => root, path: '/applications', component: lazyRouteComponent(extended, 'ApplicationsExtendedPage') })
 const usage = createRoute({ getParentRoute: () => root, path: '/usage', component: lazyRouteComponent(extended, 'UsageExtendedPage') })
 const activity = createRoute({ getParentRoute: () => root, path: '/activity', component: lazyRouteComponent(extended, 'ActivityExtendedPage') })
+const taskTrace = createRoute({ getParentRoute: () => root, path: '/activity/tasks/$taskId', component: lazyRouteComponent(extended, 'TaskTracePage') })
 const settings = createRoute({ getParentRoute: () => root, path: '/settings', component: lazyRouteComponent(extended, 'SettingsExtendedPage') })
 const setup = createRoute({ getParentRoute: () => root, path: '/setup', component: lazyRouteComponent(extended, 'SetupWizardPage') })
 const showcase = createRoute({ getParentRoute: () => root, path: '/showcase', component: lazyRouteComponent(screens, 'ShowcasePage') })
-export const router = createRouter({ routeTree: root.addChildren([index, legacyOverview, accounts, accountDetail, profiles, applications, playground, activity, usage, services, settings, setup, showcase]), basepath: '/console', defaultPreload: 'intent', defaultPendingMs: 0 })
+export const router = createRouter({ routeTree: root.addChildren([index, legacyOverview, accounts, accountDetail, profiles, applications, playground, activity, taskTrace, usage, services, settings, setup, showcase]), basepath: '/console', defaultPreload: 'intent', defaultPendingMs: 0 })
 // Warm both page chunks so switching pages never waits on a download.
 void screens(); void extended()
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }

@@ -31,6 +31,69 @@ type AdminTaskDetail struct {
 	Error  json.RawMessage `json:"error,omitempty"`
 }
 
+// AdminTaskTrace contains the full operator-facing request and response context.
+type AdminTaskTrace struct {
+	ApplicationID   *string         `json:"application_id"`
+	Application     *string         `json:"application"`
+	Profile         string          `json:"profile"`
+	SessionID       *string         `json:"session_id"`
+	IdempotencyKey  *string         `json:"idempotency_key"`
+	ClientRequestID *string         `json:"client_request_id"`
+	Input           json.RawMessage `json:"input"`
+	OutputSchema    json.RawMessage `json:"output_schema"`
+	SubmittedAt     time.Time       `json:"submitted_at"`
+	Result          json.RawMessage `json:"result"`
+	Error           json.RawMessage `json:"error"`
+}
+
+func (s *Store) AdminTaskTrace(ctx context.Context, id string) (AdminTaskTrace, error) {
+	var v AdminTaskTrace
+	err := s.DB.QueryRow(ctx, `SELECT t.application_id,a.name,t.profile,t.session_id,t.idempotency_key,t.client_request_id,
+		t.input,COALESCE(t.output_schema,'null'::jsonb),t.created_at,t.result,t.error
+		FROM tasks t LEFT JOIN applications a ON a.id=t.application_id WHERE t.id=$1`, id).
+		Scan(&v.ApplicationID, &v.Application, &v.Profile, &v.SessionID, &v.IdempotencyKey, &v.ClientRequestID, &v.Input, &v.OutputSchema, &v.SubmittedAt, &v.Result, &v.Error)
+	return v, err
+}
+
+func (s *Store) AdminTaskInputFiles(ctx context.Context, taskID, appID string, ids []string) ([]map[string]any, error) {
+	rows, err := s.DB.Query(ctx, `SELECT f.id,f.name,f.size FROM unnest($1::text[]) WITH ORDINALITY u(id,ord)
+		JOIN files f ON f.id=u.id AND f.application_id=$2 AND f.kind='input' ORDER BY u.ord`, ids, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var id, name string
+		var size int64
+		if err := rows.Scan(&id, &name, &size); err != nil {
+			return nil, err
+		}
+		out = append(out, map[string]any{"id": id, "name": name, "size": size, "download_path": "/admin/v1/tasks/" + taskID + "/files/" + id})
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) AdminAccountNames(ctx context.Context, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.DB.Query(ctx, `SELECT id,name FROM accounts WHERE id=ANY($1::text[])`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
+}
+
 type AdminTaskEvent struct {
 	ID        int64           `json:"id"`
 	Type      string          `json:"type"`
@@ -104,6 +167,23 @@ func (s *Store) AdminTaskByID(ctx context.Context, id string) (AdminTaskDetail, 
 
 func (s *Store) AdminTaskEvents(ctx context.Context, id string, limit, offset int) ([]AdminTaskEvent, error) {
 	rows, err := s.DB.Query(ctx, `SELECT id,type,data,created_at FROM task_events WHERE task_id=$1 ORDER BY id LIMIT $2 OFFSET $3`, id, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AdminTaskEvent{}
+	for rows.Next() {
+		var v AdminTaskEvent
+		if err := rows.Scan(&v.ID, &v.Type, &v.Data, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) AdminTaskAllEvents(ctx context.Context, id string) ([]AdminTaskEvent, error) {
+	rows, err := s.DB.Query(ctx, `SELECT id,type,data,created_at FROM task_events WHERE task_id=$1 ORDER BY id`, id)
 	if err != nil {
 		return nil, err
 	}

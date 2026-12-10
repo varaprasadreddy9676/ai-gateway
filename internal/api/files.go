@@ -167,6 +167,42 @@ func (s *Server) getFileContent(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, f)
 }
 
+func (s *Server) adminTaskFileContent(w http.ResponseWriter, r *http.Request) {
+	taskID, fileID := chi.URLParam(r, "id"), chi.URLParam(r, "fileID")
+	var applicationID string
+	var allowed bool
+	if err := s.Store.DB.QueryRow(r.Context(), `SELECT application_id,($2=ANY(file_ids)) FROM tasks WHERE id=$1`, taskID, fileID).Scan(&applicationID, &allowed); err != nil {
+		fail(w, r, 404, "not_found", "file not found", nil)
+		return
+	}
+	fs, err := s.fileStore()
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	m, f, err := fs.Open(r.Context(), applicationID, fileID)
+	if fileNotFound(err) {
+		fail(w, r, 404, "not_found", "file not found", nil)
+		return
+	}
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	if (m.Kind == "input" && !allowed) || (m.Kind == "artifact" && (m.TaskID == nil || *m.TaskID != taskID)) {
+		f.Close()
+		fail(w, r, 404, "not_found", "file not found", nil)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", m.ContentType)
+	w.Header().Set("Content-Length", strconv.FormatInt(m.Size, 10))
+	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", filedata.SafeName(m.Name)))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	_, _ = io.Copy(w, f)
+}
+
 func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) {
 	fs, err := s.fileStore()
 	if err != nil {
