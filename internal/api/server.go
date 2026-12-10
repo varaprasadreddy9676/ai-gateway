@@ -90,6 +90,8 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/usage", s.usage)
 		r.Get("/requests", s.listRequests)
 		r.Get("/requests/{id}", s.adminRequestDetails)
+		r.Get("/sessions", s.adminSessions)
+		r.Delete("/sessions/{id}", s.adminDeleteSession)
 		r.Get("/tasks", s.adminTasks)
 		r.Get("/tasks/{id}", s.adminTaskDetails)
 		r.Get("/tasks/{id}/files/{fileID}", s.adminTaskFileContent)

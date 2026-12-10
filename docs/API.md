@@ -358,6 +358,8 @@ Each profile target can set `effort`, `speed` (`standard` or `fast`), and `allow
 | `GET` | `/admin/v1/usage` | Aggregated counts (`application`, `account`, `engine`, `from`, `to`) | `200 OK` |
 | `GET` | `/admin/v1/requests` | Paginated request log (`application`, `account`, `engine`, `from`, `to`, `limit`, `offset`) | `200 OK` |
 | `GET` | `/admin/v1/requests/{id}` | Request metadata and, when `GW_TRACE_BODIES` is enabled, captured request messages and response text | `200 OK` |
+| `GET` | `/admin/v1/sessions` | Paginated CLI sessions (`application`, `limit`, `offset`), with application/account names and busy state | `200 OK` |
+| `DELETE` | `/admin/v1/sessions/{id}` | Queue removal of an idle session (`409 session_busy` while a turn runs) | `202 Accepted` |
 | `GET` | `/admin/v1/tasks` | Paginated task list (`status`, `application`, `account`, `profile`, `from`, `to`, `limit`, `offset`) | `200 OK` |
 | `GET` | `/admin/v1/tasks/{id}` | Complete request, chronological timeline, attempt details, final response, artifacts, and redacted events | `200 OK` |
 | `GET` | `/admin/v1/tasks/{id}/files/{fileID}` | View or download an input file or artifact for this task using administrator access | `200 OK` |
@@ -369,7 +371,7 @@ Each profile target can set `effort`, `speed` (`standard` or `fast`), and `allow
 
 | Method | Path | Description | Success Status |
 |---|---|---|---|
-| `GET` | `/admin/v1/system` | Service health (`gateway`, `worker`, `postgres`), CLI engine versions, worker heartbeat | `200 OK` |
+| `GET` | `/admin/v1/system` | Service health (`gateway`, `worker`, `postgres`), CLI engine versions, worker heartbeat, and effective runtime `config` (workspace roots, retentions, workers, logging, webhook policy) | `200 OK` |
 | `POST` | `/admin/v1/system/engines/refresh` | Queue a worker engine version refresh (`{"status": "queued"}`) | `202 Accepted` |
 
 ```sh

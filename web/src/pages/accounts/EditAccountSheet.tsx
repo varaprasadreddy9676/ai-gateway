@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import type { Account } from '../../api'
-import { Button, ErrorCard, Field, Sheet, Switch, TextInput } from '../../components'
+import { Button, ErrorCard, Field, Select, Sheet, Switch, TextInput } from '../../components'
 import { useApi } from '../system/shared'
 
 export interface EditAccountSheetProps {
@@ -22,6 +22,8 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
   const [baseUrl, setBaseUrl] = useState(
     typeof account.config?.base_url === 'string' ? account.config.base_url : '',
   )
+  const [authMethod, setAuthMethod] = useState(account.auth_method)
+  const [configText, setConfigText] = useState(prettyConfig(account.config))
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -31,6 +33,8 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
     setConcurrency(String(account.max_concurrency))
     setEnabled(account.enabled)
     setBaseUrl(typeof account.config?.base_url === 'string' ? account.config.base_url : '')
+    setAuthMethod(account.auth_method)
+    setConfigText(prettyConfig(account.config))
     setError(null)
   }, [account, open])
 
@@ -40,7 +44,18 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
       if (!trimmedName) {
         throw new Error('Account name is required.')
       }
-      const nextConfig: Record<string, unknown> = { ...(account.config ?? {}) }
+      let nextConfig: Record<string, unknown>
+      try {
+        const parsed = JSON.parse(configText.trim() || '{}') as unknown
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('configuration must be a JSON object')
+        }
+        nextConfig = parsed as Record<string, unknown>
+      } catch (err) {
+        throw new Error(
+          `Advanced configuration is not valid JSON: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
       if (account.engine === 'ollama' || account.engine === 'openai_compatible') {
         if (baseUrl.trim()) {
           nextConfig.base_url = baseUrl.trim()
@@ -51,7 +66,7 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
       return api.updateAccount(account.id, {
         name: trimmedName,
         engine: account.engine,
-        auth_method: account.auth_method,
+        auth_method: authMethod,
         config: nextConfig,
         enabled,
         max_concurrency: Math.max(1, Math.min(100, Number(concurrency) || 1)),
@@ -132,6 +147,21 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
           />
         </Field>
 
+        {authOptionsFor(account.engine).length > 1 && (
+          <Field
+            label="Authentication"
+            htmlFor="edit-account-auth"
+            hint="How this account authenticates with the provider."
+          >
+            <Select
+              id="edit-account-auth"
+              value={authMethod}
+              onChange={setAuthMethod}
+              options={authOptionsFor(account.engine)}
+            />
+          </Field>
+        )}
+
         <Field
           label="Concurrency"
           htmlFor="edit-account-concurrency"
@@ -165,6 +195,21 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
           </Field>
         )}
 
+        <Field
+          label="Advanced configuration"
+          htmlFor="edit-account-config"
+          hint="JSON forwarded to the engine or Bifrost. Common keys: base_url, prompt_cache, memory_bytes, nano_cpus, fakecli_auth_failure."
+        >
+          <textarea
+            id="edit-account-config"
+            className="g-textarea"
+            rows={10}
+            spellCheck={false}
+            value={configText}
+            onChange={(e) => setConfigText(e.target.value)}
+          />
+        </Field>
+
         <Switch
           id="edit-account-enabled"
           checked={enabled}
@@ -175,4 +220,31 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
       </form>
     </Sheet>
   )
+}
+
+function prettyConfig(config?: Record<string, unknown>): string {
+  try {
+    return JSON.stringify(config ?? {}, null, 2)
+  } catch {
+    return '{}'
+  }
+}
+
+function authOptionsFor(engine: string): { value: string; label: string }[] {
+  switch (engine) {
+    case 'codex':
+    case 'claude_code':
+      return [
+        { value: 'subscription', label: 'Subscription sign-in' },
+        { value: 'api_key', label: 'API key' },
+      ]
+    case 'ollama':
+    case 'openai_compatible':
+      return [
+        { value: 'none', label: 'No authentication' },
+        { value: 'api_key', label: 'API key' },
+      ]
+    default:
+      return [{ value: 'api_key', label: 'API key' }]
+  }
 }

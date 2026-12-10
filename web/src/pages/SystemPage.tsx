@@ -36,6 +36,7 @@ import { engineLabel, formatEngineVersion } from '../lib/engines'
 import { useTheme, type ThemeMode } from '../lib/useTheme'
 import { ConnectAccountSheet } from './accounts/ConnectAccountSheet'
 import { SetupChecklist } from './system/SetupChecklist'
+import { SessionsPanel } from './system/SessionsPanel'
 import {
   authMethodLabel,
   extractArray,
@@ -48,10 +49,11 @@ import {
 } from './system/shared'
 import './home-accounts-system.css'
 
-export type SystemTab = 'services' | 'settings' | 'setup'
+export type SystemTab = 'services' | 'sessions' | 'settings' | 'setup'
 
 const SYSTEM_TABS: TabItem<SystemTab>[] = [
   { value: 'services', label: 'Services' },
+  { value: 'sessions', label: 'Sessions' },
   { value: 'settings', label: 'Settings' },
   { value: 'setup', label: 'Setup guide' },
 ]
@@ -223,7 +225,7 @@ export function SystemPage() {
     <>
       <PageHeader
         title="System"
-        description="Inspect gateway services, installed engines, console settings, and setup."
+        description="Inspect gateway services, CLI sessions, runtime configuration, console settings, and setup."
         action={
           tab === 'services' ? (
             <Button
@@ -436,8 +438,17 @@ export function SystemPage() {
         </div>
       )}
 
+      {tab === 'sessions' && <SessionsPanel />}
+
       {tab === 'settings' && (
         <div className="g-stack">
+          <Card
+            title="Runtime configuration"
+            description="Effective values read from the gateway environment. Change them in the deployment and restart; they cannot be edited from the console."
+          >
+            <RuntimeConfig config={systemQuery.data?.config} />
+          </Card>
+
           <Card title="Appearance" description="Customize how the Gateway Console looks in this browser.">
             <div className="g-setting-row">
               <div className="g-setting-label">
@@ -555,4 +566,59 @@ export function SystemPage() {
       )}
     </>
   )
+}
+
+function RuntimeConfig({ config }: { config?: Record<string, unknown> }) {
+  if (!config) {
+    return <span className="g-hint-sm">This gateway version does not report runtime configuration.</span>
+  }
+  const rows: { label: string; value: string; hint?: string }[] = [
+    { label: 'Version', value: configValue(config.version), hint: 'GW_VERSION' },
+    { label: 'Listen address', value: configValue(config.listen), hint: 'GW_LISTEN' },
+    { label: 'Model gateway', value: config.bifrost_configured ? 'Configured' : 'Not configured', hint: 'GW_BIFROST_URL' },
+    { label: 'Task workers', value: configValue(config.task_workers), hint: 'GW_TASK_WORKERS' },
+    { label: 'Default app in-flight cap', value: String(config.app_max_inflight ?? 0), hint: 'GW_APP_MAX_INFLIGHT (0 = unlimited)' },
+    { label: 'Read-only workspace root', value: configValue(config.workspace_root), hint: 'GW_WORKSPACE_ROOT' },
+    { label: 'Writable workspace root', value: configValue(config.workspace_rw_root), hint: 'GW_WORKSPACE_RW_ROOT' },
+    { label: 'Workspace copy limit', value: formatBytes(config.workspace_copy_max_bytes), hint: 'GW_WORKSPACE_COPY_MAX_BYTES' },
+    { label: 'Runner image', value: configValue(config.runner_image), hint: 'GW_RUNNER_IMAGE' },
+    { label: 'Agent network', value: configValue(config.agent_network), hint: 'GW_AGENT_NETWORK' },
+    { label: 'Shutdown drain', value: configValue(config.shutdown_timeout), hint: 'GW_SHUTDOWN_TIMEOUT' },
+    { label: 'Readiness needs worker', value: configValue(config.ready_require_worker), hint: 'GW_READY_REQUIRE_WORKER' },
+    { label: 'Session retention', value: configValue(config.session_retention), hint: 'GW_SESSION_RETENTION' },
+    { label: 'Task retention', value: configValue(config.task_retention), hint: 'GW_TASK_RETENTION' },
+    { label: 'Request retention', value: configValue(config.request_retention), hint: 'GW_REQUEST_RETENTION' },
+    { label: 'File retention', value: configValue(config.file_retention), hint: 'GW_FILE_RETENTION' },
+    { label: 'Log format', value: configValue(config.log_format), hint: 'GW_LOG_FORMAT' },
+    { label: 'Log level', value: configValue(config.log_level), hint: 'GW_LOG_LEVEL' },
+    { label: 'Capture request bodies', value: configValue(config.trace_bodies), hint: 'GW_TRACE_BODIES' },
+    { label: 'Private webhook targets', value: configValue(config.webhook_allow_private), hint: 'GW_WEBHOOK_ALLOW_PRIVATE' },
+  ]
+  return (
+    <div>
+      {rows.map((row) => (
+        <div key={row.label} className="g-setting-row">
+          <div className="g-setting-label">
+            <strong>{row.label}</strong>
+            <span>{row.hint}</span>
+          </div>
+          <span className="g-mono">{row.value}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function configValue(value: unknown): string {
+  if (typeof value === 'boolean') return value ? 'Enabled' : 'Disabled'
+  if (typeof value === 'number') return String(value)
+  if (typeof value === 'string') return value.trim() ? value : 'Not configured'
+  return 'Not configured'
+}
+
+function formatBytes(value: unknown): string {
+  const bytes = Number(value)
+  if (!Number.isFinite(bytes) || bytes <= 0) return 'Not configured'
+  const gib = bytes / 1073741824
+  return `${gib >= 1 ? gib.toFixed(1) : (bytes / 1048576).toFixed(0)} ${gib >= 1 ? 'GiB' : 'MiB'}`
 }

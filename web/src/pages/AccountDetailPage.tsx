@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Cpu,
   Edit3,
+  LogOut,
   RefreshCw,
   RotateCw,
   Trash2,
@@ -314,6 +315,21 @@ export function AccountDetailPage() {
     },
   })
 
+  const clearCredentialsMutation = useMutation({
+    mutationFn: () => api.deleteAccountCredentials(accountId),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['accounts'] }),
+        queryClient.invalidateQueries({ queryKey: ['account-details', accountId] }),
+        queryClient.invalidateQueries({ queryKey: ['system'] }),
+      ])
+      toast.success('Credential removal requested')
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Could not clear credentials.')
+    },
+  })
+
   const removeMutation = useMutation({
     mutationFn: () => api.deleteAccount(accountId),
     onSuccess: async () => {
@@ -430,6 +446,28 @@ export function AccountDetailPage() {
             >
               Edit
             </Button>
+            {account.auth_method !== 'none' && (
+              <ConfirmDialog
+                title={`Clear credentials for ${account.name}?`}
+                description={
+                  account.auth_method === 'api_key'
+                    ? 'The stored API key is deleted and the account can no longer run requests until a new key is set.'
+                    : 'The saved CLI sign-in is signed out and the account can no longer run requests until it signs in again.'
+                }
+                confirmLabel="Clear credentials"
+                trigger={
+                  <>
+                    <LogOut size={14} />
+                    <span>Clear credentials</span>
+                  </>
+                }
+                triggerVariant="secondary"
+                triggerSize="md"
+                onConfirm={async () => {
+                  await clearCredentialsMutation.mutateAsync()
+                }}
+              />
+            )}
             <ConfirmDialog
               title={`Remove ${account.name}?`}
               description="Removing this account deletes its configuration and saved credentials. Any apps and routing profiles that use it will stop routing requests through this account."

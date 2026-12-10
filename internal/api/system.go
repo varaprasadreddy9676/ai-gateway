@@ -3,7 +3,12 @@ package api
 import (
 	"context"
 	"net/http"
+	"os"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/varaprasadreddy9676/ai-gateway/internal/webhooks"
 )
 
 type serviceStatus struct {
@@ -82,7 +87,12 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 		_ = s.Store.DB.QueryRow(r.Context(), `SELECT installed,version FROM engine_versions WHERE engine=$1`, name).Scan(&installed, &version)
 		engines = append(engines, engineStatus{Engine: name, Installed: installed, Version: version, AuthMethods: methods[name], Capabilities: []string{"agent", "chat"}})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"services": services, "engines": engines, "worker": map[string]any{"online": workerOnline, "last_heartbeat": workerLast}})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"services": services,
+		"engines":  engines,
+		"worker":   map[string]any{"online": workerOnline, "last_heartbeat": workerLast},
+		"config":   runtimeConfig(s),
+	})
 }
 
 func (s *Server) refreshEngines(w http.ResponseWriter, r *http.Request) {
@@ -95,4 +105,67 @@ func (s *Server) refreshEngines(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
+}
+
+// runtimeConfig reports the effective, non-secret environment configuration so operators can
+// inspect a deployment from the console instead of a shell. Values are read at request time and
+// match what the components read (some are fixed at process start).
+func runtimeConfig(s *Server) map[string]any {
+	return map[string]any{
+		"version":                  envString("GW_VERSION", "dev"),
+		"listen":                   envString("GW_LISTEN", ":8080"),
+		"log_format":               logFormatValue(),
+		"log_level":                envString("GW_LOG_LEVEL", "info"),
+		"trace_bodies":             gatewayBodiesEnabled(),
+		"task_workers":             envIntValue("GW_TASK_WORKERS", 4),
+		"app_max_inflight":         envIntValue("GW_APP_MAX_INFLIGHT", 0),
+		"workspace_root":           envString("GW_WORKSPACE_ROOT", ""),
+		"workspace_rw_root":        envString("GW_WORKSPACE_RW_ROOT", ""),
+		"workspace_copy_max_bytes": envInt64Value("GW_WORKSPACE_COPY_MAX_BYTES", 2<<30),
+		"session_retention":        envString("GW_SESSION_RETENTION", "168h"),
+		"task_retention":           envString("GW_TASK_RETENTION", "720h"),
+		"request_retention":        envString("GW_REQUEST_RETENTION", "2160h"),
+		"file_retention":           envString("GW_FILE_RETENTION", "168h"),
+		"webhook_allow_private":    webhooks.AllowPrivate(),
+		"ready_require_worker":     requireWorker(),
+		"shutdown_timeout":         envString("GW_SHUTDOWN_TIMEOUT", "20s"),
+		"agent_network":            envString("GW_AGENT_NETWORK", "gw-agents"),
+		"runner_image":             envString("GW_RUNNER_IMAGE", "gw-runner:dev"),
+		"bifrost_configured":       s.ModelGW != nil,
+	}
+}
+
+func envString(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func envIntValue(key string, fallback int) int {
+	if n, err := strconv.Atoi(envString(key, "")); err == nil {
+		return n
+	}
+	return fallback
+}
+
+func envInt64Value(key string, fallback int64) int64 {
+	if n, err := strconv.ParseInt(envString(key, ""), 10, 64); err == nil {
+		return n
+	}
+	return fallback
+}
+
+func logFormatValue() string {
+	switch strings.ToLower(envString("GW_LOG_FORMAT", "")) {
+	case "json":
+		return "json"
+	case "text":
+		return "text"
+	}
+	switch strings.ToLower(envString("GW_ENV", "")) {
+	case "production", "prod":
+		return "json"
+	}
+	return "text"
 }

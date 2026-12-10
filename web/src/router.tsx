@@ -94,7 +94,7 @@ const taskDetailRoute = createRoute({
 })
 
 function parseSystemTab(raw: unknown): SystemTab {
-  return raw === 'settings' || raw === 'setup' ? raw : 'services'
+  return raw === 'sessions' || raw === 'settings' || raw === 'setup' ? raw : 'services'
 }
 
 const systemRoute = createRoute({

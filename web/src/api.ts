@@ -25,7 +25,21 @@ export type AdminOverview = { requests?: number | null; failures?: number | null
 export type ActivityBucket = { bucket?: string; timestamp?: string; requests?: number | null; failures?: number | null; tokens?: number | null; input_tokens?: number | null; output_tokens?: number | null }
 export type TaskResult = { id: string; profile: string; status: string; input?: unknown; result?: unknown; error?: unknown }
 export type LoginSession = { id: string; account_id: string; status: string; verification_url?: string | null; user_code?: string | null; output?: string; created_at: string; finished_at?: string | null }
-export type SystemInfo = { services: { name: string; status: 'up' | 'down' | 'unknown'; version?: string; uptime_s?: number; last_check?: string; detail?: string; managed: boolean; actions: string[] }[]; engines: { engine: string; installed: boolean; version?: string; auth_methods: string[]; capabilities: string[] }[]; worker: { online: boolean; last_heartbeat?: string } }
+export type AdminSession = {
+  id: string
+  application_id: string
+  application: string
+  profile: string
+  engine: string
+  account_id?: string | null
+  account?: string | null
+  agent_session_id?: string | null
+  busy_task_id?: string | null
+  delete_requested: boolean
+  created_at: string
+  last_used_at?: string | null
+}
+export type SystemInfo = { config?: Record<string, unknown>; services: { name: string; status: 'up' | 'down' | 'unknown'; version?: string; uptime_s?: number; last_check?: string; detail?: string; managed: boolean; actions: string[] }[]; engines: { engine: string; installed: boolean; version?: string; auth_methods: string[]; capabilities: string[] }[]; worker: { online: boolean; last_heartbeat?: string } }
 export type ApiErrorBody = { type: string; message: string; request_id: string; details?: unknown }
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly type = 'request_failed', readonly requestId?: string, readonly details?: unknown) { super(message); this.name = 'ApiError' }
@@ -59,6 +73,7 @@ export function createApi(token: string, base = '') {
     loginInput: (id: string, text: string) => request<void>(admin(`/logins/${encodeURIComponent(id)}/input`), json('POST', { text })),
     cancelLogin: (id: string) => request<void>(admin(`/logins/${encodeURIComponent(id)}`), json('DELETE')),
     setCredentials: (id: string, api_key: string) => request<{ status: string }>(admin(`/accounts/${encodeURIComponent(id)}/credentials`), json('POST', { api_key })),
+    deleteAccountCredentials: (id: string) => request<void>(admin(`/accounts/${encodeURIComponent(id)}/credentials`), json('DELETE')),
     testAccount: (id: string) => request<{ status: string }>(admin(`/accounts/${encodeURIComponent(id)}/test`), json('POST', {})),
     accountModels: (id: string, signal?: AbortSignal) => request<AccountModels>(admin(`/accounts/${encodeURIComponent(id)}/models`), { signal }),
     refreshAccountModels: (id: string) => request<void>(admin(`/accounts/${encodeURIComponent(id)}/models/refresh`), json('POST', {})),
@@ -84,6 +99,8 @@ export function createApi(token: string, base = '') {
     usage: (query = '', signal?: AbortSignal) => request<Usage>(admin(`/usage${query}`), { signal }),
     requests: (query = '', signal?: AbortSignal) => request<{ data: RequestRow[]; limit: number; offset: number }>(admin(`/requests${query}`), { signal }),
     system: (signal?: AbortSignal) => request<SystemInfo>(admin('/system'), { signal }),
+    adminSessions: (query = '', signal?: AbortSignal) => request<{ data: AdminSession[]; limit: number; offset: number }>(admin(`/sessions${query}`), { signal }),
+    deleteAdminSession: (id: string) => request<{ status: string }>(admin(`/sessions/${encodeURIComponent(id)}`), json('DELETE')),
     overview: (query = '', signal?: AbortSignal) => request<AdminOverview>(admin(`/overview${query}`), { signal }),
     activitySeries: (query = '', signal?: AbortSignal) => request<{ data?: ActivityBucket[]; buckets?: ActivityBucket[] } | ActivityBucket[]>(admin(`/activity/series${query}`), { signal }),
     tasks: (query = '', signal?: AbortSignal) => request<{ data?: AdminTask[]; tasks?: AdminTask[]; limit?: number; offset?: number } | AdminTask[]>(admin(`/tasks${query}`), { signal }),
