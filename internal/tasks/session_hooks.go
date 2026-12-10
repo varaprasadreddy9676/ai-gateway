@@ -98,14 +98,14 @@ func (w *Worker) sessionRun(ctx context.Context, req runner.Request, sessionID, 
 		return runner.Result{}, err
 	}
 	if err := w.withAccountLock(ctx, accountVolume, func() error {
-		return w.copyCredentials(ctx, accountVolume, workVolume, req.Engine)
+		return w.copyCredentials(ctx, accountVolume, workVolume, req.Engine, req.Custom.StatePaths)
 	}); err != nil {
 		return runner.Result{}, err
 	}
 	req.StateVolume = workVolume
 	result, runErr := w.runner.Run(ctx, req, emit)
 	if err := w.withAccountLock(context.Background(), accountVolume, func() error {
-		return w.copyCredentials(context.Background(), workVolume, accountVolume, req.Engine)
+		return w.copyCredentials(context.Background(), workVolume, accountVolume, req.Engine, req.Custom.StatePaths)
 	}); err != nil && runErr == nil {
 		runErr = err
 	}
@@ -152,8 +152,8 @@ func (w *Worker) prepareSessionVolume(ctx context.Context, name string) error {
 	return err
 }
 
-func (w *Worker) copyCredentials(ctx context.Context, from, to, engine string) error {
-	cmdText := credentialCopyScript(engine)
+func (w *Worker) copyCredentials(ctx context.Context, from, to, engine string, statePaths []string) error {
+	cmdText := credentialCopyScript(engine, statePaths)
 	cmd := []string{"sh", "-c", cmdText, "sh", "/src", "/dst"}
 	image := w.runner.Image
 	config := &containertypes.Config{Image: image, Cmd: cmd, User: "1000:1000"}
@@ -181,7 +181,16 @@ func (w *Worker) copyCredentials(ctx context.Context, from, to, engine string) e
 	return err
 }
 
-func credentialCopyScript(engine string) string {
+func credentialCopyScript(engine string, statePaths []string) string {
+	if engine == "custom" {
+		var b strings.Builder
+		b.WriteString(`src=$1; dst=$2; no_links() { p=$1; root=$2; while [ "$p" != "$root" ]; do [ ! -L "$p" ] || return 1; p=$(dirname "$p"); done; [ ! -L "$root" ]; }; `)
+		for _, p := range statePaths {
+			quoted := "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+			b.WriteString(`f=` + quoted + `; if no_links "$src/$f" "$src" && [ -f "$src/$f" ] && [ ! -L "$src/$f" ] && no_links "$dst/$f" "$dst"; then mkdir -p "$dst/$(dirname "$f")" && no_links "$dst/$f" "$dst" && { [ ! -e "$dst/$f" ] || [ -f "$dst/$f" ]; } && cp -P "$src/$f" "$dst/$f"; fi; `)
+		}
+		return b.String()
+	}
 	files := "auth.json"
 	if engine == "claude_code" {
 		files = ".credentials.json"

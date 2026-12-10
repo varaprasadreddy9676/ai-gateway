@@ -15,7 +15,7 @@ authenticated like the other `/admin/v1` routes.
 | `from` | RFC3339, inclusive. Default: 7 days ago |
 | `to` | RFC3339, exclusive. Default: now |
 | `application` | Application ID |
-| `engine` | `codex`, `claude_code`, `agy`, `openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible` |
+| `engine` | `codex`, `claude_code`, `agy`, `custom`, `openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible` |
 
 **Response**:
 
@@ -168,6 +168,21 @@ The task timeline now receives three additional SSE/event types. In `web/src/pag
 Each payload is already capped at 4 KiB with a `(truncated)` suffix — render it as-is, don't assume
 the full command output. Optionally group `tool_call`/`tool_result` sharing an `id` into one
 expandable step. Keep the existing fallback for unknown event types.
+
+## Fourth handoff: custom CLI engine
+
+The backend now accepts accounts with `engine: "custom"`; the full config schema is in
+[docs/CUSTOM-ENGINES.md](CUSTOM-ENGINES.md). Console work:
+
+1. Add `custom` to the engine choices in `ConnectAccountSheet` (account creation). Auth choices
+   are `none` and `api_key`.
+2. In the account config JSON editor, show a template/help for `command`, `input`, `output`,
+   `text_path`, `session_id_path`, `resume_command`, `env`, `api_key_env`, `network` and
+   `state_paths`; link to the doc. The existing JSON editor already stores arbitrary config.
+3. Add `custom` to the profile target engine selector; the model field is a free-form label.
+4. Add a `custom` label to `engineLabel` (e.g. "Custom CLI") and an icon if convenient.
+
+No new API endpoints are needed.
 
 ## Notes
 

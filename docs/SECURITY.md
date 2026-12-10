@@ -51,6 +51,16 @@ task directory; a crashed worker can leave it under `GW_RUNNER_TMP_DIR` until cl
 copy mode over writable mounts for any application you do not fully trust. The rest of the
 container remains read-only, capability-free and non-root.
 
+## Custom CLI agents
+
+The `custom` engine runs an admin-supplied argv array inside the same task container as the
+built-in agents. The command is never passed through a shell, so untrusted task text cannot inject
+commands; the operator who can edit accounts can still run any binary available in the runner image
+and should be treated as trusted. The container (read-only root, no capabilities, mounted workspace)
+remains the boundary. `network` is `none` by default; `api_key` accounts get the agent network and
+the key is injected only into the configured `api_key_env`. `state_paths` copies only the named
+files, rejecting absolute paths, `..`, and symlinks. See [CUSTOM-ENGINES.md](CUSTOM-ENGINES.md).
+
 ## Agent execution policy
 
 A profile may carry a `policy` (`sandbox`, `allowed_tools`) that is forwarded to the CLI agent.

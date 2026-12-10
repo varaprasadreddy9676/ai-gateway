@@ -77,7 +77,7 @@ func Save(ctx context.Context, s *store.Store, p store.Profile, create bool) err
 
 func validEngine(v string) bool {
 	switch v {
-	case "codex", "claude_code", "agy", "openai", "anthropic", "gemini", "ollama", "openai_compatible":
+	case "codex", "claude_code", "agy", "custom", "openai", "anthropic", "gemini", "ollama", "openai_compatible":
 		return true
 	default:
 		return false

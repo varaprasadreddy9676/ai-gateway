@@ -180,7 +180,7 @@ curl -fsS -X DELETE http://localhost:8080/v1/files/"${FILE_ID}" \
 
 ## Models (Chat & Embeddings)
 
-Model requests use OpenAI-compatible endpoints where `model` is a **gateway profile name**. Model engines (`openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible`) run through the optional Bifrost sidecar (`GW_BIFROST_URL`); CLI agent engines (`codex`, `claude_code`, `agy`) run through the task queue.
+Model requests use OpenAI-compatible endpoints where `model` is a **gateway profile name**. Model engines (`openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible`) run through the optional Bifrost sidecar (`GW_BIFROST_URL`); CLI agent engines (`codex`, `claude_code`, `agy`, `custom`) run through the task queue. Configure a custom CLI with [CUSTOM-ENGINES.md](CUSTOM-ENGINES.md).
 
 ### `POST /v1/chat/completions`
 
@@ -236,7 +236,7 @@ curl -fsS -X POST http://localhost:8080/v1/embeddings \
 
 ## Account Sign-In
 
-Accounts authenticate using one of three methods: `subscription` (`codex`, `claude_code`, `agy`), `api_key` (any engine except local keyless endpoints), or `none` (local `ollama` and `openai_compatible` endpoints).
+Accounts authenticate using one of three methods: `subscription` (`codex`, `claude_code`, `agy`), `api_key` (any engine except local keyless endpoints; for `custom` this requires `config.api_key_env`), or `none` (local `ollama`/`openai_compatible` endpoints, or a `custom` CLI that authenticates another way).
 
 ### Interactive subscription login (`codex`, `claude_code`)
 
@@ -286,7 +286,7 @@ All `/admin/v1/*` endpoints require the admin Bearer token.
 | `DELETE` | `/admin/v1/accounts/{id}` | Delete an account (`409 account_in_use` if referenced) | `204 No Content` |
 | `GET` | `/admin/v1/accounts/{id}/details` | Account record, assigned apps, last 20 requests, active tasks, expiry, last check, engine version | `200 OK` |
 
-Supported `engine` values: `codex`, `claude_code`, `agy`, `openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible`.
+Supported `engine` values: `codex`, `claude_code`, `agy`, `custom`, `openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible`.
 Local `ollama` and `openai_compatible` accounts require `config.base_url` (valid `http://` or `https://` URL).
 
 ### Applications & Keys
@@ -369,7 +369,7 @@ The policy is validated on save (unknown fields are rejected) and forwarded to t
  "targets":[{"engine":"codex","model":"gpt-5-codex"}]}
 ```
 
-Each profile target can set `effort`, `speed` (`standard` or `fast`), and `allow_custom_model` (Claude Code only). When a catalog exists for an engine, profiles are checked against its models, supported efforts, and speed tiers. Successful sign-in triggers a catalog refresh; catalogs are also refreshed daily and on request. Failed refreshes preserve the last successful catalog and expose the error through the account models endpoint.
+Each profile target can set `effort`, `speed` (`standard` or `fast`), and `allow_custom_model` (Claude Code only). A target with `engine: "custom"` accepts any non-empty model label; see [CUSTOM-ENGINES.md](CUSTOM-ENGINES.md). When a catalog exists for an engine, profiles are checked against its models, supported efforts, and speed tiers. Successful sign-in triggers a catalog refresh; catalogs are also refreshed daily and on request. Failed refreshes preserve the last successful catalog and expose the error through the account models endpoint.
 
 ### Usage, Requests, Tasks, Activity & Overview
 

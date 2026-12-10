@@ -8,7 +8,7 @@ import time
 name=os.path.basename(sys.argv[0])
 args=sys.argv[1:]
 prompt=" ".join(args)
-if name == "codex":
+if name in ("codex", "custom"):
     try: prompt += " " + sys.stdin.read()
     except Exception: pass
 if "READ_FILE" in prompt:
@@ -83,6 +83,15 @@ if name == "codex":
         print(json.dumps({"type":"item.completed","item":{"id":"reason-1","type":"reasoning","text":"tool reasoning"}}))
     print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":answer}}))
     print(json.dumps({"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":2}}))
+elif name == "custom":
+    session = "custom-session"
+    if "--resume" in args and args.index("--resume") + 1 < len(args):
+        session = args[args.index("--resume") + 1]
+    text = "CUSTOM ANSWER: " + prompt.replace("--json", "").strip()
+    if "--json" in args:
+        print(json.dumps({"result": {"text": text, "session_id": session}, "usage": {"input_tokens": 4, "output_tokens": 5}}))
+    else:
+        print(text)
 elif name == "claude":
     print(json.dumps({"type":"system","subtype":"init","session_id":"fake-session"}))
     if "TOOL_EVENT" in prompt:

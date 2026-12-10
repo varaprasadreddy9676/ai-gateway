@@ -1,0 +1,105 @@
+package engines
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestParseCustomConfig(t *testing.T) {
+	cfg, err := ParseCustomConfig(map[string]any{"command": []any{"myagent", "--json"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Input != "stdin" || cfg.Output != "text" || cfg.TextPath != "text" {
+		t.Fatalf("defaults = %+v", cfg)
+	}
+	if _, err := ParseCustomConfig(nil); err == nil {
+		t.Fatal("missing command accepted")
+	}
+	bad := []map[string]any{
+		{"command": []any{}},
+		{"command": []any{"x"}, "input": "socket"},
+		{"command": []any{"x"}, "output": "yaml"},
+		{"command": []any{"x"}, "state_paths": []any{"../secret"}},
+		{"command": []any{"x"}, "state_paths": []any{"/etc/passwd"}},
+		{"command": []any{"x"}, "resume_command": []any{"x"}, "session_id_path": "id"},
+		{"command": []any{"x"}, "api_key_env": "not a name"},
+		{"command": []any{"x"}, "network": "host"},
+	}
+	for _, raw := range bad {
+		if _, err := ParseCustomConfig(raw); err == nil {
+			t.Fatalf("accepted invalid config %v", raw)
+		}
+	}
+}
+
+func TestCustomCommandSubstitution(t *testing.T) {
+	custom := CustomConfig{Command: []string{"agent", "--model", "{model}", "--effort={effort}", "--state", "{state}"}}
+	spec := Spec{Model: "m1", Effort: "high", Custom: custom}
+	got := strings.Join((Custom{}).Command(spec), " ")
+	if got != "agent --model m1 --effort=high --state /state" {
+		t.Fatalf("command = %q", got)
+	}
+	custom.Input = "arg"
+	spec.Custom = custom
+	spec.Instructions = "do the thing"
+	got = strings.Join((Custom{}).Command(spec), " ")
+	if !strings.HasSuffix(got, " do the thing") {
+		t.Fatalf("arg input not appended: %q", got)
+	}
+	resume := Custom{Config: CustomConfig{ResumeCommand: []string{"agent", "resume", "{session_id}"}}}
+	if got := strings.Join(resume.Resume(spec, "s1"), " "); got != "agent resume s1" {
+		t.Fatalf("resume = %q", got)
+	}
+	env := (Custom{Config: CustomConfig{Env: map[string]string{"AGENT_HOME": "{state}", "HOME": "/custom"}}}).Env(spec, Account{StateVolume: "/state"})
+	if env["AGENT_HOME"] != "/state" || env["HOME"] != "/custom" {
+		t.Fatalf("env = %v", env)
+	}
+}
+
+func TestCustomParseShapes(t *testing.T) {
+	var messages []string
+	text, err := (Custom{}).Parse([]byte("hello\n"), func(e Event) {
+		if e.Type == "message" {
+			messages = append(messages, e.Data.(string))
+		}
+	})
+	if err != nil || text.Text != "hello" || len(messages) != 1 {
+		t.Fatalf("text result=%+v err=%v messages=%v", text, err, messages)
+	}
+
+	cfg := CustomConfig{Output: "json", TextPath: "result.text", SessionIDPath: "result.session_id", UsageInputPath: "usage.input_tokens", UsageOutputPath: "usage.output_tokens"}
+	got, err := (Custom{Config: cfg}).Parse([]byte(`{"result":{"text":"done","session_id":"s1"},"usage":{"input_tokens":7,"output_tokens":8}}`), nil)
+	if err != nil || got.Text != "done" || got.SessionID != "s1" || got.InputTokens != 7 || got.OutputTokens != 8 {
+		t.Fatalf("json result=%+v err=%v", got, err)
+	}
+
+	jsonl := CustomConfig{Output: "jsonl", TextPath: "message", SessionIDPath: "session"}
+	got, err = (Custom{Config: jsonl}).Parse([]byte("{\"message\":\"one\"}\n{\"message\":\"two\",\"session\":\"s2\"}\n"), nil)
+	if err != nil || got.Text != "two" || got.SessionID != "s2" {
+		t.Fatalf("jsonl result=%+v err=%v", got, err)
+	}
+	if _, err := (Custom{Config: CustomConfig{Output: "json"}}).Parse([]byte("not json"), nil); err == nil {
+		t.Fatal("invalid JSON accepted")
+	}
+	if _, err := (Custom{}).Parse(nil, nil); err == nil {
+		t.Fatal("empty output accepted")
+	}
+}
+
+func TestCustomExitFailure(t *testing.T) {
+	cfg := CustomConfig{AuthExitCodes: []int{3}, RateLimitExitCodes: []int{4}}
+	if kind := KindOf(CustomExitFailure(cfg, 3, "no")); kind != FailureAuth {
+		t.Fatalf("3 => %s", kind)
+	}
+	if kind := KindOf(CustomExitFailure(cfg, 4, "slow")); kind != FailureRateLimited {
+		t.Fatalf("4 => %s", kind)
+	}
+	if kind := KindOf(CustomExitFailure(cfg, 9, "boom")); kind != FailureEngine {
+		t.Fatalf("9 => %s", kind)
+	}
+	if !reflect.DeepEqual(cfg.AuthExitCodes, []int{3}) {
+		t.Fatal("config mutated")
+	}
+}

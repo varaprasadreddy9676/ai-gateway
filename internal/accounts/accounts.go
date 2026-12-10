@@ -22,7 +22,7 @@ type Input struct {
 
 func ValidEngine(v string) bool {
 	switch v {
-	case "codex", "claude_code", "agy", "openai", "anthropic", "gemini", "ollama", "openai_compatible":
+	case "codex", "claude_code", "agy", "custom", "openai", "anthropic", "gemini", "ollama", "openai_compatible":
 		return true
 	default:
 		return false
@@ -53,6 +53,20 @@ func Validate(in Input) (store.Account, error) {
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 				return store.Account{}, ErrInvalid
 			}
+		}
+	} else if in.Engine == "custom" {
+		if in.AuthMethod != "none" && in.AuthMethod != "api_key" {
+			return store.Account{}, ErrInvalid
+		}
+		cfg, err := engines.ParseCustomConfig(in.Config)
+		if err != nil {
+			return store.Account{}, ErrInvalid
+		}
+		if cfg.APIKeyEnv != "" && in.AuthMethod != "api_key" {
+			return store.Account{}, ErrInvalid
+		}
+		if in.AuthMethod == "api_key" && cfg.APIKeyEnv == "" {
+			return store.Account{}, ErrInvalid
 		}
 	} else if in.AuthMethod != "subscription" && in.AuthMethod != "api_key" {
 		return store.Account{}, ErrInvalid

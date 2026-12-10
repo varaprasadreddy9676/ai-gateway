@@ -648,6 +648,9 @@ func (w *Worker) checkAccount(ctx context.Context, id string) error {
 		}
 		return w.Service.Store.UpdateAccountHealth(ctx, id, h, d, nil)
 	}
+	if eng == "custom" {
+		return w.Service.Store.UpdateAccountHealth(ctx, id, "up", "configured (custom CLI)", nil)
+	}
 	cmd, env, dest := healthCommand(eng)
 	ok, detail, expires := w.runOne(ctx, volume, cmd, env, dest, "none")
 	health := "down"

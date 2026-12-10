@@ -16,6 +16,7 @@ type Spec struct {
 	OutputSchema string
 	Instructions string
 	Policy       Policy
+	Custom       CustomConfig
 }
 
 // Policy is an optional execution policy for CLI agents. Sandbox applies to Codex; AllowedTools
@@ -47,6 +48,7 @@ type Adapter interface {
 type Codex struct{}
 type ClaudeCode struct{}
 type Agy struct{}
+type Custom struct{ Config CustomConfig }
 
 // IsModel reports whether an engine is served by the model gateway (Bifrost, including
 // OpenAI-compatible endpoints) rather than by a CLI container.

@@ -327,8 +327,8 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			break
 		}
 		var volume, authMethod string
-		var configRaw []byte
-		if err = w.db.QueryRow(ctx, "SELECT state_volume,config,auth_method FROM accounts WHERE id=$1", accountID).Scan(&volume, &configRaw, &authMethod); err != nil {
+		var configRaw, secretEnc []byte
+		if err = w.db.QueryRow(ctx, "SELECT state_volume,config,auth_method,secret_enc FROM accounts WHERE id=$1", accountID).Scan(&volume, &configRaw, &authMethod, &secretEnc); err != nil {
 			finalErr = err
 			break
 		}
@@ -342,13 +342,42 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		cpus := int64From(config["nano_cpus"], 2_000_000_000)
 		fakeAuthEnabled, configured := config["fakecli_auth_failure"].(bool)
 		fakeAuthDisabled := configured && !fakeAuthEnabled
+		var custom engines.CustomConfig
+		if engine == "custom" {
+			custom, err = engines.ParseCustomConfig(config)
+			if err != nil {
+				finalErr = &engines.Failure{Engine: "custom", Kind: engines.FailureInvalidRequest, Message: "custom account configuration is invalid"}
+				break
+			}
+		}
+		var apiKey string
+		if engine == "custom" && authMethod == "api_key" && custom.APIKeyEnv != "" {
+			if len(secretEnc) == 0 {
+				finalErr = &engines.Failure{Engine: "custom", Kind: engines.FailureAuth, Message: "API key is not configured"}
+				break
+			}
+			key, keyErr := secrets.LoadKey()
+			if keyErr != nil {
+				finalErr = &engines.Failure{Engine: "custom", Kind: engines.FailureAuth, Message: "API key could not be decrypted"}
+				break
+			}
+			plain, decryptErr := secrets.Decrypt(key, accountID, secretEnc)
+			if decryptErr != nil {
+				finalErr = &engines.Failure{Engine: "custom", Kind: engines.FailureAuth, Message: "API key could not be decrypted"}
+				break
+			}
+			apiKey = string(plain)
+		}
 		network := "none"
-		if authMethod == "subscription" {
-			// Sign-in accounts talk to their vendor directly, so they need a network with internet access.
+		if authMethod == "subscription" || authMethod == "api_key" {
+			// CLI agents talk to their vendor directly, so they need a network with internet access.
+			network = envOr("GW_AGENT_NETWORK", "gw-agents")
+		}
+		if engine == "custom" && custom.NetworkMode() == "agent" {
 			network = envOr("GW_AGENT_NETWORK", "gw-agents")
 		}
 		policy, _ := profiles.ParsePolicy(w.profilePolicy(ctx, profile))
-		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
+		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Custom: custom, APIKey: apiKey, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
 			fs, storeErr := w.fileStore()
 			if storeErr != nil {
 				return storeErr
@@ -590,6 +619,8 @@ func engineConfigDir(engine string) string {
 		return "/home/agent/.codex"
 	case "claude_code":
 		return "/home/agent/.claude"
+	case "custom":
+		return "/state"
 	default:
 		return "/home/agent"
 	}

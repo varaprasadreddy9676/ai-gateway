@@ -28,7 +28,7 @@ func TestCredentialCopySkipsSymlinks(t *testing.T) {
 	if err := os.Symlink(regular, filepath.Join(src, ".credentials.json")); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sh", "-c", credentialCopyScript("codex"), "sh", src, dst)
+	cmd := exec.Command("sh", "-c", credentialCopyScript("codex", nil), "sh", src, dst)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("copy command: %v: %s", err, output)
 	}
@@ -52,7 +52,7 @@ func TestCredentialCopySkipsSymlinks(t *testing.T) {
 	if err := os.Symlink(secret, filepath.Join(keyringDir, "link")); err != nil {
 		t.Fatal(err)
 	}
-	agyCmd := exec.Command("sh", "-c", credentialCopyScript("agy"), "sh", agySrc, agyDst)
+	agyCmd := exec.Command("sh", "-c", credentialCopyScript("agy", nil), "sh", agySrc, agyDst)
 	if output, err := agyCmd.CombinedOutput(); err != nil {
 		t.Fatalf("agy copy command: %v: %s", err, output)
 	}

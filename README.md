@@ -1,6 +1,6 @@
 # ai-gateway (working name)
 
-A self-hosted gateway that lets any application use AI models and CLI agents (Codex, Claude Code, Antigravity) through one API, without knowing which engine, account or provider runs the request.
+A self-hosted gateway that lets any application use AI models and CLI agents (Codex, Claude Code, Antigravity, or a custom CLI) through one API, without knowing which engine, account or provider runs the request.
 
 **Status: alpha.** It runs real tasks end to end and passes its test, reliability and security-review checks, but expect rough edges. See [docs/PLAN.md](docs/PLAN.md).
 

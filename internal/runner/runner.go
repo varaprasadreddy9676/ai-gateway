@@ -39,6 +39,8 @@ type Request struct {
 	WorkspaceWritable          bool
 	WorkspaceCopy              bool
 	Policy                     engines.Policy
+	Custom                     engines.CustomConfig
+	APIKey                     string
 	Files                      []File
 	OutputSchema               json.RawMessage
 	StateVolume                string
@@ -192,11 +194,11 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 			return result, err
 		}
 	}
-	adapter, err := adapterFor(req.Engine)
+	adapter, err := adapterFor(req.Engine, req.Custom)
 	if err != nil {
 		return result, err
 	}
-	spec := engines.Spec{Model: req.Model, Effort: req.Effort, Speed: req.Speed, Instructions: req.Instructions, Policy: req.Policy}
+	spec := engines.Spec{Model: req.Model, Effort: req.Effort, Speed: req.Speed, Instructions: req.Instructions, Policy: req.Policy, Custom: req.Custom}
 	if len(req.OutputSchema) > 0 {
 		schemaPath := filepath.Join(filesDir, ".gw-output-schema.json")
 		if err = os.WriteFile(schemaPath, req.OutputSchema, 0644); err != nil {
@@ -212,12 +214,15 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	if req.FakeCLIAuthFailureDisabled {
 		env = append(env, "FAKECLI_AUTH_FAILURE=0")
 	}
+	if req.APIKey != "" && req.Custom.APIKeyEnv != "" {
+		env = append(env, req.Custom.APIKeyEnv+"="+req.APIKey)
+	}
 	args := adapter.Command(spec)
 	if req.ResumeSessionID != "" {
 		args = adapter.Resume(spec, req.ResumeSessionID)
 	}
 	containerConfig := &containertypes.Config{Image: r.Image, Cmd: args, Env: env, WorkingDir: "/workspace", User: "1000:1000", Labels: map[string]string{"gw.task": req.TaskID, "gw.attempt": fmt.Sprint(req.Attempt), "gw.instance": r.Instance}}
-	if req.Engine == "codex" {
+	if usesStdin(req) {
 		containerConfig.OpenStdin = true
 		containerConfig.StdinOnce = true
 	}
@@ -248,7 +253,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		defer cancel()
 		_ = r.Docker.ContainerRemove(rmCtx, created.ID, containertypes.RemoveOptions{Force: true, RemoveVolumes: false})
 	}()
-	attach, err := r.Docker.ContainerAttach(runCtx, created.ID, containertypes.AttachOptions{Stream: true, Stdout: true, Stderr: true, Stdin: req.Engine == "codex"})
+	attach, err := r.Docker.ContainerAttach(runCtx, created.ID, containertypes.AttachOptions{Stream: true, Stdout: true, Stderr: true, Stdin: usesStdin(req)})
 	if err != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			return result, ErrTimeout
@@ -262,7 +267,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		}
 		return result, fmt.Errorf("start runner container: %w", err)
 	}
-	if req.Engine == "codex" {
+	if usesStdin(req) {
 		_, _ = io.WriteString(attach.Conn, req.Instructions)
 		_, _ = io.WriteString(attach.Conn, "\n")
 		_ = attach.CloseWrite()
@@ -281,7 +286,11 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 			waitErr = errors.New(status.Error.Message)
 		}
 		if status.StatusCode != 0 {
-			waitErr = engines.NewFailure(req.Engine, fmt.Sprintf("CLI exited %d: %s", status.StatusCode, stderr.String()))
+			if req.Engine == "custom" {
+				waitErr = engines.CustomExitFailure(req.Custom, int(status.StatusCode), stderr.String())
+			} else {
+				waitErr = engines.NewFailure(req.Engine, fmt.Sprintf("CLI exited %d: %s", status.StatusCode, stderr.String()))
+			}
 		}
 	case <-runCtx.Done():
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -450,7 +459,7 @@ func (w *eventStreamWriter) flushEvent() {
 
 var ErrTimeout = errors.New("runner timed out")
 
-func adapterFor(engine string) (engines.Adapter, error) {
+func adapterFor(engine string, custom engines.CustomConfig) (engines.Adapter, error) {
 	switch engine {
 	case "codex":
 		return engines.Codex{}, nil
@@ -458,9 +467,18 @@ func adapterFor(engine string) (engines.Adapter, error) {
 		return engines.ClaudeCode{}, nil
 	case "agy":
 		return engines.Agy{}, nil
+	case "custom":
+		return engines.Custom{Config: custom}, nil
 	default:
 		return nil, fmt.Errorf("unsupported engine %q", engine)
 	}
+}
+
+func usesStdin(req Request) bool {
+	if req.Engine == "custom" {
+		return req.Custom.Input == "stdin"
+	}
+	return req.Engine == "codex"
 }
 func engineHome(engine string) (string, []string) {
 	switch engine {
@@ -468,6 +486,8 @@ func engineHome(engine string) (string, []string) {
 		return "/home/agent/.codex", []string{"HOME=/home/agent"}
 	case "claude_code":
 		return "/home/agent/.claude", []string{"HOME=/home/agent"}
+	case "custom":
+		return "/state", []string{"HOME=/state"}
 	default:
 		return "/home/agent", []string{"HOME=/home/agent"}
 	}
