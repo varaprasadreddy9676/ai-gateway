@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/api"
+	filedata "github.com/varaprasadreddy9676/ai-gateway/internal/files"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/sessions"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
@@ -586,6 +587,7 @@ func TestTaskSyncWait(t *testing.T) {
 }
 
 func TestTaskOutputSchemaAndInlineFiles(t *testing.T) {
+	t.Setenv("GW_FILES_DIR", t.TempDir())
 	s := seed(t, 20)
 	startWorker(t)
 	body, _ := json.Marshal(map[string]any{
@@ -620,6 +622,92 @@ func TestTaskOutputSchemaAndInlineFiles(t *testing.T) {
 	files, ok := result["files"].([]any)
 	if !ok || len(files) != 1 || files[0].(map[string]any)["name"] != "generated.txt" {
 		t.Fatalf("artifact list missing: %#v", result)
+	}
+}
+
+func TestTaskWithUploadedFileIDs(t *testing.T) {
+	t.Setenv("GW_FILES_DIR", t.TempDir())
+	s := seed(t, 20)
+	fs, err := filedata.New(testDB, filedata.Config{Dir: os.Getenv("GW_FILES_DIR")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploaded, err := fs.Save(context.Background(), s.app, "", "input", "notes.txt", "text/plain", strings.NewReader("uploaded fixture content"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startWorker(t)
+	body, _ := json.Marshal(map[string]any{"profile": s.profile, "input": map[string]any{"instructions": "READ_FILE notes.txt", "file_ids": []string{uploaded.ID}}})
+	req := httptest.NewRequest(http.MethodPost, "/v1/tasks?wait=10", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "FILE_CONTENT=uploaded fixture content") {
+		t.Fatalf("uploaded input was not readable, status=%d body=%s", res.Code, res.Body.String())
+	}
+}
+
+func TestTaskFileIDFromOtherAppRejected(t *testing.T) {
+	t.Setenv("GW_FILES_DIR", t.TempDir())
+	s := seed(t, 20)
+	otherApp := "other-app-" + fmt.Sprint(time.Now().UnixNano())
+	if _, err := testDB.Exec(context.Background(), `INSERT INTO applications(id,name) VALUES($1,$1)`, otherApp); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := filedata.New(testDB, filedata.Config{Dir: os.Getenv("GW_FILES_DIR")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploaded, err := fs.Save(context.Background(), otherApp, "", "input", "private.txt", "text/plain", strings.NewReader("private"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"profile": s.profile, "input": map[string]any{"instructions": "read", "file_ids": []string{uploaded.ID}}})
+	req := httptest.NewRequest(http.MethodPost, "/v1/tasks", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "invalid_file") || !strings.Contains(res.Body.String(), uploaded.ID) {
+		t.Fatalf("foreign file ID was not rejected: status=%d body=%s", res.Code, res.Body.String())
+	}
+}
+
+func TestTaskArtifactsListedAndDownloadable(t *testing.T) {
+	t.Setenv("GW_FILES_DIR", t.TempDir())
+	s := seed(t, 20)
+	startWorker(t)
+	status, response := submit(t, s, "WRITE_OUT", "", 10)
+	if status != http.StatusOK {
+		t.Fatalf("task status=%d response=%v", status, response)
+	}
+	id := taskID(t, response)
+	server := httptest.NewServer(appServer)
+	defer server.Close()
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/v1/tasks/"+id+"/artifacts", nil)
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var artifacts []filedata.Metadata
+	if err = json.NewDecoder(res.Body).Decode(&artifacts); err != nil {
+		res.Body.Close()
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || len(artifacts) != 1 || artifacts[0].Kind != "artifact" {
+		t.Fatalf("artifact list status=%d artifacts=%+v", res.StatusCode, artifacts)
+	}
+	req, _ = http.NewRequest(http.MethodGet, server.URL+"/v1/files/"+artifacts[0].ID+"/content", nil)
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || string(content) != "fake artifact" {
+		t.Fatalf("artifact download status=%d content=%q", res.StatusCode, content)
 	}
 }
 

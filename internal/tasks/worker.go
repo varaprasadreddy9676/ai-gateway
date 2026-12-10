@@ -20,6 +20,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivermigrate"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
+	filedata "github.com/varaprasadreddy9676/ai-gateway/internal/files"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 )
@@ -40,13 +41,23 @@ func (w *riverWorker) Work(ctx context.Context, job *river.Job[Args]) error {
 }
 
 type Worker struct {
-	db     *pgxpool.Pool
-	runner *runner.Runner
-	active sync.Map
-	client *river.Client[pgx.Tx]
+	db        *pgxpool.Pool
+	runner    *runner.Runner
+	files     *filedata.Store
+	filesOnce sync.Once
+	filesErr  error
+	active    sync.Map
+	client    *river.Client[pgx.Tx]
 }
 
 func NewWorker(db *pgxpool.Pool, r *runner.Runner) *Worker { return &Worker{db: db, runner: r} }
+
+func (w *Worker) fileStore() (*filedata.Store, error) {
+	w.filesOnce.Do(func() {
+		w.files, w.filesErr = filedata.New(w.db, filedata.Config{Dir: envOr("GW_FILES_DIR", "/data/files")})
+	})
+	return w.files, w.filesErr
+}
 
 func NewProducer(db *pgxpool.Pool) (*river.Client[pgx.Tx], error) {
 	return river.NewClient(riverpgxv5.New(db), &river.Config{})
@@ -143,6 +154,7 @@ func MigrateRiver(ctx context.Context, db *pgxpool.Pool) error {
 type taskInput struct {
 	Instructions string        `json:"instructions"`
 	Files        []runner.File `json:"files"`
+	FileIDs      []string      `json:"file_ids"`
 }
 type attemptInfo struct {
 	AccountID string `json:"account_id"`
@@ -155,16 +167,39 @@ func (w *Worker) execute(parent context.Context, id string) error {
 	var attempt int
 	var app, profile string
 	var inputRaw, schemaRaw []byte
+	var fileIDs []string
 	var input taskInput
 	var schema json.RawMessage
 	var timeout int
 	var previousAttempt int
-	err := w.db.QueryRow(parent, `SELECT application_id,profile,input,COALESCE(output_schema,'null'::jsonb),attempt FROM tasks WHERE id=$1`, id).Scan(&app, &profile, &inputRaw, &schemaRaw, &previousAttempt)
+	err := w.db.QueryRow(parent, `SELECT application_id,profile,input,COALESCE(output_schema,'null'::jsonb),attempt,file_ids FROM tasks WHERE id=$1`, id).Scan(&app, &profile, &inputRaw, &schemaRaw, &previousAttempt, &fileIDs)
 	if err != nil {
 		return err
 	}
 	if err = json.Unmarshal(inputRaw, &input); err != nil {
 		return err
+	}
+	if len(fileIDs) > 0 {
+		var fs *filedata.Store
+		fs, err = w.fileStore()
+		if err != nil {
+			return err
+		}
+		paths, resolveErr := fs.Resolve(parent, app, fileIDs)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		for i, fileID := range fileIDs {
+			m, _, getErr := fs.Get(parent, app, fileID)
+			if getErr != nil {
+				return getErr
+			}
+			name := filedata.SafeName(m.Name)
+			if name == "" {
+				name = "file"
+			}
+			input.Files = append(input.Files, runner.File{Name: name, Path: paths[i]})
+		}
 	}
 	if string(schemaRaw) != "null" {
 		schema = schemaRaw
@@ -262,7 +297,14 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			// Sign-in accounts talk to their vendor directly, so they need a network with internet access.
 			network = envOr("GW_AGENT_NETWORK", "gw-agents")
 		}
-		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Instructions: input.Instructions, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled}, func(e engines.Event) { _ = w.event(ctx, id, attempt, e.Type, e.Data) }) // sessions:
+		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Instructions: input.Instructions, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string) error {
+			fs, storeErr := w.fileStore()
+			if storeErr != nil {
+				return storeErr
+			}
+			_, saveErr := fs.SaveArtifacts(ctx, app, id, dir)
+			return saveErr
+		}}, func(e engines.Event) { _ = w.event(ctx, id, attempt, e.Type, e.Data) }) // sessions:
 		if ctx.Err() != nil {
 			break
 		}

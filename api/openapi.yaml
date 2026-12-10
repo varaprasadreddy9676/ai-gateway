@@ -388,6 +388,13 @@ components:
             - "null"
           items:
             $ref: '#/components/schemas/InlineFile'
+        file_ids:
+          type:
+            - array
+            - "null"
+          items:
+            type: string
+          description: IDs returned by `POST /v1/files`; each must belong to the calling application and refer to an input file.
 
     SubmitTaskRequest:
       type: object
@@ -2137,6 +2144,35 @@ paths:
         '404':
           $ref: '#/components/responses/ErrorResponse'
 
+  /v1/tasks/{id}/artifacts:
+    get:
+      tags:
+        - Public - Tasks
+      summary: List task artifacts
+      description: Lists files written under `/out` by a task owned by the calling application.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskID'
+      responses:
+        '200':
+          description: Artifacts created by the task.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FileMetadata'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
   /v1/tasks/{id}/events:
     get:
       tags:
@@ -2864,9 +2900,19 @@ paths:
         content:
           application/json:
             schema:
-              type: array
-              items:
-                type: string
+              oneOf:
+                - type: array
+                  items:
+                    type: string
+                - type: object
+                  required:
+                    - account_ids
+                  additionalProperties: false
+                  properties:
+                    account_ids:
+                      type: array
+                      items:
+                        type: string
       responses:
         '200':
           description: Updated allowed account IDs.

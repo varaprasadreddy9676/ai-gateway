@@ -146,8 +146,30 @@ func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 func (s *Server) allowAccounts(w http.ResponseWriter, r *http.Request) {
+	var raw json.RawMessage
+	if !decode(w, r, &raw) {
+		return
+	}
 	var ids []string
-	if !decode(w, r, &ids) {
+	trimmed := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(trimmed, "[") {
+		if err := json.Unmarshal(raw, &ids); err != nil || ids == nil {
+			fail(w, r, 400, "invalid_request", "expected an array of account IDs", nil)
+			return
+		}
+	} else if strings.HasPrefix(trimmed, "{") {
+		var wrapped struct {
+			AccountIDs []string `json:"account_ids"`
+		}
+		dec := json.NewDecoder(strings.NewReader(trimmed))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&wrapped); err != nil || wrapped.AccountIDs == nil {
+			fail(w, r, 400, "invalid_request", "expected an object with account_ids", nil)
+			return
+		}
+		ids = wrapped.AccountIDs
+	} else {
+		fail(w, r, 400, "invalid_request", "expected an array or account_ids object", nil)
 		return
 	}
 	app := chi.URLParam(r, "id")

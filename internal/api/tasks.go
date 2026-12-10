@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
+	filedata "github.com/varaprasadreddy9676/ai-gateway/internal/files"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
 )
 
@@ -21,7 +23,8 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Profile string `json:"profile"`
 		Input   struct {
-			Instructions string `json:"instructions"`
+			Instructions string   `json:"instructions"`
+			FileIDs      []string `json:"file_ids"`
 			Files        []struct {
 				Name string `json:"name"`
 				Text string `json:"text"`
@@ -38,16 +41,60 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	total := 0
+	fileNames := map[string]bool{}
 	for _, f := range in.Input.Files {
 		total += len(f.Text)
 		if f.Name == "" {
 			fail(w, r, 400, "invalid_task", "file name is required", nil)
 			return
 		}
+		name := filepath.Clean(f.Name)
+		if name == "." || filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
+			fail(w, r, 400, "invalid_task", "invalid inline file name", nil)
+			return
+		}
+		fileNames[name] = true
 	}
 	if total > 1<<20 {
 		fail(w, r, 413, "files_too_large", "inline files exceed 1 MB", nil)
 		return
+	}
+	if len(in.Input.FileIDs) > 0 {
+		fs, err := s.fileStore()
+		if err != nil {
+			internalError(w, r)
+			return
+		}
+		var uploadedTotal int64
+		seenIDs := map[string]bool{}
+		for _, fileID := range in.Input.FileIDs {
+			m, _, getErr := fs.Get(r.Context(), appID(r), fileID)
+			if getErr != nil || m.Kind != "input" {
+				fail(w, r, 400, "invalid_file", fmt.Sprintf("invalid file ID %q", fileID), map[string]string{"id": fileID})
+				return
+			}
+			name := filedata.SafeName(m.Name)
+			if name == "" {
+				name = "file"
+			}
+			if fileNames[name] {
+				fail(w, r, 400, "duplicate_file_name", fmt.Sprintf("file name %q is used more than once", name), map[string]string{"name": name})
+				return
+			}
+			fileNames[name] = true
+			if !seenIDs[fileID] {
+				seenIDs[fileID] = true
+				uploadedTotal += m.Size
+			}
+		}
+		if uploadedTotal+int64(total) > fs.MaxTaskInputBytes() {
+			fail(w, r, 413, "files_too_large", "uploaded files exceed the configured combined size limit", nil)
+			return
+		}
+		if _, err = fs.Resolve(r.Context(), appID(r), in.Input.FileIDs); err != nil {
+			fail(w, r, 400, "invalid_file", "uploaded file content is unavailable", nil)
+			return
+		}
 	}
 	wait := 0
 	if v := r.URL.Query().Get("wait"); v != "" {
@@ -105,7 +152,11 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	inserted, e := tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(in.Input), nullableJSON(in.OutputSchema), idem, hash[:])
+	fileIDs := in.Input.FileIDs
+	if fileIDs == nil {
+		fileIDs = []string{}
+	}
+	inserted, e := tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash,file_ids) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8,$9) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(in.Input), nullableJSON(in.OutputSchema), idem, hash[:], fileIDs)
 	if e != nil {
 		fail(w, r, 500, "internal", "task could not be created", nil)
 		return

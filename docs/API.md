@@ -51,6 +51,7 @@ Tasks run instructions against a named routing profile, either asynchronously or
 |---|---|---|---|
 | `POST` | `/v1/tasks` | Submit a task (optional `?wait=0..120` and `Idempotency-Key`) | `202 Accepted` or `200 OK` |
 | `GET` | `/v1/tasks/{id}` | Fetch task status, result, or error | `200 OK` |
+| `GET` | `/v1/tasks/{id}/artifacts` | List files saved from the task's `/out` directory | `200 OK` |
 | `GET` | `/v1/tasks/{id}/events` | Stream Server-Sent Events (`Last-Event-ID` supported) | `200 OK` |
 | `DELETE` | `/v1/tasks/{id}` | Cancel a `queued` or `running` task | `200 OK` |
 
@@ -61,12 +62,13 @@ Tasks run instructions against a named routing profile, either asynchronously or
 | `profile` | `string` | Yes | Must match an existing profile name (`400 invalid_profile`). |
 | `input.instructions` | `string` | Yes | Non-whitespace prompt (`400 invalid_task` if blank). |
 | `input.files` | `array` | No | Inline UTF-8 files `{"name": "path/file.txt", "text": "..."}` mounted read-only under `/workspace`. Total `text` size across all files in a task must not exceed 1 MiB (`413 files_too_large`). |
+| `input.file_ids` | `array` | No | IDs returned by `POST /v1/files`; files must belong to the calling application and be input files. They are mounted read-only under `/workspace`; duplicate workspace names return `400 duplicate_file_name`. |
 | `output_schema` | `any JSON` | No | Written to `/workspace/.gw-output-schema.json` for structured output. |
 | `session_id` | `string` | No | Session ID from `POST /v1/sessions` (must belong to the calling application and match `profile`). |
 
 - **Idempotency:** Passing `Idempotency-Key` scopes deduplication to `(application_id, idempotency_key)`. Reusing the same key with an identical body returns the existing task (`200 OK`, or `202 Accepted` if `?wait=` expires while still active). Reusing the key with a different body returns `409 idempotency_conflict`.
 - **Events (`GET /v1/tasks/{id}/events`):** Streams `queued`, `attempt_started`, `delta`, `message`, `usage`, `attempt_failed`, `requeued`, `result`, `failed`, `timed_out`, and `cancelled` events until the client disconnects.
-- **Note on artifacts:** `result.files` lists `{ "name", "size" }` items written under `/out` in the runner container. Artifact storage helpers exist in `internal/files`, and `TaskArtifacts` exists in `internal/api/files.go`, but no `GET /v1/tasks/{id}/artifacts` route is currently registered.
+- `result.files` lists `{ "name", "size" }` items written under `/out`; `GET /v1/tasks/{id}/artifacts` returns stored artifact metadata, and each artifact can be downloaded through `GET /v1/files/{id}/content`.
 
 ```sh
 curl -fsS -X POST "http://localhost:8080/v1/tasks?wait=60" \
@@ -261,7 +263,7 @@ Local `ollama` and `openai_compatible` accounts require `config.base_url` (valid
 | `GET` | `/admin/v1/applications/{id}/keys` | List active (non-revoked) keys (`id` and `prefix`) | `200 OK` |
 | `DELETE` | `/admin/v1/keys/{id}` | Revoke a key | `204 No Content` |
 | `GET` | `/admin/v1/applications/{id}/accounts` | List allowed account IDs (`{"account_ids": [...]}`) | `200 OK` |
-| `PUT` | `/admin/v1/applications/{id}/accounts` | Replace allowed account IDs (body: `["acct1", ...]`) | `200 OK` |
+| `PUT` | `/admin/v1/applications/{id}/accounts` | Replace allowed account IDs (body: `["acct1", ...]` or `{"account_ids": ["acct1", ...]}`) | `200 OK` |
 
 ### Profiles
 
@@ -318,7 +320,7 @@ Every HTTP response includes an `X-Request-ID` header (32 hex characters). JSON 
 
 Common error statuses and types:
 
-- `400`: `invalid_request` (malformed JSON or unknown fields via `DisallowUnknownFields`), `invalid_task`, `invalid_wait`, `invalid_profile`, `invalid_session`, `invalid_account`, `invalid_application`, `invalid_credentials`, `invalid_accounts`, `invalid_filter`, `invalid_multipart`, `invalid_file`, `missing_files`, `unsupported_capability`.
+- `400`: `invalid_request` (malformed JSON or unknown fields via `DisallowUnknownFields`), `invalid_task`, `invalid_wait`, `invalid_profile`, `invalid_session`, `invalid_account`, `invalid_application`, `invalid_credentials`, `invalid_accounts`, `invalid_filter`, `invalid_multipart`, `invalid_file`, `duplicate_file_name`, `missing_files`, `unsupported_capability`.
 - `401`: `unauthorized`.
 - `404`: `not_found` (missing resource, wrong owning application, or router 404).
 - `405`: `method_not_allowed`.

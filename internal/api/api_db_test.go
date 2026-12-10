@@ -217,6 +217,32 @@ func TestAdminAPIRoundTrip(t *testing.T) {
 		t.Fatalf("profile delete status=%d", status)
 	}
 }
+
+func TestAllowAccountsAcceptsBothShapes(t *testing.T) {
+	ts, admin := testServer(t)
+	status, account := requestJSON(t, http.MethodPost, ts.URL+"/admin/v1/accounts", admin, map[string]any{"name": "allow-shapes-" + randomID(), "engine": "codex", "auth_method": "subscription"})
+	if status != http.StatusCreated {
+		t.Fatalf("account create status=%d body=%v", status, account)
+	}
+	status, app := requestJSON(t, http.MethodPost, ts.URL+"/admin/v1/applications", admin, map[string]any{"name": "allow-shapes-" + randomID()})
+	if status != http.StatusCreated {
+		t.Fatalf("application create status=%d body=%v", status, app)
+	}
+	url := ts.URL + "/admin/v1/applications/" + app["id"].(string) + "/accounts"
+	accountID := account["id"].(string)
+	for _, body := range []any{[]string{accountID}, map[string]any{"account_ids": []string{accountID}}} {
+		status, response := requestJSON(t, http.MethodPut, url, admin, body)
+		ids, ok := response["account_ids"].([]any)
+		if status != http.StatusOK || !ok || len(ids) != 1 || ids[0] != accountID {
+			t.Fatalf("allow accounts body=%v status=%d response=%v", body, status, response)
+		}
+	}
+	status, response := requestJSON(t, http.MethodGet, url, admin, nil)
+	ids, ok := response["account_ids"].([]any)
+	if status != http.StatusOK || !ok || len(ids) != 1 || ids[0] != accountID {
+		t.Fatalf("GET account shape status=%d response=%v", status, response)
+	}
+}
 func TestAppKeyAuth(t *testing.T) {
 	ts, admin := testServer(t)
 	base := ts.URL
