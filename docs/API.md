@@ -299,12 +299,27 @@ Local `ollama` and `openai_compatible` accounts require `config.base_url` (valid
 | `GET` | `/admin/v1/applications/{id}/accounts` | List allowed account IDs (`{"account_ids": [...]}`) | `200 OK` |
 | `PUT` | `/admin/v1/applications/{id}/accounts` | Replace allowed account IDs (body: `["acct1", ...]` or `{"account_ids": ["acct1", ...]}`) | `200 OK` |
 
-Application payloads accept and return `allow_workspaces` (`boolean`, default `false`), `allow_workspace_writes` (`boolean`, default `false`, requires `allow_workspaces`), `max_inflight` (`integer >= 0`, default `0`) and `priority` (`integer 1-4`, default `2`) on create (`POST /admin/v1/applications`) and update (`PUT /admin/v1/applications/{id}`).
+Application payloads accept and return `allow_workspaces` (`boolean`, default `false`), `allow_workspace_writes` (`boolean`, default `false`, requires `allow_workspaces`), `max_inflight` (`integer >= 0`, default `0`), `priority` (`integer 1-4`, default `2`), `budget_usd` (`number >= 0`, default `0` = no budget) and `budget_alert_pct` (`integer 1-100`, default `80`) on create (`POST /admin/v1/applications`) and update (`PUT /admin/v1/applications/{id}`). Omitted fields keep their stored values on update. Application details include `budget_spent_usd` for the current UTC month and `budget_remaining_usd` when a budget is set.
 
 - `max_inflight` caps queued plus running tasks for this application. `0` inherits `GW_APP_MAX_INFLIGHT`, and `0` there means unlimited.
 - `priority` is the queue priority: `1` is fetched before `2`, `2` before `3`, and `4` last. Use `3` or `4` for batch clients.
 - On update, omitted `max_inflight` and `priority` keep their stored values.
 - At the cap, `POST /v1/tasks` and `POST /v1/chat/completions` return `429 rate_limited` with `Retry-After` and the limit in `error.details`.
+
+#### Budgets
+
+An application can cap its monthly spend and alert before the cap:
+
+- `budget_usd` is the limit for the current UTC calendar month. Spend is the sum of `requests.cost_usd`; tasks that ran on a subscription account normally record no cost, so budgets primarily bound model-engine and API-key spend.
+- When spend reaches the budget, `POST /v1/tasks` and `POST /v1/chat/completions` return `429 budget_exceeded` with `error.details` = `{budget_usd, spent_usd, period}`. Idempotent replays are unaffected.
+- When spend first reaches `budget_alert_pct` of the budget in a month, the gateway sends one `budget.alert` to the application's webhook. The alert is sent at most once per application per month.
+- `budget_usd: 0` disables the budget; `budget_alert_pct` defaults to `80`.
+
+```sh
+curl -fsS -X PUT http://localhost:8080/admin/v1/applications/APP_ID \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"my-app","budget_usd":100,"budget_alert_pct":80}'
+```
 
 #### Webhooks
 
@@ -318,9 +333,9 @@ curl -fsS -X PUT http://localhost:8080/admin/v1/applications/APP_ID/webhook \
 
 - Only `https` and public hosts are accepted by default; `GW_WEBHOOK_ALLOW_PRIVATE=true` also permits `http` and private/loopback hosts (for a receiver on the same network). Credentials in the URL and redirects are refused.
 - The secret is write-only. Omit `secret` on later `PUT`s to keep the stored one; the response is `{"url": "...", "secret_set": true}`. The application details include `webhook_url` and `webhook_secret_set`.
-- Headers: `X-Gateway-Event` (`task.succeeded`, `task.failed`, `task.timed_out`, `task.cancelled`), `X-Gateway-Task-Id`, `X-Gateway-Timestamp` (Unix seconds) and `X-Gateway-Signature: sha256=<hex>`.
+- Headers: `X-Gateway-Event` (`task.succeeded`, `task.failed`, `task.timed_out`, `task.cancelled`, `budget.alert`), `X-Gateway-Task-Id` (task events only), `X-Gateway-Timestamp` (Unix seconds) and `X-Gateway-Signature: sha256=<hex>`.
 - The signature is `HMAC-SHA256(secret, "<timestamp>.<body>")`. Compare it in constant time and reject timestamps outside a few minutes to prevent replay.
-- Body: `{"event", "task_id", "application_id", "profile", "status", "result"?, "error"?, "finished_at"?}`.
+- Body for task events: `{"event", "task_id", "application_id", "profile", "status", "result"?, "error"?, "finished_at"?}`. `budget.alert` sends `{"event", "application_id", "budget_usd", "spent_usd", "alert_pct", "period"}`.
 - Delivery is at-least-once. Transport errors, `429` and `5xx` retry up to 5 attempts; other `4xx` responses stop retrying. Make the receiver idempotent on `task_id` + `event`.
 
 ### Profiles
@@ -389,7 +404,7 @@ Common error statuses and types:
 - `405`: `method_not_allowed`.
 - `409`: `idempotency_conflict`, `account_in_use`, `account_update_conflict`, `application_in_use`, `application_update_conflict`, `login_failed`, `login_input_failed`, `logout_failed`, `health_check_failed`, `task_not_active`.
 - `413`: `file_too_large`, `files_too_large`.
-- `429`: `rate_limited` (the application is at its in-flight limit; `Retry-After` is set), `model_request_failed` (upstream `429` from Bifrost).
+- `429`: `rate_limited` (the application is at its in-flight limit; `Retry-After` is set), `budget_exceeded` (the application spent its monthly budget), `model_request_failed` (upstream `429` from Bifrost).
 - `500`: `internal`, `queue_error`, `stream_unavailable`, `stream_unsupported`.
 - `502`: `task_failed`, `model_request_failed`.
 - `503`: `no_eligible_account`, `task_unavailable`, `queue_unavailable`, `session_unavailable`, `session_account_unavailable`, `model_unavailable`, `model_sync_failed`, `login_unavailable`, `webhook_unavailable`, `system_unavailable`.
