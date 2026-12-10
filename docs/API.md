@@ -84,6 +84,7 @@ Tasks run instructions against a named routing profile, either asynchronously or
 | `output_schema` | `any JSON` | No | Written to `/workspace/.gw-output-schema.json` for structured output. |
 | `session_id` | `string` | No | Session ID from `POST /v1/sessions` (must belong to the calling application and match `profile`). |
 
+- **Admission:** an application's `max_inflight` caps queued plus running tasks. At the cap, submission returns `429 rate_limited` with `Retry-After`; idempotent replays still return their existing task.
 - **Idempotency:** Passing `Idempotency-Key` scopes deduplication to `(application_id, idempotency_key)`. Reusing the same key with an identical body returns the existing task (`200 OK`, or `202 Accepted` if `?wait=` expires while still active). Reusing the key with a different body returns `409 idempotency_conflict`.
 - **Events (`GET /v1/tasks/{id}/events`):** Streams `queued`, `attempt_started`, `delta`, `message`, `usage`, `attempt_failed`, `requeued`, `result`, `failed`, `timed_out`, and `cancelled` events until the client disconnects.
 - `result.files` lists `{ "name", "size" }` items written under `/out`; `GET /v1/tasks/{id}/artifacts` returns stored artifact metadata, and each artifact can be downloaded through `GET /v1/files/{id}/content`.
@@ -286,7 +287,12 @@ Local `ollama` and `openai_compatible` accounts require `config.base_url` (valid
 | `GET` | `/admin/v1/applications/{id}/accounts` | List allowed account IDs (`{"account_ids": [...]}`) | `200 OK` |
 | `PUT` | `/admin/v1/applications/{id}/accounts` | Replace allowed account IDs (body: `["acct1", ...]` or `{"account_ids": ["acct1", ...]}`) | `200 OK` |
 
-Application payloads accept and return `allow_workspaces` (`boolean`, default `false`) on create (`POST /admin/v1/applications`) and update (`PUT /admin/v1/applications/{id}`).
+Application payloads accept and return `allow_workspaces` (`boolean`, default `false`), `max_inflight` (`integer >= 0`, default `0`) and `priority` (`integer 1-4`, default `2`) on create (`POST /admin/v1/applications`) and update (`PUT /admin/v1/applications/{id}`).
+
+- `max_inflight` caps queued plus running tasks for this application. `0` inherits `GW_APP_MAX_INFLIGHT`, and `0` there means unlimited.
+- `priority` is the queue priority: `1` is fetched before `2`, `2` before `3`, and `4` last. Use `3` or `4` for batch clients.
+- On update, omitted `max_inflight` and `priority` keep their stored values.
+- At the cap, `POST /v1/tasks` and `POST /v1/chat/completions` return `429 rate_limited` with `Retry-After` and the limit in `error.details`.
 
 ### Profiles
 
@@ -354,7 +360,7 @@ Common error statuses and types:
 - `405`: `method_not_allowed`.
 - `409`: `idempotency_conflict`, `account_in_use`, `account_update_conflict`, `application_in_use`, `application_update_conflict`, `login_failed`, `login_input_failed`, `logout_failed`, `health_check_failed`, `task_not_active`.
 - `413`: `file_too_large`, `files_too_large`.
-- `429`: `model_request_failed` (upstream `429` from Bifrost).
+- `429`: `rate_limited` (the application is at its in-flight limit; `Retry-After` is set), `model_request_failed` (upstream `429` from Bifrost).
 - `500`: `internal`, `queue_error`, `stream_unavailable`, `stream_unsupported`.
 - `502`: `task_failed`, `model_request_failed`.
 - `503`: `no_eligible_account`, `task_unavailable`, `queue_unavailable`, `session_unavailable`, `session_account_unavailable`, `model_unavailable`, `model_sync_failed`, `login_unavailable`, `system_unavailable`.
@@ -378,6 +384,8 @@ curl -i http://localhost:8080/v1/models \
 | Inline task files (`POST /v1/tasks`) | `1 MiB` total | Combined UTF-8 byte length across `input.files[].text` (`413 files_too_large`). |
 | Task long-poll (`?wait=`) | `0`–`120` seconds | Default `0`; values outside range return `400 invalid_wait`. |
 | Chat completion wait timeout | `10` minutes | Agent-backed `/v1/chat/completions` timeout; Bifrost HTTP client timeout is `180s`. |
+| Application in-flight tasks (`max_inflight`, `GW_APP_MAX_INFLIGHT`) | `0` (unlimited) | Queued plus running tasks per application; over-limit submissions return `429 rate_limited` with `Retry-After: 5`. |
+| Task workers (`GW_TASK_WORKERS`) | `4` (1-10000) | Concurrent tasks per worker process. |
 | Admin pagination (`limit`, `offset`) | `limit` `1`–`1000` (default `100`), `offset >= 0` | Invalid values return `400 invalid_filter`. |
 | Activity / Overview / Admin tasks range | Max `366` days | RFC 3339 `from` (inclusive) must be before `to` (exclusive). |
 | File retention (`GW_FILE_RETENTION`) | `7` days (`168h`) | Metadata expiration window. |

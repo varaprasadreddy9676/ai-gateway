@@ -58,6 +58,25 @@ standard library logger is bridged into the structured logger; older call sites 
 structured line. Panics are logged with a stack and returned to the client as the standard
 `500 internal` envelope, without the panic value.
 
+## Admission and queue priority
+
+Each application can cap its own queued plus running tasks with `max_inflight`. `0` inherits
+`GW_APP_MAX_INFLIGHT`, and `0` there means unlimited, which is the default so an existing
+install behaves as before. At the cap, task and chat submissions return `429 rate_limited` with
+`Retry-After: 5` and the limit in `error.details`. An idempotent replay still returns the
+original task. Set the cap together with priority:
+
+- `priority` `1` (highest) to `4` (lowest) is the River job priority. When workers are free,
+  higher-priority jobs are fetched first, so interactive apps can use `1` and batch clients
+  `3` or `4`.
+- Priority does not pre-empt a running task, and a high-priority application with no
+  `max_inflight` can still starve others. Configure both.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `GW_APP_MAX_INFLIGHT` | `0` (unlimited) | Default per-application in-flight cap when the application's own `max_inflight` is `0`. |
+| `GW_TASK_WORKERS` | `4` | Concurrent tasks per worker process (1-10000). Raise it with the worker's CPU and memory budget. |
+
 ## Data retention
 
 The worker prunes history at startup and hourly, in batches of 1000 rows, so a large backlog

@@ -48,6 +48,9 @@ services:
       # Fail readiness when no worker has sent a heartbeat for 60s (default: off, so a
       # model-engine-only gateway without a worker still becomes ready).
       # GW_READY_REQUIRE_WORKER: "true"
+      # Default per-application cap on queued+running tasks (0 = unlimited). Each application
+      # can override it with max_inflight; over-limit submissions return 429 with Retry-After.
+      # GW_APP_MAX_INFLIGHT: "20"
       # How long SIGTERM waits for in-flight requests (default 20s). Keep it below the
       # stop_grace_period below.
       # GW_SHUTDOWN_TIMEOUT: 20s
@@ -83,6 +86,8 @@ services:
       GW_RUNNER_TMP_DIR: /tmp/ai-gateway-tasks
       GW_MASTER_KEY_FILE: /run/secrets/master_key
       GW_FILES_DIR: /data/files
+      # Concurrent tasks per worker process (default 4).
+      # GW_TASK_WORKERS: "4"
       # To enable read-only workspace mounts (off by default), set GW_WORKSPACE_ROOT to an absolute
       # host path (empty = feature off) and uncomment the matching read-only bind mount below.
       # GW_WORKSPACE_ROOT: /tmp/ai-gateway-workspaces
