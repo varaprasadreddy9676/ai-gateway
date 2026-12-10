@@ -43,7 +43,7 @@ type task struct {
 }
 
 func TestMain(m *testing.M) {
-	file := env("GW_RELIABILITY_ADMIN_TOKEN_FILE", "../../deploy/compose/admin-token")
+	file := env("GW_RELIABILITY_ADMIN_TOKEN_FILE", "../../deploy/compose/secrets/admin-token")
 	data, err := os.ReadFile(file)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "read admin token file: %v\n", err)

@@ -28,7 +28,7 @@ Every `/v1/*` request only ever routes to accounts in that application's allowli
 
 ### Admin token (`/admin/v1/*`)
 
-Pass the contents of `GW_ADMIN_TOKEN_FILE` (for example `deploy/compose/admin-token`) as a Bearer token:
+Pass the contents of `GW_ADMIN_TOKEN_FILE` (for example `deploy/compose/secrets/admin-token`) as a Bearer token:
 
 ```http
 Authorization: Bearer YOUR_ADMIN_TOKEN

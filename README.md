@@ -16,9 +16,10 @@ make web
 docker compose -f deploy/compose/compose.yaml up -d --build --wait
 ```
 
-The init script creates `deploy/compose/admin-token` and a base64-encoded 32-byte `deploy/compose/master-key`, both
-with mode `0600`, the first time it runs. Compose exposes the admin token and master key only as file secrets. The key
-encrypts account API credentials; back it up securely because losing it makes those credentials unreadable. `gw-worker`
+The init script creates `deploy/compose/secrets/admin-token` and a base64-encoded 32-byte
+`deploy/compose/secrets/master-key`, with mode `0644` inside a mode `0700` directory. Compose exposes these files only
+to the services that need them. The key encrypts account API credentials; back it up securely because losing it makes
+those credentials unreadable. `gw-worker`
 alone receives the Docker socket, while `gw` does not. See [docs/SECURITY.md](docs/SECURITY.md). The API listens at
 `http://localhost:8080`.
 
@@ -31,7 +32,7 @@ Use the token to create an account, an application and an application key, then 
 and create a profile with ordered targets. The key value is returned once at creation:
 
 ```sh
-ADMIN_TOKEN=$(cat deploy/compose/admin-token)
+ADMIN_TOKEN=$(cat deploy/compose/secrets/admin-token)
 curl -sS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name":"local-codex","engine":"codex","auth_method":"subscription"}' \
   http://localhost:8080/admin/v1/accounts

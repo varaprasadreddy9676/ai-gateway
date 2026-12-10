@@ -73,9 +73,9 @@ services:
       fakecli-image: {condition: service_completed_successfully}
 secrets:
   admin_token:
-    file: ./admin-token
+    file: ./secrets/admin-token
   master_key:
-    file: ./master-key
+    file: ./secrets/master-key
 volumes:
   pgdata:
 networks:
