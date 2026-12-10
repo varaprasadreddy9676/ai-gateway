@@ -45,6 +45,12 @@ services:
       GW_MASTER_KEY_FILE: /run/secrets/master_key
       GW_LISTEN: :8080
       GW_FILES_DIR: /data/files
+      # Fail readiness when no worker has sent a heartbeat for 60s (default: off, so a
+      # model-engine-only gateway without a worker still becomes ready).
+      # GW_READY_REQUIRE_WORKER: "true"
+      # How long SIGTERM waits for in-flight requests (default 20s). Keep it below the
+      # stop_grace_period below.
+      # GW_SHUTDOWN_TIMEOUT: 20s
       # To enable read-only workspace mounts (off by default), set GW_WORKSPACE_ROOT to the same
       # absolute host path on both gw and gw-worker and bind-mount it read-only in both:
       # GW_WORKSPACE_ROOT: /tmp/ai-gateway-workspaces
@@ -54,6 +60,16 @@ services:
       - gwfiles:/data/files
       # - "/tmp/ai-gateway-workspaces:/tmp/ai-gateway-workspaces:ro"
     ports: ["127.0.0.1:8080:8080"]
+    # Readiness covers PostgreSQL (and the worker, when required), so orchestrators only
+    # send traffic to a usable gateway.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    # Give the graceful drain time to finish before Docker sends SIGKILL (default 10s).
+    stop_grace_period: 30s
     depends_on:
       gw-init: {condition: service_completed_successfully}
       gw-migrate: {condition: service_completed_successfully}
@@ -74,6 +90,9 @@ services:
     # The worker is the only service with Docker access. It runs as root inside its container so it can
     # use the Docker socket; agent sandboxes it starts run as uid 1000 with no Docker access.
     user: "0:0"
+    # In-flight tasks get up to GW_SHUTDOWN_TIMEOUT (default 20s) to finish; the recovery loop
+    # re-queues anything left running after that.
+    stop_grace_period: 30s
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock"
       # Task folders are bind-mounted into sandboxes by the Docker daemon, so the same path must exist

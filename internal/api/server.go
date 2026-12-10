@@ -42,6 +42,8 @@ type apiError struct {
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(requestID)
+	r.Get("/healthz", s.health)
+	r.Get("/readyz", s.ready)
 	r.Get("/console", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/console/", http.StatusTemporaryRedirect)
 	})
