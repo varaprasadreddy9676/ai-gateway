@@ -142,7 +142,7 @@ func RecordFailure(ctx context.Context, db *pgxpool.Pool, accountID string, retr
 // RecordSuccess clears an account's cooldown and failure streak.
 func RecordSuccess(ctx context.Context, db *pgxpool.Pool, accountID string) error {
 	_, err := db.Exec(ctx,
-		`UPDATE accounts SET cooldown_until = NULL, failure_streak = 0, health = 'healthy', health_detail = NULL WHERE id = $1`,
+		`UPDATE accounts SET cooldown_until = NULL, failure_streak = 0, health = 'up', health_detail = NULL WHERE id = $1`,
 		accountID)
 	return err
 }
