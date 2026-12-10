@@ -79,6 +79,20 @@ echo "${TASK_JSON}"
 # curl -fsS -N -H "Authorization: Bearer ${APP_KEY}" "${GATEWAY_URL}/v1/tasks/${TASK_ID}/events"
 # curl -fsS -X DELETE -H "Authorization: Bearer ${APP_KEY}" "${GATEWAY_URL}/v1/tasks/${TASK_ID}"
 
+# 6. Multi-turn session: create -> run task turn -> inspect -> delete
+# SESSION_ID=$(curl -fsS \
+#   -H "Authorization: Bearer ${APP_KEY}" \
+#   -H "Content-Type: application/json" \
+#   -d '{"profile":"chat-fast"}' \
+#   "${GATEWAY_URL}/v1/sessions" | jq -r .id)
+# curl -fsS \
+#   -H "Authorization: Bearer ${APP_KEY}" \
+#   -H "Content-Type: application/json" \
+#   -d "{\"profile\":\"chat-fast\",\"session_id\":\"${SESSION_ID}\",\"input\":{\"instructions\":\"Remember this number: 42.\"}}" \
+#   "${GATEWAY_URL}/v1/tasks?wait=60"
+# curl -fsS -H "Authorization: Bearer ${APP_KEY}" "${GATEWAY_URL}/v1/sessions/${SESSION_ID}"
+# curl -fsS -X DELETE -H "Authorization: Bearer ${APP_KEY}" "${GATEWAY_URL}/v1/sessions/${SESSION_ID}"
+
 # --- Optional Admin Setup Reference (uses YOUR_ADMIN_TOKEN) ---
 # ADMIN_TOKEN="${ADMIN_TOKEN:-YOUR_ADMIN_TOKEN}"
 # ACCT_ID=$(curl -fsS -X POST "${GATEWAY_URL}/admin/v1/accounts" \

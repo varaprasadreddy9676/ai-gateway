@@ -4,13 +4,14 @@ info:
   version: 0.1.0
   description: |
     Self-hosted gateway for executing AI model requests and CLI agent tasks
-    (`codex`, `claude_code`, `agy`) behind application-scoped API keys and
-    ordered routing profiles.
+    (`codex`, `claude_code`, `agy`, `openai`, `anthropic`, `gemini`, `ollama`,
+    `openai_compatible`) behind application-scoped API keys and ordered
+    routing profiles.
 
     - Public endpoints under `/v1/*` authenticate with an application key (`gwk_...`).
     - Admin endpoints under `/admin/v1/*` authenticate with the admin bearer token.
     - All responses include an `X-Request-ID` header.
-    - Request bodies are capped at 2 MiB and decoded strictly (unknown JSON fields are rejected with `400 invalid_request`).
+    - JSON request bodies are capped at 2 MiB and decoded strictly (unknown JSON fields are rejected with `400 invalid_request`).
   license:
     name: Apache-2.0
 
@@ -19,10 +20,14 @@ servers:
     description: Local development gateway
 
 tags:
-  - name: Public - Chat & Models
-    description: OpenAI-compatible endpoints authenticated with an application key.
+  - name: Public - Chat, Embeddings & Models
+    description: OpenAI-compatible model/agent endpoints authenticated with an application key.
   - name: Public - Tasks
     description: Asynchronous and long-polled agent/model task execution authenticated with an application key.
+  - name: Public - Sessions
+    description: Multi-turn conversation sessions pinned to an application, profile, and engine/account.
+  - name: Public - Files
+    description: Application-scoped file upload, metadata lookup, download, and deletion.
   - name: Admin - Accounts
     description: Manage execution engine accounts, credentials, interactive logins, and health checks.
   - name: Admin - Login Sessions
@@ -31,20 +36,22 @@ tags:
     description: Manage consuming applications, API keys, and per-application account allowlists.
   - name: Admin - Profiles
     description: Manage routing profiles and ordered engine/model targets.
-  - name: Admin - Usage & Logs
-    description: Query aggregated usage metrics and per-request execution logs.
+  - name: Admin - Usage, Activity & Tasks
+    description: Query usage metrics, request logs, activity time series, overview status, and admin task views.
+  - name: Admin - System
+    description: Inspect gateway, worker, PostgreSQL, and engine status and trigger engine version refreshes.
 
 components:
   securitySchemes:
     AppKeyAuth:
       type: http
       scheme: bearer
-      bearerFormat: gwk_...
-      description: Application API key created via `POST /admin/v1/applications/{id}/keys`.
+      bearerFormat: "gwk_..."
+      description: "Application API key created via `POST /admin/v1/applications/{id}/keys`."
     AdminTokenAuth:
       type: http
       scheme: bearer
-      description: Gateway admin token configured via `GW_ADMIN_TOKEN_FILE`.
+      description: "Gateway admin token configured via `GW_ADMIN_TOKEN_FILE`."
 
   parameters:
     AccountID:
@@ -89,6 +96,20 @@ components:
       description: Task ID.
       schema:
         type: string
+    SessionID:
+      name: id
+      in: path
+      required: true
+      description: Session ID.
+      schema:
+        type: string
+    FileID:
+      name: id
+      in: path
+      required: true
+      description: File ID.
+      schema:
+        type: string
     UsageApplicationFilter:
       name: application
       in: query
@@ -114,7 +135,7 @@ components:
       name: from
       in: query
       required: false
-      description: Inclusive start timestamp (`started_at >= from`), RFC 3339 or PostgreSQL `timestamptz`.
+      description: "Inclusive start timestamp (`started_at >= from`), RFC 3339 or PostgreSQL `timestamptz`."
       schema:
         type: string
         format: date-time
@@ -122,10 +143,45 @@ components:
       name: to
       in: query
       required: false
-      description: Exclusive end timestamp (`started_at < to`), RFC 3339 or PostgreSQL `timestamptz`.
+      description: "Exclusive end timestamp (`started_at < to`), RFC 3339 or PostgreSQL `timestamptz`."
       schema:
         type: string
         format: date-time
+    AdminFromFilter:
+      name: from
+      in: query
+      required: false
+      description: "Inclusive RFC 3339 start timestamp. Defaults to 7 days before `to` on `/admin/v1/activity/series` and `/admin/v1/overview`; range must not exceed 366 days."
+      schema:
+        type: string
+        format: date-time
+    AdminToFilter:
+      name: to
+      in: query
+      required: false
+      description: "Exclusive RFC 3339 end timestamp. Defaults to current UTC time on `/admin/v1/activity/series` and `/admin/v1/overview`; range must not exceed 366 days."
+      schema:
+        type: string
+        format: date-time
+    PageLimit:
+      name: limit
+      in: query
+      required: false
+      description: "Page size (`1` to `1000`, default `100`)."
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 100
+    PageOffset:
+      name: offset
+      in: query
+      required: false
+      description: "Pagination offset (`>= 0`, default `0`)."
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
 
   headers:
     X-Request-ID:
@@ -151,12 +207,18 @@ components:
         - codex
         - claude_code
         - agy
+        - openai
+        - anthropic
+        - gemini
+        - ollama
+        - openai_compatible
 
     AuthMethod:
       type: string
       enum:
         - subscription
         - api_key
+        - none
 
     ErrorEnvelope:
       type: object
@@ -193,24 +255,129 @@ components:
             - boolean
             - "null"
 
+    UploadedFile:
+      type: object
+      required:
+        - id
+        - name
+        - size
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          description: Sanitized basename of the uploaded file.
+        size:
+          type: integer
+          format: int64
+
+    FileMetadata:
+      type: object
+      required:
+        - id
+        - name
+        - size
+      properties:
+        id:
+          type: string
+        application_id:
+          type: string
+        task_id:
+          type:
+            - string
+            - "null"
+        kind:
+          type: string
+          enum:
+            - input
+            - artifact
+        name:
+          type: string
+        size:
+          type: integer
+          format: int64
+        sha256:
+          type: string
+        content_type:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+
+    CreateSessionRequest:
+      type: object
+      required:
+        - profile
+      additionalProperties: false
+      properties:
+        profile:
+          type: string
+          minLength: 1
+          description: Existing routing profile name.
+
+    CreateSessionResponse:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          type: string
+
+    Session:
+      type: object
+      required:
+        - id
+        - profile
+        - engine
+        - created_at
+      properties:
+        id:
+          type: string
+        profile:
+          type: string
+        engine:
+          type: string
+          description: "Pinned engine name once the first turn executes, or `\"\"` before the first turn."
+        account_id:
+          type:
+            - string
+            - "null"
+        agent_session_id:
+          type:
+            - string
+            - "null"
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+
     InlineFile:
       type: object
       required:
         - name
         - text
+      additionalProperties: false
       properties:
         name:
           type: string
           minLength: 1
-          description: Relative path mounted read-only under `/workspace`. Must not be empty, `.`, `..`, absolute, or escape the workspace.
+          description: "Relative path mounted read-only under `/workspace`. Must not be empty, `.`, `..`, absolute, or escape the workspace."
         text:
           type: string
-          description: UTF-8 file contents. Combined length across all files in one task must not exceed 1 MiB.
+          description: UTF-8 file contents. Combined length across all inline files in one task must not exceed 1 MiB.
 
     TaskInput:
       type: object
       required:
         - instructions
+      additionalProperties: false
       properties:
         instructions:
           type: string
@@ -247,7 +414,7 @@ components:
             - "null"
         session_id:
           type: string
-          description: Optional session identifier stored on the task record.
+          description: Optional session ID created via `POST /v1/sessions` (must belong to the calling application and match `profile`).
 
     TaskArtifact:
       type: object
@@ -268,6 +435,9 @@ components:
       properties:
         text:
           type: string
+        session_id:
+          type: string
+          description: Underlying CLI agent session or thread ID captured by the adapter, when available.
         structured:
           description: Optional parsed JSON matching `output_schema` when emitted by the engine.
           type:
@@ -293,8 +463,11 @@ components:
       required:
         - message
       properties:
+        type:
+          type: string
         message:
           type: string
+      additionalProperties: true
 
     Task:
       type: object
@@ -365,6 +538,12 @@ components:
         stream:
           type: boolean
           default: false
+        max_tokens:
+          type: integer
+          description: Optional token limit forwarded to Bifrost model engines (ignored by agent tasks).
+        user:
+          type: string
+          description: Optional fallback session ID used when `X-Session-Id` header is absent on direct agent requests.
 
     ChatCompletionMessage:
       type: object
@@ -439,6 +618,98 @@ components:
         usage:
           $ref: '#/components/schemas/ChatUsage'
 
+    EmbeddingsRequest:
+      type: object
+      required:
+        - model
+        - input
+      additionalProperties: false
+      properties:
+        model:
+          type: string
+          minLength: 1
+          description: Gateway profile name backed by a model engine.
+          example: embeddings
+        input:
+          description: Single text string or non-empty array of text strings to embed.
+          oneOf:
+            - type: string
+            - type: array
+              minItems: 1
+              items:
+                type: string
+
+    EmbeddingItem:
+      type: object
+      required:
+        - object
+        - index
+        - embedding
+      properties:
+        object:
+          type: string
+          example: embedding
+        index:
+          type: integer
+        embedding:
+          type: array
+          items:
+            type: number
+            format: double
+
+    EmbeddingUsage:
+      type: object
+      required:
+        - prompt_tokens
+        - total_tokens
+        - cost
+      properties:
+        prompt_tokens:
+          type: integer
+          format: int64
+        total_tokens:
+          type: integer
+          format: int64
+        cost:
+          type:
+            - number
+            - "null"
+          format: double
+
+    EmbeddingExtraFields:
+      type: object
+      required:
+        - cost
+      properties:
+        cost:
+          type:
+            - number
+            - "null"
+          format: double
+
+    EmbeddingsResponse:
+      type: object
+      required:
+        - object
+        - data
+        - model
+        - usage
+        - extra_fields
+      properties:
+        object:
+          type: string
+          example: list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/EmbeddingItem'
+        model:
+          type: string
+        usage:
+          $ref: '#/components/schemas/EmbeddingUsage'
+        extra_fields:
+          $ref: '#/components/schemas/EmbeddingExtraFields'
+
     ModelItem:
       type: object
       required:
@@ -489,7 +760,7 @@ components:
         config:
           type: object
           additionalProperties: true
-          description: Optional runner/engine configuration (for example `memory_bytes`, `nano_cpus`, `fakecli_auth_failure`).
+          description: "Optional runner/engine configuration (for example `base_url` for `ollama`/`openai_compatible`, `memory_bytes`, `nano_cpus`, `fakecli_auth_failure`)."
         enabled:
           type: boolean
           default: true
@@ -497,7 +768,7 @@ components:
           type: integer
           minimum: 1
           default: 1
-          description: Passing `0` or omitting defaults to `1`; negative values are rejected.
+          description: "Passing `0` or omitting defaults to `1`; negative values are rejected."
         group_name:
           type: string
 
@@ -566,7 +837,96 @@ components:
             - string
             - "null"
           format: date-time
-          description: Timestamp when listed; `null` in `POST`/`PUT` responses.
+          description: "Timestamp when listed or fetched in details; `null` in `POST`/`PUT` responses."
+
+    AdminRecentRequest:
+      type: object
+      required:
+        - id
+        - profile
+        - kind
+        - engine
+        - account_id
+        - task_id
+        - started_at
+        - duration_ms
+        - status
+      properties:
+        id:
+          type: integer
+          format: int64
+        profile:
+          type: string
+        kind:
+          type: string
+        engine:
+          type:
+            - string
+            - "null"
+        account_id:
+          type:
+            - string
+            - "null"
+        task_id:
+          type:
+            - string
+            - "null"
+        started_at:
+          type: string
+          format: date-time
+        duration_ms:
+          type: integer
+          format: int64
+        status:
+          type: string
+        error:
+          type:
+            - object
+            - array
+            - string
+            - number
+            - boolean
+            - "null"
+
+    AccountDetailsResponse:
+      type: object
+      required:
+        - account
+        - applications
+        - recent_requests
+        - active_tasks
+        - login_expires_at
+        - last_health_check
+        - engine_version
+      properties:
+        account:
+          $ref: '#/components/schemas/Account'
+        applications:
+          type: array
+          items:
+            $ref: '#/components/schemas/Application'
+        recent_requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminRecentRequest'
+        active_tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTask'
+        login_expires_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        last_health_check:
+          type:
+            - string
+            - "null"
+          format: date-time
+        engine_version:
+          type:
+            - string
+            - "null"
 
     LoginSession:
       type: object
@@ -587,6 +947,7 @@ components:
         status:
           type: string
           enum:
+            - requested
             - pending
             - waiting_for_user
             - succeeded
@@ -628,7 +989,7 @@ components:
       properties:
         text:
           type: string
-          description: Single line of text (must not contain `\r` or `\n`).
+          description: "Single line of text (must not contain `\\r` or `\\n`)."
 
     SetCredentialsRequest:
       type: object
@@ -708,6 +1069,62 @@ components:
         prefix:
           type: string
 
+    AdminApplicationKey:
+      type: object
+      required:
+        - id
+        - prefix
+        - created_at
+        - last_used_at
+        - revoked_at
+      properties:
+        id:
+          type: string
+        prefix:
+          type: string
+        created_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        last_used_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        revoked_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+
+    ApplicationDetailsResponse:
+      type: object
+      required:
+        - application
+        - allowed_accounts
+        - keys
+        - request_volume_7d
+        - last_activity
+      properties:
+        application:
+          $ref: '#/components/schemas/Application'
+        allowed_accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Account'
+        keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminApplicationKey'
+        request_volume_7d:
+          $ref: '#/components/schemas/UsageSummary'
+        last_activity:
+          type:
+            - string
+            - "null"
+          format: date-time
+
     ApplicationAccountsResponse:
       type: object
       required:
@@ -764,7 +1181,7 @@ components:
           type: integer
           minimum: 1
           default: 600
-          description: Passing `0` or omitting defaults to `600`; negative values are rejected.
+          description: "Passing `0` or omitting defaults to `600`; negative values are rejected."
         targets:
           type: array
           minItems: 1
@@ -910,7 +1327,701 @@ components:
         offset:
           type: integer
 
+    AdminTask:
+      type: object
+      required:
+        - id
+        - application
+        - profile
+        - engine
+        - account
+        - status
+        - attempt
+        - created_at
+        - started_at
+        - finished_at
+        - duration_ms
+      properties:
+        id:
+          type: string
+        application:
+          type:
+            - string
+            - "null"
+        profile:
+          type: string
+        engine:
+          type:
+            - string
+            - "null"
+        account:
+          type:
+            - string
+            - "null"
+        status:
+          type: string
+          enum:
+            - queued
+            - running
+            - succeeded
+            - failed
+            - timed_out
+            - cancelled
+            - canceled
+        attempt:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        finished_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        duration_ms:
+          type:
+            - integer
+            - "null"
+          format: int64
+
+    AdminTaskListResponse:
+      type: object
+      required:
+        - data
+        - limit
+        - offset
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTask'
+        limit:
+          type: integer
+        offset:
+          type: integer
+
+    AdminTaskEvent:
+      type: object
+      required:
+        - id
+        - type
+        - data
+        - created_at
+      properties:
+        id:
+          type: integer
+          format: int64
+        type:
+          type: string
+        data:
+          description: Event payload with credential fields and tokens redacted.
+          type:
+            - object
+            - array
+            - string
+            - number
+            - boolean
+            - "null"
+        created_at:
+          type: string
+          format: date-time
+
+    AdminTaskResultSummary:
+      type: object
+      required:
+        - input_tokens
+        - output_tokens
+        - artifact_count
+        - text_bytes
+      properties:
+        input_tokens:
+          type: integer
+          format: int64
+        output_tokens:
+          type: integer
+          format: int64
+        artifact_count:
+          type: integer
+        text_bytes:
+          type: integer
+
+    AdminTaskArtifact:
+      type: object
+      required:
+        - id
+        - name
+        - size
+        - content_type
+        - sha256
+        - created_at
+        - expires_at
+      properties:
+        id:
+          type:
+            - string
+            - "null"
+        name:
+          type: string
+        size:
+          type: integer
+          format: int64
+        content_type:
+          type:
+            - string
+            - "null"
+        sha256:
+          type:
+            - string
+            - "null"
+        created_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        expires_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+
+    AdminTaskAttempt:
+      type: object
+      properties:
+        account_id:
+          type: string
+        engine:
+          type: string
+        model:
+          type: string
+        status:
+          type: string
+      additionalProperties: true
+
+    AdminTaskDetailsResponse:
+      type: object
+      required:
+        - task
+        - events
+        - events_limit
+        - events_offset
+        - result_summary
+        - artifacts
+        - attempts
+      properties:
+        task:
+          $ref: '#/components/schemas/AdminTask'
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTaskEvent'
+        events_limit:
+          type: integer
+        events_offset:
+          type: integer
+        result_summary:
+          oneOf:
+            - $ref: '#/components/schemas/AdminTaskResultSummary'
+            - type: "null"
+        artifacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTaskArtifact'
+        attempts:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTaskAttempt'
+
+    AdminCancelTaskResponse:
+      type: object
+      required:
+        - task
+      properties:
+        task:
+          $ref: '#/components/schemas/AdminTask'
+
+    ActivityBucket:
+      type: object
+      required:
+        - bucket
+        - requests
+        - failures
+        - input_tokens
+        - output_tokens
+      properties:
+        bucket:
+          type: string
+          format: date-time
+        requests:
+          type: integer
+          format: int64
+        failures:
+          type: integer
+          format: int64
+        input_tokens:
+          type: integer
+          format: int64
+        output_tokens:
+          type: integer
+          format: int64
+
+    ActivitySeriesResponse:
+      type: object
+      required:
+        - data
+        - bucket
+        - from
+        - to
+        - limit
+        - offset
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityBucket'
+        bucket:
+          type: string
+          enum:
+            - hour
+            - day
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        limit:
+          type: integer
+        offset:
+          type: integer
+
+    OverviewIssue:
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - login_expired
+            - account_cooldown
+            - worker_offline
+            - bifrost_unreachable
+        account_id:
+          type: string
+        account:
+          type: string
+        at:
+          type: string
+          format: date-time
+        until:
+          type: string
+          format: date-time
+        last_heartbeat:
+          type:
+            - string
+            - "null"
+          format: date-time
+
+    OverviewResponse:
+      type: object
+      required:
+        - from
+        - to
+        - requests
+        - failures
+        - success_rate
+        - active_tasks
+        - queued_tasks
+        - connected_accounts
+        - worker_last_heartbeat
+        - bifrost_status
+        - issues
+        - issues_total
+        - limit
+        - offset
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        requests:
+          type: integer
+          format: int64
+        failures:
+          type: integer
+          format: int64
+        success_rate:
+          type:
+            - number
+            - "null"
+          format: double
+        active_tasks:
+          type: integer
+          format: int64
+        queued_tasks:
+          type: integer
+          format: int64
+        connected_accounts:
+          type: integer
+          format: int64
+        worker_last_heartbeat:
+          type:
+            - string
+            - "null"
+          format: date-time
+        bifrost_status:
+          type:
+            - string
+            - "null"
+          enum:
+            - reachable
+            - unreachable
+            - null
+        issues:
+          type: array
+          items:
+            $ref: '#/components/schemas/OverviewIssue'
+        issues_total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+
+    ServiceStatus:
+      type: object
+      required:
+        - name
+        - status
+        - version
+        - uptime_s
+        - last_check
+        - detail
+        - managed
+        - actions
+      properties:
+        name:
+          type: string
+          enum:
+            - gateway
+            - worker
+            - postgres
+        status:
+          type: string
+          enum:
+            - up
+            - down
+            - unknown
+        version:
+          type: string
+        uptime_s:
+          type: integer
+          format: int64
+        last_check:
+          type:
+            - string
+            - "null"
+          format: date-time
+        detail:
+          type: string
+        managed:
+          type: boolean
+        actions:
+          type: array
+          items:
+            type: string
+
+    EngineStatus:
+      type: object
+      required:
+        - engine
+        - installed
+        - version
+        - auth_methods
+        - capabilities
+      properties:
+        engine:
+          type: string
+          enum:
+            - codex
+            - claude_code
+            - agy
+        installed:
+          type: boolean
+        version:
+          type: string
+        auth_methods:
+          type: array
+          items:
+            type: string
+        capabilities:
+          type: array
+          items:
+            type: string
+
+    WorkerSummary:
+      type: object
+      required:
+        - online
+        - last_heartbeat
+      properties:
+        online:
+          type: boolean
+        last_heartbeat:
+          type:
+            - string
+            - "null"
+          format: date-time
+
+    SystemStatusResponse:
+      type: object
+      required:
+        - services
+        - engines
+        - worker
+      properties:
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceStatus'
+        engines:
+          type: array
+          items:
+            $ref: '#/components/schemas/EngineStatus'
+        worker:
+          $ref: '#/components/schemas/WorkerSummary'
+
 paths:
+  /v1/files:
+    post:
+      tags:
+        - Public - Files
+      summary: Upload one or more files
+      description: |
+        Accepts `multipart/form-data` with one or more file parts. Filenames are
+        sanitized to safe basenames and content types are detected from the first
+        512 bytes. Files expire after `GW_FILE_RETENTION` (default 7 days).
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties:
+                type: string
+                format: binary
+      responses:
+        '201':
+          description: Uploaded file descriptors.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UploadedFile'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/files/{id}:
+    get:
+      tags:
+        - Public - Files
+      summary: Get file metadata
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/FileID'
+      responses:
+        '200':
+          description: File metadata owned by the calling application.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileMetadata'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags:
+        - Public - Files
+      summary: Delete a file reference
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/FileID'
+      responses:
+        '204':
+          description: File metadata deleted.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/files/{id}/content:
+    get:
+      tags:
+        - Public - Files
+      summary: Download file content
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/FileID'
+      responses:
+        '200':
+          description: Raw file bytes streamed as an attachment.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            Content-Disposition:
+              description: Attachment header with sanitized filename.
+              schema:
+                type: string
+            X-Content-Type-Options:
+              description: "`nosniff`"
+              schema:
+                type: string
+            Cache-Control:
+              description: "`private, no-store`"
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/sessions:
+    post:
+      tags:
+        - Public - Sessions
+      summary: Create a session
+      description: Creates a conversation session scoped to the calling application and bound to a profile name.
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionRequest'
+      responses:
+        '201':
+          description: Created session ID.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateSessionResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/sessions/{id}:
+    get:
+      tags:
+        - Public - Sessions
+      summary: Get session state
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/SessionID'
+      responses:
+        '200':
+          description: Session record owned by the calling application.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags:
+        - Public - Sessions
+      summary: Delete a session
+      description: |
+        Marks an idle session for volume removal by the worker (`202 Accepted`
+        with `{"status": "deleting"}` when the API server has no Docker client)
+        or deletes it immediately (`204 No Content` when Docker is attached).
+        Returns `404` if unknown, owned by another application, or busy with queued/running tasks.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/SessionID'
+      responses:
+        '202':
+          description: "Session volume deletion queued for worker (`{\"status\": \"deleting\"}`)."
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '204':
+          description: Session deleted immediately.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
   /v1/tasks:
     post:
       tags:
@@ -920,13 +2031,14 @@ paths:
         Queues a task for execution against a named profile. When `wait` is
         between `1` and `120` seconds, long-polls until the task reaches a
         terminal state (`200 OK`) or the wait deadline expires (`202 Accepted`).
+        Pass `session_id` to continue an existing session for the same profile.
       security:
         - AppKeyAuth: []
       parameters:
         - name: wait
           in: query
           required: false
-          description: Seconds to wait for completion (`0` to `120`, default `0`).
+          description: "Seconds to wait for completion (`0` to `120`, default `0`)."
           schema:
             type: integer
             minimum: 0
@@ -946,7 +2058,7 @@ paths:
               $ref: '#/components/schemas/SubmitTaskRequest'
       responses:
         '200':
-          description: Task finished within `wait` or matched an existing `Idempotency-Key`.
+          description: "Task finished within `wait` or matched an existing `Idempotency-Key`."
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -966,6 +2078,8 @@ paths:
         '400':
           $ref: '#/components/responses/ErrorResponse'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
           $ref: '#/components/responses/ErrorResponse'
         '409':
           $ref: '#/components/responses/ErrorResponse'
@@ -1003,7 +2117,7 @@ paths:
       tags:
         - Public - Tasks
       summary: Cancel an active task
-      description: Cancels a task owned by the calling application if its status is `queued` or `running`.
+      description: "Cancels a task owned by the calling application if its status is `queued` or `running`."
       security:
         - AppKeyAuth: []
       parameters:
@@ -1043,7 +2157,7 @@ paths:
             type: string
       responses:
         '200':
-          description: Server-Sent Events stream (`queued`, `attempt_started`, `message`, `usage`, `attempt_failed`, `result`, `failed`, `timed_out`, `cancelled`).
+          description: "Server-Sent Events stream (`queued`, `attempt_started`, `delta`, `message`, `usage`, `attempt_failed`, `requeued`, `result`, `failed`, `timed_out`, `cancelled`)."
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -1061,14 +2175,22 @@ paths:
   /v1/chat/completions:
     post:
       tags:
-        - Public - Chat & Models
+        - Public - Chat, Embeddings & Models
       summary: OpenAI-compatible chat completions
       description: |
         Executes a chat completion using a configured gateway profile name in `model`.
-        Supports synchronous JSON (`stream: false`) and SSE chunks (`stream: true`)
-        up to a 10-minute execution wait timeout.
+        Routes directly through Bifrost when a model engine is selected (with automatic
+        account fallback on 429/5xx/network errors), or submits an agent task (supporting
+        `X-Session-Id` or `user` for session continuation) with a 10-minute wait timeout.
       security:
         - AppKeyAuth: []
+      parameters:
+        - name: X-Session-Id
+          in: header
+          required: false
+          description: Optional session ID for direct agent-routed chat completions (overrides `user`).
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -1077,7 +2199,7 @@ paths:
               $ref: '#/components/schemas/ChatCompletionRequest'
       responses:
         '200':
-          description: 'Chat completion JSON (`application/json`) or SSE stream (`text/event-stream`) when `stream: true`.'
+          description: "Chat completion JSON (`application/json`) or SSE stream (`text/event-stream`) when `stream: true`."
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -1092,6 +2214,50 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/embeddings:
+    post:
+      tags:
+        - Public - Chat, Embeddings & Models
+      summary: OpenAI-compatible embeddings
+      description: |
+        Generates embeddings through Bifrost using a gateway profile name in `model`.
+        Requires an eligible model-engine target (`openai`, `anthropic`, `gemini`, `ollama`,
+        or `openai_compatible`).
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmbeddingsRequest'
+      responses:
+        '200':
+          description: Embeddings vector response.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmbeddingsResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
         '502':
           $ref: '#/components/responses/ErrorResponse'
         '503':
@@ -1100,9 +2266,12 @@ paths:
   /v1/models:
     get:
       tags:
-        - Public - Chat & Models
+        - Public - Chat, Embeddings & Models
       summary: List usable profile names
-      description: Lists profile names that have at least one target matching an account allowed for the calling application.
+      description: |
+        Lists profile names that have at least one target matching an account allowed
+        for the calling application. When Bifrost is not configured, profiles without
+        an allowed agent target (`codex`, `claude_code`, `agy`) are omitted.
       security:
         - AppKeyAuth: []
       responses:
@@ -1169,6 +2338,8 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
 
   /admin/v1/accounts/{id}:
     put:
@@ -1203,6 +2374,8 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '409':
           $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
     delete:
       tags:
         - Admin - Accounts
@@ -1223,13 +2396,42 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '409':
           $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/accounts/{id}/details:
+    get:
+      tags:
+        - Admin - Accounts
+      summary: Get account details
+      description: Returns the account record, assigned applications, latest 20 requests, active tasks, login expiry, last health check timestamp, and recorded engine version.
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      responses:
+        '200':
+          description: Account details.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountDetailsResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
 
   /admin/v1/accounts/{id}/login:
     post:
       tags:
         - Admin - Accounts
       summary: Start interactive subscription login
-      description: Starts a device-code or interactive CLI login session for `codex` or `claude_code` subscription accounts.
+      description: "Starts a device-code or interactive CLI login session for `codex` or `claude_code` subscription accounts."
       security:
         - AdminTokenAuth: []
       parameters:
@@ -1257,14 +2459,14 @@ paths:
     post:
       tags:
         - Admin - Accounts
-      summary: Check account health and credentials
+      summary: Queue an account health check
       security:
         - AdminTokenAuth: []
       parameters:
         - $ref: '#/components/parameters/AccountID'
       responses:
-        '200':
-          description: 'Health check completed (`{"status": "checked"}`).'
+        '202':
+          description: "Health check job queued (`{\"status\": \"queued\"}`)."
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -1286,7 +2488,7 @@ paths:
       tags:
         - Admin - Accounts
       summary: Store an API key for an account
-      description: 'Encrypts and stores an API key for an account configured with `auth_method: "api_key"`.'
+      description: "Encrypts and stores an API key for an account configured with `auth_method: \"api_key\"` and syncs Bifrost if configured."
       security:
         - AdminTokenAuth: []
       parameters:
@@ -1299,7 +2501,7 @@ paths:
               $ref: '#/components/schemas/SetCredentialsRequest'
       responses:
         '200':
-          description: 'Credentials stored (`{"status": "configured"}`).'
+          description: "Credentials stored (`{\"status\": \"configured\"}`)."
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -1325,7 +2527,7 @@ paths:
         - $ref: '#/components/parameters/AccountID'
       responses:
         '204':
-          description: Credentials cleared.
+          description: Credentials cleared or logout queued.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -1375,7 +2577,7 @@ paths:
         - $ref: '#/components/parameters/LoginSessionID'
       responses:
         '204':
-          description: Login session cancelled.
+          description: Login session cancellation requested.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -1405,7 +2607,7 @@ paths:
               $ref: '#/components/schemas/LoginInputRequest'
       responses:
         '204':
-          description: Input delivered to login container stdin.
+          description: Input queued for delivery to login container stdin.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
@@ -1520,6 +2722,33 @@ paths:
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '409':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}/details:
+    get:
+      tags:
+        - Admin - Applications & Keys
+      summary: Get application details
+      description: Returns the application, allowed accounts, all key metadata (active and revoked, without plaintext keys), 7-day request volume, and last activity timestamp.
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      responses:
+        '200':
+          description: Application details.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationDetailsResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
           $ref: '#/components/responses/ErrorResponse'
 
   /admin/v1/applications/{id}/keys:
@@ -1762,7 +2991,7 @@ paths:
   /admin/v1/usage:
     get:
       tags:
-        - Admin - Usage & Logs
+        - Admin - Usage, Activity & Tasks
       summary: Get aggregated usage summary
       security:
         - AdminTokenAuth: []
@@ -1790,7 +3019,7 @@ paths:
   /admin/v1/requests:
     get:
       tags:
-        - Admin - Usage & Logs
+        - Admin - Usage, Activity & Tasks
       summary: List request execution logs
       security:
         - AdminTokenAuth: []
@@ -1800,23 +3029,8 @@ paths:
         - $ref: '#/components/parameters/UsageEngineFilter'
         - $ref: '#/components/parameters/UsageFromFilter'
         - $ref: '#/components/parameters/UsageToFilter'
-        - name: limit
-          in: query
-          required: false
-          description: Page size (`1` to `1000`, default `100`).
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 1000
-            default: 100
-        - name: offset
-          in: query
-          required: false
-          description: Pagination offset (`>= 0`, default `0`).
-          schema:
-            type: integer
-            minimum: 0
-            default: 0
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/PageOffset'
       responses:
         '200':
           description: Paginated request logs ordered newest first.
@@ -1830,4 +3044,224 @@ paths:
         '400':
           $ref: '#/components/responses/ErrorResponse'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/tasks:
+    get:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: List tasks (admin)
+      description: Lists tasks ordered newest first with optional exact-match and time-range filters.
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Exact match on task status.
+          schema:
+            type: string
+        - $ref: '#/components/parameters/UsageApplicationFilter'
+        - $ref: '#/components/parameters/UsageAccountFilter'
+        - name: profile
+          in: query
+          required: false
+          description: Exact match on profile name.
+          schema:
+            type: string
+        - $ref: '#/components/parameters/AdminFromFilter'
+        - $ref: '#/components/parameters/AdminToFilter'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/PageOffset'
+      responses:
+        '200':
+          description: Paginated admin task list.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTaskListResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/tasks/{id}:
+    get:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: Get task details (admin)
+      description: Returns task metadata, a paginated redacted event list, result summary, artifact metadata, and attempt history.
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskID'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/PageOffset'
+      responses:
+        '200':
+          description: Admin task detail view.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTaskDetailsResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/tasks/{id}/cancel:
+    post:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: Cancel a task (admin)
+      description: "Cancels a `queued` or `running` task, appends a `cancelled` event, and returns the updated task."
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskID'
+      responses:
+        '200':
+          description: Cancelled task wrapper.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCancelTaskResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/activity/series:
+    get:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: Get time-bucketed request activity series
+      description: "Aggregates persisted `requests` into `hour` or `day` buckets, including empty buckets."
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: bucket
+          in: query
+          required: false
+          description: "Time bucket granularity (`hour` or `day`, default `hour`)."
+          schema:
+            type: string
+            enum:
+              - hour
+              - day
+            default: hour
+        - $ref: '#/components/parameters/AdminFromFilter'
+        - $ref: '#/components/parameters/AdminToFilter'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/PageOffset'
+      responses:
+        '200':
+          description: Paginated activity bucket series.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivitySeriesResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/overview:
+    get:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: Get gateway health and activity overview
+      description: Summarizes request counts, task queue depth, connected accounts, worker/Bifrost status, and paginated active issues.
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminFromFilter'
+        - $ref: '#/components/parameters/AdminToFilter'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/PageOffset'
+      responses:
+        '200':
+          description: Gateway overview summary.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverviewResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/system:
+    get:
+      tags:
+        - Admin - System
+      summary: Get service and engine status
+      description: Reports gateway, worker, and PostgreSQL status along with installed CLI engine versions and worker heartbeat status.
+      security:
+        - AdminTokenAuth: []
+      responses:
+        '200':
+          description: System status snapshot.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemStatusResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/system/engines/refresh:
+    post:
+      tags:
+        - Admin - System
+      summary: Queue an engine version refresh
+      description: "Signals the worker to re-check installed CLI engine versions (`{\"status\": \"queued\"}`)."
+      security:
+        - AdminTokenAuth: []
+      responses:
+        '202':
+          description: Engine refresh queued.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
           $ref: '#/components/responses/ErrorResponse'
