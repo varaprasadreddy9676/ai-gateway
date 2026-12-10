@@ -37,6 +37,23 @@ curl -sS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/j
   http://localhost:8080/admin/v1/accounts
 ```
 
+Applications can continue a CLI conversation with a session. Create it with a profile, then send its ID with each
+task; `GET` returns its pinned engine/account and `DELETE` schedules the session volume for removal by the worker.
+Sessions are private to the application key that created them.
+
+```sh
+curl -sS -H "Authorization: Bearer $APP_KEY" -H 'Content-Type: application/json' \
+  -d '{"profile":"chat-fast"}' http://localhost:8080/v1/sessions
+
+curl -sS -H "Authorization: Bearer $APP_KEY" -H 'Content-Type: application/json' \
+  -d '{"profile":"chat-fast","session_id":"SESSION_ID","input":{"instructions":"Continue our discussion"}}' \
+  http://localhost:8080/v1/tasks
+```
+
+`/v1/chat/completions` also accepts `X-Session-Id` or the `user` field as the session ID. Idle sessions are removed
+after seven days by the worker; set `GW_SESSION_RETENTION` to a Go duration such as `336h` to change this. Requested
+deletions are picked up on the worker's five-second cleanup loop.
+
 Run `./scripts/e2e.sh` for the end-to-end API flow. It starts the compose stack and removes its containers and
 database volume on exit.
 

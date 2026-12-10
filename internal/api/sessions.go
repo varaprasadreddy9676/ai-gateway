@@ -1,0 +1,75 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/sessions"
+)
+
+func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Profile string `json:"profile"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Profile == "" {
+		fail(w, r, 400, "invalid_session", "profile is required", nil)
+		return
+	}
+	if s.Sessions == nil {
+		fail(w, r, 503, "session_unavailable", "session storage is unavailable", nil)
+		return
+	}
+	v, err := s.Sessions.Create(r.Context(), appID(r), in.Profile, randomID())
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, r, 400, "invalid_profile", "unknown profile", nil)
+		return
+	}
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"id": v.ID})
+}
+
+func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
+	if s.Sessions == nil {
+		fail(w, r, 503, "session_unavailable", "session storage is unavailable", nil)
+		return
+	}
+	v, err := s.Sessions.Get(r.Context(), appID(r), chi.URLParam(r, "id"))
+	if errors.Is(err, sessions.ErrNotFound) {
+		fail(w, r, 404, "not_found", "session not found", nil)
+		return
+	}
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
+	if s.Sessions == nil {
+		fail(w, r, 503, "session_unavailable", "session storage is unavailable", nil)
+		return
+	}
+	err := s.Sessions.Delete(r.Context(), appID(r), chi.URLParam(r, "id"))
+	if errors.Is(err, sessions.ErrDeleteQueued) {
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "deleting"})
+		return
+	}
+	if errors.Is(err, sessions.ErrNotFound) {
+		fail(w, r, 404, "not_found", "session not found or busy", nil)
+		return
+	}
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

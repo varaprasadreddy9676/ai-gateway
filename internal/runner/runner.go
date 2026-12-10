@@ -40,6 +40,7 @@ type Request struct {
 	NanoCPUs                   int64
 	Network                    string
 	FakeCLIAuthFailureDisabled bool
+	ResumeSessionID            string
 }
 type Artifact struct {
 	Name string `json:"name"`
@@ -140,6 +141,9 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		env = append(env, "FAKECLI_AUTH_FAILURE=0")
 	}
 	args := adapter.Command(spec)
+	if req.ResumeSessionID != "" {
+		args = adapter.Resume(spec, req.ResumeSessionID)
+	}
 	containerConfig := &containertypes.Config{Image: r.Image, Cmd: args, Env: env, WorkingDir: "/workspace", User: "1000:1000", Labels: map[string]string{"gw.task": req.TaskID, "gw.attempt": fmt.Sprint(req.Attempt)}}
 	if req.Engine == "codex" {
 		containerConfig.OpenStdin = true

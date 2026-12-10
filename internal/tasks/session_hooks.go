@@ -1,0 +1,192 @@
+package tasks
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	containertypes "github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/mount"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
+)
+
+var errSessionAccountUnavailable = errors.New("session_account_unavailable")
+
+type taskSession struct {
+	ID, Profile, Engine, AccountID, Volume, AgentID string
+}
+
+// sessions: Claim the next queued turn and either pin its first account or enforce the pinned one.
+func (w *Worker) selectTaskCandidate(ctx context.Context, taskID, app, profile string) (router.Candidate, []router.Skip, error) {
+	var sid string
+	if err := w.db.QueryRow(ctx, `SELECT COALESCE(session_id,'') FROM tasks WHERE id=$1`, taskID).Scan(&sid); err != nil {
+		return router.Candidate{}, nil, err
+	}
+	if sid == "" {
+		return router.Select(ctx, w.db, app, profile, nil)
+	}
+	var s taskSession
+	err := w.db.QueryRow(ctx, `SELECT id,profile,engine,COALESCE(account_id,''),COALESCE(volume,''),COALESCE(agent_session_id,'') FROM sessions WHERE id=$1 AND application_id=$2 AND NOT delete_requested`, sid, app).Scan(&s.ID, &s.Profile, &s.Engine, &s.AccountID, &s.Volume, &s.AgentID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && s.Profile != profile) {
+		return router.Candidate{}, nil, fmt.Errorf("session not found")
+	}
+	if err != nil {
+		return router.Candidate{}, nil, err
+	}
+	tag, err := w.db.Exec(ctx, `UPDATE sessions SET busy_task_id=$2 WHERE id=$1 AND (busy_task_id=$2 OR busy_task_id IS NULL OR NOT EXISTS(SELECT 1 FROM tasks b WHERE b.id=sessions.busy_task_id AND b.status IN ('queued','running'))) AND NOT EXISTS(SELECT 1 FROM tasks earlier JOIN tasks current ON current.id=$2 WHERE earlier.session_id=$1 AND earlier.id<>$2 AND earlier.status IN ('queued','running') AND ((earlier.session_seq IS NOT NULL AND current.session_seq IS NOT NULL AND earlier.session_seq<current.session_seq) OR (earlier.session_seq IS NULL AND current.session_seq IS NULL AND earlier.created_at<current.created_at)))`, sid, taskID)
+	if err != nil {
+		return router.Candidate{}, nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return router.Candidate{}, nil, river.JobSnooze(time.Second)
+	}
+	var c router.Candidate
+	var skips []router.Skip
+	if s.AccountID != "" {
+		err = w.db.QueryRow(ctx, `SELECT t.engine,t.model,a.id FROM profile_targets t JOIN profiles p ON p.id=t.profile_id JOIN application_accounts aa ON aa.application_id=$1 JOIN accounts a ON a.id=aa.account_id AND a.engine=t.engine WHERE p.name=$2 AND a.id=$3 AND (t.account_id IS NULL OR t.account_id=a.id) AND a.enabled AND a.health<>'down' AND (a.cooldown_until IS NULL OR a.cooldown_until<=now()) AND (SELECT count(*) FROM tasks x WHERE x.account_id=a.id AND x.status='running')<a.max_concurrency ORDER BY t.position LIMIT 1`, app, profile, s.AccountID).Scan(&c.Engine, &c.Model, &c.AccountID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			_, _ = w.db.Exec(ctx, `UPDATE sessions SET busy_task_id=NULL WHERE id=$1 AND busy_task_id=$2`, sid, taskID)
+			return c, nil, errSessionAccountUnavailable
+		}
+	} else {
+		c, skips, err = router.Select(ctx, w.db, app, profile, nil)
+	}
+	if err != nil {
+		_, _ = w.db.Exec(ctx, `UPDATE sessions SET busy_task_id=NULL WHERE id=$1 AND busy_task_id=$2`, sid, taskID)
+		return c, skips, err
+	}
+	_, err = w.db.Exec(ctx, `UPDATE sessions SET account_id=COALESCE(account_id,$3),engine=CASE WHEN engine='' THEN $4 ELSE engine END WHERE id=$1 AND busy_task_id=$2`, sid, taskID, c.AccountID, c.Engine)
+	return c, skips, err
+}
+
+// sessions: Release only the session claim owned by this task.
+func (w *Worker) releaseTaskSession(ctx context.Context, taskID string) {
+	_, _ = w.db.Exec(ctx, `UPDATE sessions SET busy_task_id=NULL WHERE busy_task_id=$1`, taskID)
+}
+
+func (w *Worker) sessionRun(ctx context.Context, req runner.Request, sessionID, agentID string, emit func(engines.Event)) (runner.Result, error) {
+	conn, err := w.db.Acquire(ctx)
+	if err != nil {
+		return runner.Result{}, err
+	}
+	defer conn.Release()
+	lockKey := req.StateVolume
+	if sessionID != "" {
+		var accountVolume string
+		if e := w.db.QueryRow(ctx, `SELECT state_volume FROM accounts WHERE id=(SELECT account_id FROM sessions WHERE id=$1)`, sessionID).Scan(&accountVolume); e != nil {
+			return runner.Result{}, e
+		}
+		lockKey = accountVolume
+	}
+	if _, err = conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, lockKey); err != nil {
+		return runner.Result{}, err
+	}
+	defer conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext($1))`, lockKey)
+	if sessionID != "" {
+		if err = w.prepareSessionVolume(ctx, req.StateVolume); err != nil {
+			return runner.Result{}, err
+		}
+		var accountVolume string
+		if err = w.db.QueryRow(ctx, `SELECT state_volume FROM accounts WHERE id=(SELECT account_id FROM sessions WHERE id=$1)`, sessionID).Scan(&accountVolume); err != nil {
+			return runner.Result{}, err
+		}
+		if err = w.copyCredentials(ctx, accountVolume, req.StateVolume, req.Engine); err != nil {
+			return runner.Result{}, err
+		}
+		req.ResumeSessionID = agentID
+	}
+	result, runErr := w.runner.Run(ctx, req, emit)
+	if sessionID != "" {
+		var accountVolume string
+		if e := w.db.QueryRow(ctx, `SELECT state_volume FROM accounts WHERE id=(SELECT account_id FROM sessions WHERE id=$1)`, sessionID).Scan(&accountVolume); e != nil {
+			if runErr == nil {
+				runErr = e
+			}
+		} else if e = w.copyCredentials(context.Background(), req.StateVolume, accountVolume, req.Engine); e != nil && runErr == nil {
+			runErr = e
+		}
+	}
+	return result, runErr
+}
+
+func (w *Worker) prepareSessionVolume(ctx context.Context, name string) error {
+	config := &containertypes.Config{Image: w.runner.Image, Cmd: []string{"sh", "-c", "mkdir -p /state && chown -R 1000:1000 /state"}, User: "0:0"}
+	host := &containertypes.HostConfig{NetworkMode: "none", CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: name, Target: "/state"}}}
+	c, err := w.runner.Docker.ContainerCreate(ctx, config, host, nil, nil, "")
+	if err != nil {
+		return err
+	}
+	if err = w.runner.Docker.ContainerStart(ctx, c.ID, containertypes.StartOptions{}); err != nil {
+		return err
+	}
+	wait, errs := w.runner.Docker.ContainerWait(ctx, c.ID, containertypes.WaitConditionNotRunning)
+	select {
+	case err = <-errs:
+	case status := <-wait:
+		if status.Error != nil {
+			err = errors.New(status.Error.Message)
+		} else if status.StatusCode != 0 {
+			err = fmt.Errorf("session volume preparation exited %d", status.StatusCode)
+		}
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	_ = w.runner.Docker.ContainerRemove(context.Background(), c.ID, containertypes.RemoveOptions{Force: true})
+	return err
+}
+
+func (w *Worker) copyCredentials(ctx context.Context, from, to, engine string) error {
+	files := "auth.json"
+	if engine == "claude_code" {
+		files = ".credentials.json"
+	}
+	if engine == "agy" {
+		files = ".gemini/antigravity-cli/settings.json .local/share/keyrings"
+	}
+	cmd := []string{"sh", "-c", fmt.Sprintf("for f in %s; do if [ -e /src/$f ]; then mkdir -p /dst/$(dirname $f); cp -Rp /src/$f /dst/$f; fi; done", files)}
+	image := w.runner.Image
+	config := &containertypes.Config{Image: image, Cmd: cmd, User: "1000:1000"}
+	host := &containertypes.HostConfig{NetworkMode: "none", CapDrop: []string{"ALL"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: from, Target: "/src", ReadOnly: true}, {Type: mount.TypeVolume, Source: to, Target: "/dst"}}}
+	c, err := w.runner.Docker.ContainerCreate(ctx, config, host, nil, nil, "")
+	if err != nil {
+		return err
+	}
+	if err = w.runner.Docker.ContainerStart(ctx, c.ID, containertypes.StartOptions{}); err != nil {
+		return err
+	}
+	wait, errs := w.runner.Docker.ContainerWait(ctx, c.ID, containertypes.WaitConditionNotRunning)
+	select {
+	case err = <-errs:
+	case status := <-wait:
+		if status.Error != nil {
+			err = errors.New(status.Error.Message)
+		} else if status.StatusCode != 0 {
+			err = fmt.Errorf("credential copy exited %d", status.StatusCode)
+		}
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	_ = w.runner.Docker.ContainerRemove(context.Background(), c.ID, containertypes.RemoveOptions{Force: true})
+	return err
+}
+
+func (w *Worker) runSessionTask(ctx context.Context, req runner.Request, emit func(engines.Event)) (runner.Result, error) {
+	var s taskSession
+	err := w.db.QueryRow(ctx, `SELECT COALESCE(t.session_id,''),COALESCE(s.volume,''),COALESCE(s.agent_session_id,'') FROM tasks t LEFT JOIN sessions s ON s.id=t.session_id WHERE t.id=$1`, req.TaskID).Scan(&s.ID, &s.Volume, &s.AgentID)
+	if err != nil {
+		return runner.Result{}, err
+	}
+	if s.ID != "" {
+		req.StateVolume = s.Volume
+	}
+	result, runErr := w.sessionRun(ctx, req, s.ID, s.AgentID, emit)
+	if s.ID != "" {
+		_, _ = w.db.Exec(context.Background(), `UPDATE sessions SET agent_session_id=COALESCE(NULLIF($2,''),agent_session_id),last_used_at=now() WHERE id=$1`, s.ID, result.SessionID)
+	}
+	return result, runErr
+}

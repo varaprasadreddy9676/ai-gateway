@@ -8,7 +8,8 @@ import (
 )
 
 type ChatInput struct {
-	Prompt string `json:"prompt"`
+	Prompt    string `json:"prompt"`
+	SessionID string `json:"session_id,omitempty"`
 }
 type TaskError struct {
 	Type    string `json:"type"`
@@ -56,6 +57,7 @@ type chatRequest struct {
 	Messages  []chatMessage `json:"messages"`
 	Stream    bool          `json:"stream"`
 	MaxTokens int           `json:"max_tokens,omitempty"`
+	User      string        `json:"user"`
 }
 type chatMessage struct {
 	Role    string `json:"role"`

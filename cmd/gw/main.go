@@ -13,6 +13,7 @@ import (
 	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/sessions"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
 )
@@ -72,7 +73,7 @@ func main() {
 			}
 		}
 		go heartbeatLoop(ctx, s, "gateway", env("GW_VERSION", "dev"), started, 15*time.Second)
-		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: (&api.Server{Store: s, AdminToken: path, River: producer, Tasks: &api.DBSubmitter{DB: s.DB, River: producer}, Logins: loginService, ModelGW: models}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: (&api.Server{Store: s, AdminToken: path, River: producer, Tasks: &api.DBSubmitter{DB: s.DB, River: producer}, Logins: loginService, ModelGW: models, Sessions: sessions.New(s.DB, nil)}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 		log.Printf("gw serving on %s", srv.Addr)
 		if e = srv.ListenAndServe(); e != nil && e != http.ErrServerClosed {
 			log.Fatal(e)
@@ -83,8 +84,12 @@ func main() {
 			log.Fatal(err)
 		}
 		defer runnerClient.Docker.Close()
+		sessionService := sessions.New(s.DB, runnerClient.Docker)
 		if err = tasks.RemoveOrphans(ctx, s.DB, runnerClient); err != nil {
 			log.Fatal("initial runner cleanup: ", err)
+		}
+		if _, err = sessionService.Cleanup(ctx); err != nil {
+			log.Printf("session cleanup: %v", err)
 		}
 		worker := tasks.NewWorker(s.DB, runnerClient)
 		loginService, err := logins.New(s)
@@ -107,6 +112,8 @@ func main() {
 		defer client.Stop(context.Background())
 		ticker := time.NewTicker(60 * time.Second)
 		defer ticker.Stop()
+		sessionTicker := time.NewTicker(5 * time.Second)
+		defer sessionTicker.Stop()
 		log.Print("gw worker started on queue tasks")
 		for {
 			select {
@@ -115,6 +122,10 @@ func main() {
 			case <-ticker.C:
 				if err = tasks.RemoveOrphans(ctx, s.DB, runnerClient); err != nil {
 					log.Printf("runner cleanup: %v", err)
+				}
+			case <-sessionTicker.C:
+				if _, err = sessionService.Cleanup(ctx); err != nil {
+					log.Printf("session cleanup: %v", err)
 				}
 			}
 		}

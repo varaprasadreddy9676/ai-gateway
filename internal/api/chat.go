@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"io"
 	"net/http"
 	"strings"
@@ -50,7 +51,23 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		prompt.WriteString(": ")
 		prompt.WriteString(m.Content)
 	}
-	taskID, err := s.Tasks.Submit(r.Context(), appID(r), in.Model, ChatInput{Prompt: prompt.String()})
+	sessionID := r.Header.Get("X-Session-Id")
+	if sessionID == "" {
+		sessionID = in.User
+	}
+	if sessionID != "" && s.Store != nil {
+		if err := validateSession(r.Context(), s.Store.DB, appID(r), in.Model, sessionID); errors.Is(err, pgx.ErrNoRows) {
+			fail(w, r, 404, "not_found", "session not found", nil)
+			return
+		} else if errors.Is(err, errSessionUnavailable) {
+			fail(w, r, 503, "session_account_unavailable", "the account pinned to this session is unavailable", nil)
+			return
+		} else if err != nil {
+			internalError(w, r)
+			return
+		}
+	} // sessions:
+	taskID, err := s.Tasks.Submit(r.Context(), appID(r), in.Model, ChatInput{Prompt: prompt.String(), SessionID: sessionID})
 	if err != nil {
 		taskFailure(w, r, err)
 		return
@@ -382,6 +399,9 @@ func taskFailure(w http.ResponseWriter, r *http.Request, err error) {
 			if e.Details == nil {
 				e.Details = map[string]string{"reason": "no_eligible_account"}
 			}
+		}
+		if e.Type == "session_account_unavailable" {
+			status = 503
 		}
 		typ, message := e.Type, e.Message
 		if typ == "" {

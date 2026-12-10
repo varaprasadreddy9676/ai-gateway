@@ -34,10 +34,13 @@ func (d *DBSubmitter) Submit(ctx context.Context, appID, profile string, in Chat
 	}
 	defer tx.Rollback(ctx)
 	if _, err = tx.Exec(ctx,
-		`INSERT INTO tasks(id,application_id,profile,status,input) VALUES($1,$2,$3,'queued',$4)`,
-		id, appID, profile, input); err != nil {
+		`INSERT INTO tasks(id,application_id,profile,session_id,status,input) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5)`,
+		id, appID, profile, in.SessionID, input); err != nil {
 		return "", err
 	}
+	if err = nextSessionOrder(ctx, tx, appID, profile, in.SessionID, id); err != nil {
+		return "", err
+	} // sessions:
 	job, err := d.River.InsertTx(ctx, tx, tasks.Args{TaskID: id}, &river.InsertOpts{Queue: "tasks"})
 	if err != nil {
 		return "", err

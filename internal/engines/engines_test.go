@@ -46,6 +46,33 @@ func TestAdapterCommands(t *testing.T) {
 	}
 }
 
+func TestResumeCommands(t *testing.T) {
+	s := Spec{Model: "m", Instructions: "continue"}
+	if got := (Codex{}).Resume(s, "thread-1"); !reflect.DeepEqual(got, []string{"codex", "exec", "resume", "--json", "--skip-git-repo-check", "-c", `sandbox_mode="read-only"`, "-m", "m", "thread-1", "-"}) {
+		t.Fatalf("codex resume: %#v", got)
+	}
+	if got := (ClaudeCode{}).Resume(s, "session-1"); !reflect.DeepEqual(got, []string{"claude", "-p", "--resume", "session-1", "--output-format", "stream-json", "--verbose", "--model", "m", "--allowedTools", "Read,Glob,Grep", "--", "continue"}) {
+		t.Fatalf("claude resume: %#v", got)
+	}
+	if got := (Agy{}).Resume(s, "conversation-1"); !reflect.DeepEqual(got, []string{"agy", "--conversation", "conversation-1", "-p", "continue", "--output-format", "stream-json", "--sandbox"}) {
+		t.Fatalf("agy resume: %#v", got)
+	}
+}
+
+func TestParseCapturesCLISessionIDs(t *testing.T) {
+	cases := []struct{ engine, raw, want string }{
+		{"codex", `{"type":"thread.started","thread_id":"thread-1"}` + "\n" + `{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}` + "\n", "thread-1"},
+		{"claude_code", `{"type":"system","subtype":"init","session_id":"session-1"}` + "\n" + `{"type":"result","result":"ok"}` + "\n", "session-1"},
+		{"agy", `{"type":"result","conversation_id":"conversation-1","result":"ok"}` + "\n", "conversation-1"},
+	}
+	for _, tt := range cases {
+		got, err := parse(tt.engine, []byte(tt.raw), nil)
+		if err != nil || got.SessionID != tt.want {
+			t.Errorf("%s id=%q err=%v", tt.engine, got.SessionID, err)
+		}
+	}
+}
+
 // TestRealCLIOutputs parses output captured from the real CLIs (one tiny prompt each, Dec 2026).
 func TestRealCLIOutputs(t *testing.T) {
 	cases := []struct {
