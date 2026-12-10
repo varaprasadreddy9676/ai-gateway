@@ -1,0 +1,15 @@
+-- +goose Up
+CREATE TABLE accounts(id text PRIMARY KEY, name text NOT NULL, engine text NOT NULL CHECK(engine IN ('codex','claude_code','agy')), auth_method text NOT NULL, config jsonb NOT NULL DEFAULT '{}', state_volume text NOT NULL UNIQUE, enabled boolean NOT NULL DEFAULT true, max_concurrency int NOT NULL DEFAULT 1, health text NOT NULL DEFAULT 'unknown', health_detail text, cooldown_until timestamptz, group_name text, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE applications(id text PRIMARY KEY, name text NOT NULL, group_name text, disabled boolean NOT NULL DEFAULT false);
+CREATE TABLE app_keys(id text PRIMARY KEY, application_id text NOT NULL REFERENCES applications ON DELETE CASCADE, prefix text NOT NULL, key_hash bytea NOT NULL, revoked_at timestamptz);
+CREATE TABLE application_accounts(application_id text REFERENCES applications ON DELETE CASCADE, account_id text REFERENCES accounts ON DELETE CASCADE, PRIMARY KEY(application_id,account_id));
+CREATE TABLE profiles(id text PRIMARY KEY, name text UNIQUE NOT NULL, kind text NOT NULL CHECK(kind IN ('agent','model')), capability text, defaults jsonb NOT NULL DEFAULT '{}', timeout_s int NOT NULL DEFAULT 600);
+CREATE TABLE profile_targets(profile_id text REFERENCES profiles ON DELETE CASCADE, position int NOT NULL, engine text NOT NULL, model text NOT NULL, account_id text REFERENCES accounts, PRIMARY KEY(profile_id,position));
+CREATE TABLE tasks(id text PRIMARY KEY, application_id text REFERENCES applications, profile text NOT NULL, session_id text, status text NOT NULL, input jsonb NOT NULL, output_schema jsonb, result jsonb, error jsonb, attempt int NOT NULL DEFAULT 0, heartbeat_at timestamptz, account_id text REFERENCES accounts, engine text, river_job_id bigint, idempotency_key text, body_hash bytea, created_at timestamptz NOT NULL DEFAULT now(), started_at timestamptz, finished_at timestamptz, UNIQUE(application_id,idempotency_key));
+CREATE TABLE task_events(id bigserial PRIMARY KEY, task_id text REFERENCES tasks ON DELETE CASCADE, type text NOT NULL, data jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE sessions(id text PRIMARY KEY, application_id text REFERENCES applications, engine text NOT NULL, account_id text REFERENCES accounts, agent_session_id text, volume text, busy_task_id text, last_used_at timestamptz);
+CREATE TABLE requests(id bigserial PRIMARY KEY, application_id text REFERENCES applications, profile text NOT NULL, kind text NOT NULL, engine text, account_id text REFERENCES accounts, model text, task_id text REFERENCES tasks, started_at timestamptz NOT NULL, duration_ms bigint NOT NULL DEFAULT 0, status text NOT NULL, error jsonb, input_tokens bigint, output_tokens bigint, cost_usd numeric, attempts jsonb NOT NULL DEFAULT '[]');
+CREATE INDEX tasks_active_account ON tasks(account_id) WHERE status IN ('queued','running');
+CREATE INDEX task_events_task_id ON task_events(task_id,id);
+-- +goose Down
+DROP TABLE requests, sessions, task_events, tasks, profile_targets, profiles, application_accounts, app_keys, applications, accounts CASCADE;
