@@ -1,0 +1,83 @@
+/* Generated from designme.dev by scripts/sync.mjs. Edit the site, then sync. */
+/* ---------- Composer ---------- */
+.dm-cpx{display:flex;flex-direction:column;justify-content:flex-end;gap:14px;overflow-anchor:none;container-type:inline-size}
+/* neither the composer nor the box it sits in anchors the page's scroll, so the page stays put as the thread grows and clears */
+.dm-stage-in:has(>.dm-cpx){overflow-anchor:none}
+/* no room is kept for the conversation (owner, 18 Nov): the thread and the box grow together (grow()) and stay centred in the
+   stage. Its menus open over it from their buttons, down when there is room and up when there isn't, and the composer never
+   moves for them (the visitor's clicks never move it). grow() must not clip the menus */
+.dm-cpx.dm-growing{overflow:visible}
+/* its motion (the core's motion pieces, owner, 26 Nov): its menus grow out of their buttons and go back quicker, their rows
+   settle one after another and one highlight glides between them; a press shows at once (.mx-press, no scale); a chip's icon
+   crossfades to the new pick and its box eases to the new words' width (.mx-w), as a file's name does when it can't be opened;
+   a file's spinner crossfades to its icon; and the thread and the box grow on the spring (.mx-grow) */
+.dm-cpx-thread{display:flex;flex-direction:column;gap:var(--dm-s-3)}
+.dm-cpx-thread:empty{display:none}
+/* a message is a small card: its files and words 16px from its edges */
+.dm-cpx-thread .dm-bub{padding:var(--dm-s-4)}
+/* a message that is only attachments (owner, 19 Nov): the files sit on their own at the thread's right edge, as a chat app shows
+   them, never in an empty bubble; with words they stay in the bubble, above the words */
+.dm-cpx-files{align-self:flex-end;max-width:85%;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.dm-cpx-ag{font-size:14px;color:var(--dm-fg2);display:flex;gap:var(--dm-s-2);align-items:center}
+/* the composer is a component, not a field: a quiet hairline and a soft shadow, the same while you type in it */
+.dm-cpx-box{position:relative;background:var(--dm-surface);border-radius:var(--dm-r-box);box-shadow:var(--dm-shadow);transition:box-shadow var(--dm-t-fast)}
+@supports (corner-shape:squircle){.dm-cpx-box{corner-shape:squircle;border-radius:var(--dm-r-box-sq)}}
+/* everything in the box sits 16px from its edges (owner, 18 Nov): the attachments, the text, Send's edge and the dictation
+   line; the attach button's glyph lines up with the text, and the toolbar's controls share one centre line */
+.dm-cpx-att{display:flex;gap:6px;flex-wrap:wrap;padding:16px 16px 0}
+.dm-cpx-att:empty{display:none}
+.dm-cpx-att .dm-fchip{transition:color .32s,background .32s}
+/* a chip never runs past the box on a narrow card: it shrinks to the row and its name trims */
+.dm-cpx-att .dm-fchip{max-width:100%;min-width:0}
+.dm-cpx-att .dm-fchip .dm-n{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dm-cpx-att .dm-fchip .dm-x,.dm-cpx-att .dm-fchip .dm-rt{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;margin-right:-4px;color:var(--dm-muted)}
+@media (hover:hover) and (pointer:fine){.dm-cpx-att .dm-fchip .dm-x:hover,.dm-cpx-att .dm-fchip .dm-rt:hover{background:var(--dm-row);color:var(--dm-fg)}}
+.dm-cpx-att .dm-fchip .dm-spin{width:10px;height:10px}
+.dm-cpx-att .dm-fchip.dm-ld{color:var(--dm-muted)}
+.dm-cpx-att .dm-fchip.dm-err{color:var(--dm-bad);background:var(--dm-bad-bg);box-shadow:none}
+.dm-cpx-att .dm-fchip.dm-err .dm-rt{color:var(--dm-bad)}
+.dm-cpx-ta{display:block;width:100%;border:0;outline:0;resize:none;background:none;color:var(--dm-fg);font:inherit;font-size:14px;line-height:1.5;padding:14px 16px var(--dm-s-1);min-height:54px;max-height:160px;transition:color .32s}
+.dm-cpx-ta::placeholder{color:var(--dm-muted)}
+.dm-cpx-box[data-mode="voice"] .dm-cpx-ta{color:var(--dm-fg2)}
+.dm-cpx-rows{display:grid;padding:4px 16px 16px}
+.dm-cpx-bar,.dm-cpx-voice{grid-area:1/1;display:flex;align-items:center;gap:var(--dm-s-1);min-width:0;transition:opacity .32s var(--dm-ease),transform .42s var(--dm-ease)}
+.dm-cpx-voice{opacity:0;transform:translateY(6px);pointer-events:none;visibility:hidden;transition:opacity .32s var(--dm-ease),transform .42s var(--dm-ease),visibility 0s .32s}
+.dm-cpx-box[data-mode="voice"] .dm-cpx-bar{opacity:0;transform:translateY(-6px);pointer-events:none}
+.dm-cpx-box[data-mode="voice"] .dm-cpx-voice{opacity:1;transform:none;pointer-events:auto;visibility:visible;transition-delay:0s}
+.dm-cpx-bar>.dm-ib{width:32px;height:32px;flex:none}
+.dm-cpx-add[aria-expanded="true"]{background:var(--dm-chip);color:var(--dm-fg)}
+.dm-cpx-bar .dm-chip{height:32px;padding:0 10px;gap:6px;background:none;min-width:0;font-size:13px;color:var(--dm-fg2)}
+.dm-cpx-bar .dm-chip[aria-expanded="true"]{background:var(--dm-row);color:var(--dm-fg)}
+@media (hover:hover) and (pointer:fine){.dm-cpx-bar .dm-chip:hover{background:var(--dm-row);color:var(--dm-fg)}}
+.dm-cpx-bar .dm-chip>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dm-cpx-bar .dm-chip>svg:last-child{color:var(--dm-muted)}
+/* a narrow box: the context and mode chips keep only their icon (the name stays for screen readers, and in the tooltip) */
+/* (narrow, a chip shows only its icon and is a circle) */
+@container (max-width:400px){.dm-cpx-bar .dm-chip{width:32px;padding:0;justify-content:center}.dm-cpx-bar .dm-chip>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.dm-cpx-bar .dm-chip>svg:last-child{display:none}}
+.dm-cpx-send{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--dm-accent);color:var(--dm-on-accent);flex:none;transition:opacity .32s,transform .16s,background .16s}
+@media (hover:hover) and (pointer:fine){.dm-cpx-send:hover{background:var(--dm-accent-2)}}
+.dm-cpx-send[disabled]{opacity:1;cursor:not-allowed;background:var(--dm-dis-hatch),var(--dm-dis-fill);color:var(--dm-dis);box-shadow:var(--dm-soft-ring)}
+/* dictation: a red dot and a clock while it listens, the words arriving in the box, then Cancel or Done */
+.dm-cpx-rec{display:inline-flex;align-items:center;gap:var(--dm-s-2);font-size:13px;color:var(--dm-fg)}
+.dm-cpx-dot{width:8px;height:8px;border-radius:50%;background:var(--dm-bad-mark);animation:dm-cpxrec 1.6s var(--dm-ease-io) infinite}
+@keyframes dm-cpxrec{50%{opacity:.35}}
+.dm-cpx-tm{font-size:13px;margin-left:var(--dm-s-1)}
+.dm-cpx-voice .dm-pill{flex:none}
+.dm-pp-plus,.dm-pp-ctx,.dm-pp-mode{width:264px}
+.dm-cpx-bar>.dm-cpx-send{flex:none}
+/* nothing in it grows or shrinks when it is pressed (owner, 18 Nov); Studio's ink Send alone presses */
+.dm-cpx :is(.dm-ib,.dm-pill,.dm-chip):active,:root[data-style="studio"] .dm-cpx .dm-ib:active,:root [data-style="studio"] .dm-cpx .dm-ib:active,:root [data-style="studio"].dm-cpx .dm-ib:active{transform:none}
+@media (max-width:480px){.dm-cpx-bar .dm-cpx-ctx>span{max-width:88px}}
+/* Studio (owner, 18 Nov): the box takes the card's 22px round corners and its toolbar's controls are 28px. Send is the ink
+   button. A file that failed keeps the chip's white with its words and mark in red, no red fill */
+:root[data-style="studio"] .dm-cpx-box,:root [data-style="studio"] .dm-cpx-box,:root [data-style="studio"].dm-cpx-box{border-radius:var(--dm-r-card)}
+:root[data-style="studio"] .dm-cpx-att,:root [data-style="studio"] .dm-cpx-att,:root [data-style="studio"].dm-cpx-att{gap:4px}
+:root[data-style="studio"] .dm-cpx-bar>.dm-ib,:root [data-style="studio"] .dm-cpx-bar>.dm-ib,:root [data-style="studio"].dm-cpx-bar>.dm-ib{width:28px;height:28px}
+:root[data-style="studio"] .dm-cpx-bar .dm-chip,:root [data-style="studio"] .dm-cpx-bar .dm-chip,:root [data-style="studio"].dm-cpx-bar .dm-chip{height:28px;padding:0 8px;transition:background-color var(--dm-t-fast) var(--dm-ease),color var(--dm-t-fast) var(--dm-ease)}
+@container (max-width:400px){:root[data-style="studio"] .dm-cpx-bar .dm-chip,:root [data-style="studio"] .dm-cpx-bar .dm-chip,:root [data-style="studio"].dm-cpx-bar .dm-chip{width:28px;padding:0}}
+:root[data-style="studio"] :is(.dm-cpx-add,.dm-cpx-bar .dm-chip)[aria-expanded="true"],:root [data-style="studio"] :is(.dm-cpx-add,.dm-cpx-bar .dm-chip)[aria-expanded="true"],:root [data-style="studio"]:is(.dm-cpx-add,.dm-cpx-bar .dm-chip)[aria-expanded="true"]{background:var(--dm-row-on)}
+/* Send is the field's own Send (see the Studio section), 16px from the box's right and bottom edges, its corners the box's
+   less those 16px */
+:root[data-style="studio"] .dm-cpx-send,:root [data-style="studio"] .dm-cpx-send,:root [data-style="studio"].dm-cpx-send{width:28px;height:28px;border-radius:calc(var(--dm-r-card) - 16px)}
+:root[data-style="studio"] .dm-cpx-att .dm-fchip.dm-err,:root [data-style="studio"] .dm-cpx-att .dm-fchip.dm-err,:root [data-style="studio"].dm-cpx-att .dm-fchip.dm-err{background:var(--dm-surface);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dm-line) 50%,transparent)}
+:root[data-style="studio"] .dm-cpx-att .dm-fchip.dm-err .dm-ic,:root [data-style="studio"] .dm-cpx-att .dm-fchip.dm-err .dm-ic,:root [data-style="studio"].dm-cpx-att .dm-fchip.dm-err .dm-ic{color:var(--dm-bad-mark)}

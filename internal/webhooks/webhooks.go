@@ -38,6 +38,15 @@ type Args struct {
 
 func (Args) Kind() string { return "deliver_webhook" }
 
+// EventArgs delivers a non-task event, such as budget.alert.
+type EventArgs struct {
+	ApplicationID string          `json:"application_id"`
+	Event         string          `json:"event"`
+	Payload       json.RawMessage `json:"payload"`
+}
+
+func (EventArgs) Kind() string { return "deliver_webhook_event" }
+
 // Payload is the JSON body posted to the callback.
 type Payload struct {
 	Event         string          `json:"event"`
@@ -138,6 +147,55 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 	if err != nil {
 		return err
 	}
+	return send(ctx, webhookClient(w.Client), target, secret, payload.Event, payload.TaskID, body)
+}
+
+// EventWorker delivers a non-task event (currently budget.alert).
+type EventWorker struct {
+	river.WorkerDefaults[EventArgs]
+	DB     *pgxpool.Pool
+	Key    []byte
+	Client *http.Client
+}
+
+func (w *EventWorker) Work(ctx context.Context, job *river.Job[EventArgs]) error {
+	if w.DB == nil {
+		return nil
+	}
+	target, secret, err := webhookTarget(ctx, w.DB, w.Key, job.Args.ApplicationID)
+	if errors.Is(err, errNoWebhook) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if len(job.Args.Payload) == 0 {
+		return nil
+	}
+	return send(ctx, webhookClient(w.Client), target, secret, job.Args.Event, "", job.Args.Payload)
+}
+
+func webhookTarget(ctx context.Context, db *pgxpool.Pool, key []byte, appID string) (string, []byte, error) {
+	var target string
+	var secretEnc []byte
+	err := db.QueryRow(ctx, `SELECT COALESCE(webhook_url,''), webhook_secret_enc FROM applications WHERE id=$1`, appID).Scan(&target, &secretEnc)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, errNoWebhook
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	if target == "" || len(secretEnc) == 0 {
+		return "", nil, errNoWebhook
+	}
+	secret, err := secrets.Decrypt(key, appID, secretEnc)
+	if err != nil {
+		return "", nil, fmt.Errorf("webhook secret: %w", err)
+	}
+	return target, secret, nil
+}
+
+func send(ctx context.Context, client *http.Client, target string, secret []byte, event, taskID string, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -145,12 +203,14 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 	timestamp := time.Now().Unix()
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "ai-gateway-webhook/1")
-	req.Header.Set("X-Gateway-Event", payload.Event)
-	req.Header.Set("X-Gateway-Task-Id", payload.TaskID)
+	req.Header.Set("X-Gateway-Event", event)
+	if taskID != "" {
+		req.Header.Set("X-Gateway-Task-Id", taskID)
+	}
 	req.Header.Set("X-Gateway-Timestamp", strconv.FormatInt(timestamp, 10))
 	req.Header.Set("X-Gateway-Signature", Sign(secret, timestamp, body))
 
-	resp, err := w.client().Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("webhook delivery: %w", err)
 	}
@@ -167,9 +227,9 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 	}
 }
 
-func (w *Worker) client() *http.Client {
-	if w.Client != nil {
-		return w.Client
+func webhookClient(client *http.Client) *http.Client {
+	if client != nil {
+		return client
 	}
 	return &http.Client{
 		Timeout: 10 * time.Second,

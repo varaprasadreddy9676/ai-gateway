@@ -99,6 +99,7 @@ func (w *Worker) Client() (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &riverWorker{service: w})
 	river.AddWorker(workers, &webhooks.Worker{DB: w.db, Key: key})
+	river.AddWorker(workers, &webhooks.EventWorker{DB: w.db, Key: key})
 	c, err := river.NewClient(riverpgxv5.New(w.db), &river.Config{
 		Queues: map[string]river.QueueConfig{
 			"tasks":        {MaxWorkers: taskWorkers()},

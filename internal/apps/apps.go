@@ -17,6 +17,8 @@ var (
 	ErrName        = fmt.Errorf("%w: name is required", ErrInvalid)
 	ErrPriority    = fmt.Errorf("%w: priority must be between 1 and 4", ErrInvalid)
 	ErrMaxInflight = fmt.Errorf("%w: max_inflight cannot be negative", ErrInvalid)
+	ErrBudget      = fmt.Errorf("%w: budget_usd cannot be negative", ErrInvalid)
+	ErrBudgetAlert = fmt.Errorf("%w: budget_alert_pct must be between 1 and 100", ErrInvalid)
 )
 
 type CreatedKey struct{ ID, Key, Prefix string }
@@ -51,6 +53,15 @@ func normalize(a *store.Application) error {
 	}
 	if a.MaxInflight < 0 {
 		return ErrMaxInflight
+	}
+	if a.BudgetUSD < 0 {
+		return ErrBudget
+	}
+	if a.BudgetAlertPct == 0 {
+		a.BudgetAlertPct = 80
+	}
+	if a.BudgetAlertPct < 1 || a.BudgetAlertPct > 100 {
+		return ErrBudgetAlert
 	}
 	return nil
 }

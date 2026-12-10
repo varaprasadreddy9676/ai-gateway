@@ -1,0 +1,134 @@
+/* Generated from designme.dev by scripts/sync.mjs. Edit the site, then sync. */
+/* ---------- Terminal stream ---------- */
+/* the shell commands the agent runs, as a compact terminal: where it runs and how it is going in the header, then each
+   command with its output streaming in under it, and an exit code or a check with how long it took. Output longer than
+   five lines folds to its last four. The output is code (12px mono on a 1.8 line height); everything around it, the header,
+   the times, the agent's notes and the summary, is in the interface's own type. It sits on two columns (owner, 18 Nov): the
+   header's terminal mark, each command's $ (an edit's pencil, a note's spark) and the summary's mark are centred in one 16px
+   column 16px in, and the directory, the commands, their output and the notes' words all start 8px after it. It keeps no room
+   for output still to come (owner, 17 Nov): the terminal grows as lines arrive (grow()) up to 420px, then its output scrolls
+   under the header and keeps to its newest line */
+.dm-tmx{display:flex;flex-direction:column;max-height:420px;overflow:hidden}
+.dm-tmx>.dm-grow{max-height:420px;min-height:0}
+/* the head's controls (Copy, the tallest, at 30px) have 16px above them and 16px down to the hairline, as a footer's do */
+.dm-tmx-h{display:flex;align-items:center;gap:var(--dm-s-2);height:calc(30px + 2 * var(--dm-s-4) + 1px);flex:none;padding:0 var(--dm-s-4);border-bottom:1px solid color-mix(in srgb,var(--dm-line) 50%,transparent)}
+.dm-tmx-ic{width:16px;display:grid;place-items:center;color:var(--dm-fg2);flex:none}
+/* (the directory and the state take a line as tall as their letters, so their words sit on the header's centre line) */
+.dm-tmx-cwd{min-width:0;flex:0 1 auto;font-size:12.5px;line-height:15px;color:var(--dm-fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dm-tmx-st{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:12px;line-height:15px;white-space:nowrap}
+.dm-tmx-st .dm-g{display:grid;place-items:center;flex:none}
+.dm-tmx-st .dm-spin{width:10px;height:10px}
+.dm-tmx-h .dm-sp{flex:1}
+/* a narrow card (a phone) keeps every part of the head whole, so the state never runs into Stop (fix, 23 Nov): the state, Stop
+   and Copy never shrink; under 300px Stop shows its icon only (its label stays for screen readers), and under 250px the
+   directory, which by then would show only an ellipsis, gives way */
+.dm-tmx-h{container:tmxh/inline-size}
+.dm-tmx-st,.dm-tmx-h :is(.dm-pill,.dm-ib){flex:none}
+@container tmxh (max-width:300px){.dm-tmx .dm-tmx-h .dm-pill.dm-tmx-stop{width:28px;padding:0;gap:0;justify-content:center;font-size:0}}
+@container tmxh (max-width:250px){.dm-tmx-cwd{display:none}}
+/* nothing in it grows or shrinks when it is pressed (owner, 18 Nov) */
+.dm-tmx :is(.dm-ib,.dm-pill):active,:root[data-style="studio"] .dm-tmx .dm-ib:active,:root [data-style="studio"] .dm-tmx .dm-ib:active,:root [data-style="studio"].dm-tmx .dm-ib:active{transform:none}
+/* Copy's tick is the vivid mark green, in place of its icon and at its size (owner, 18 Nov) */
+.dm-tmx .dm-ib.dm-copied{color:var(--dm-ok-mark)!important}
+@media (hover:hover) and (pointer:fine){.dm-tmx .dm-ib.dm-copied:hover{color:var(--dm-ok-mark)!important}}
+.dm-tmx-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--dm-s-2) 0;font-size:12px;line-height:1.8;scrollbar-width:thin;scrollbar-color:var(--dm-rail) transparent}
+.dm-tmx-body::-webkit-scrollbar{width:8px}
+.dm-tmx-body::-webkit-scrollbar-track{background:transparent}
+.dm-tmx-body::-webkit-scrollbar-thumb{background:var(--dm-rail);border:2px solid transparent;background-clip:padding-box;border-radius:var(--dm-r-pill)}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-tmx-body:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *))::-webkit-scrollbar-thumb{border-radius:0}
+/* the commands, their output and an edit's lines are code: mono, the only place it is used */
+.dm-tmx-body code{font:inherit;font-family:var(--dm-mono);font-size:12px}
+.dm-tmx-blk+.dm-tmx-blk{margin-top:var(--dm-s-1)}
+/* (a whole-pixel line, so the command's code and its time, in their two fonts, land on one baseline) */
+.dm-tmx-cmd{display:flex;align-items:center;gap:var(--dm-s-2);padding:0 var(--dm-s-4);line-height:22px}
+.dm-tmx-p{width:16px;flex:none;display:grid;place-items:center;color:var(--dm-fg2)}
+code.dm-tmx-p{font-weight:500;color:var(--dm-accent-fg,var(--dm-fg))}
+.dm-tmx-c{flex:1;min-width:0;font-weight:500;color:var(--dm-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dm-tmx-m{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dm-muted);white-space:nowrap;flex:none}
+.dm-tmx-m .dm-g{display:grid;place-items:center}
+.dm-tmx-m .dm-spin{width:10px;height:10px}
+.dm-tmx-m .dm-ok{display:grid;color:var(--dm-ok-mark)}
+.dm-tmx-m .dm-add{color:var(--dm-add)}.dm-tmx-m .dm-del{color:var(--dm-del)}
+/* the output wraps inside the panel, so a long line never pushes the page sideways */
+.dm-tmx-o{display:block;padding:0 var(--dm-s-4) 0 40px;color:var(--dm-fg2);white-space:pre-wrap;overflow-wrap:anywhere}
+.dm-tmx-l{display:block}
+.dm-tmx-l.dm-ok{color:var(--dm-ok)}.dm-tmx-l.dm-bad{color:var(--dm-bad)}.dm-tmx-l.dm-mu{color:var(--dm-muted)}
+/* a streaming log never pulses (owner, 26 Nov): each line, command, note and edit that arrives opens its own height in 180ms
+   (between the motion pieces' quick and calm times, about one line's arrival apart) as its words fade in, and the line that folds
+   away above the last four closes in the same time and curve, so the log's height moves in one continuous line and the card,
+   which follows its content frame by frame (growFit()), never lags behind it: the newest line never sits in the card's padding
+   and the cursor under it never hides. A line moved into the folded part stays still (.still). Where a browser can't ease to
+   an auto height, lines arrive as before and the card springs to them */
+@keyframes dm-tmxopen{from{height:0;margin-top:0;margin-bottom:0;opacity:0;clip-path:inset(0 0 100% 0)}to{clip-path:inset(0)}}
+@keyframes dm-tmxshut{from{clip-path:inset(0)}to{height:0;margin-top:0;margin-bottom:0;opacity:0;clip-path:inset(0 0 100% 0)}}
+@supports (interpolate-size:allow-keywords){
+  .dm-tmx-body{interpolate-size:allow-keywords}
+  .dm-tmx-body>:is(.dm-tmx-blk,.dm-tmx-note),.dm-tmx-o>.dm-tmx-l:not(.dm-still),.dm-tmx-df,.dm-tmx-more.dm-opens{animation:dm-tmxopen 180ms var(--dm-ease) backwards}
+  .dm-tmx-o>.dm-tmx-l.dm-gone{animation:dm-tmxshut 180ms var(--dm-ease) forwards}
+}
+/* (its hover fill ends on the content's 16px edge, as the output above it does) */
+.dm-tmx-more{display:flex;align-items:center;gap:6px;width:calc(100% - 48px);margin:0 var(--dm-s-4) 0 32px;padding:0 8px;border-radius:var(--dm-r-sm);font-size:12px;line-height:inherit;text-align:left;color:var(--dm-muted);transition:color var(--dm-t-fast),background-color var(--dm-t-fast)}
+@media (hover:hover) and (pointer:fine){.dm-tmx-more:hover{color:var(--dm-fg);background:var(--dm-row)}}
+/* its motion (the core's motion pieces, owner, 26 Nov): Stop, Copy and the folded lines' button press at once (.mx-press); Copy's
+   tick, and a mark that changes (the header's and each command's spinner into its tick, Exit tag or Stopped), crossfade in place
+   (.mx-ic, iconSwap()); the terminal grows on the spring (.mx-grow) */
+.dm-tmx-more .dm-sp{flex:1}
+.dm-tmx-more svg{transition:transform var(--dm-t) var(--dm-ease)}
+.dm-tmx-more[aria-expanded="true"] svg{transform:rotate(180deg)}
+/* folded lines are hidden once they have folded away, so nothing measures the clipped part as if it were drawn */
+.dm-tmx-blk .dm-fold.dm-shut>*{visibility:hidden;transition:visibility 0s var(--dm-t)}
+/* what the agent says between commands: its spark in the marks' column and its words on the commands' column, shimmering
+   while it is still working it out */
+.dm-tmx-note{display:flex;gap:var(--dm-s-2);margin:var(--dm-s-2) var(--dm-s-4);font-size:12.5px;line-height:1.5;color:var(--dm-fg2)}
+.dm-tmx-note>svg{flex:none;margin:3px 2px 0;color:var(--dm-accent-fg,var(--dm-accent))}
+.dm-tmx-note .dm-shim{font-size:inherit}
+/* once the run is over, the line at the foot: its mark in the marks' column and how many commands ran (a finished line has
+   no clock, owner, 18 Nov) */
+.dm-tmx-f{display:flex;align-items:center;gap:var(--dm-s-2);padding:var(--dm-s-4);border-top:1px solid color-mix(in srgb,var(--dm-line) 50%,transparent);font-size:13px}
+.dm-tmx-f .dm-g{width:16px;display:grid;place-items:center;flex:none;color:var(--dm-ok-mark)}
+.dm-tmx-f.dm-stop .dm-g{color:var(--dm-muted)}.dm-tmx-f.dm-bad .dm-g{color:var(--dm-bad-mark)}
+/* the run's state in the header: a neutral tag while it runs, its words shimmering as every loader's do (owner, 19 Nov), then
+   the green tint once it passes or the red one if it failed */
+.dm-tmx-st{height:22px;padding:0 var(--dm-s-2);border-radius:var(--dm-r-tag);background:var(--dm-chip-fill);color:var(--dm-fg2);transition:background .3s,color .3s}
+.dm-tmx-sv.dm-shim{font-size:inherit}
+.dm-tmx-st.dm-ok,.dm-tmx-st.dm-ok .dm-g{background:var(--dm-ok-bg);color:var(--dm-ok)}
+.dm-tmx-st.dm-bad,.dm-tmx-st.dm-bad .dm-g{background:var(--dm-bad-bg);color:var(--dm-bad)}
+/* while it runs, a light sweeps along the header's lower edge */
+.dm-tmx-h{position:relative}
+.dm-tmx-h::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;background:linear-gradient(90deg,transparent,var(--dm-accent-mark,var(--dm-accent)),transparent) 0 0/40% 100% no-repeat;opacity:0;transition:opacity .4s;pointer-events:none}
+.dm-tmx.dm-live .dm-tmx-h::after{opacity:1;animation:dm-tmxsweep 1.8s var(--dm-ease-io) infinite}
+@keyframes dm-tmxsweep{from{background-position:-60% 0}to{background-position:160% 0}}
+/* each command and edit has a line down its left: neutral grey, the accent while it runs and red if it failed (colour only
+   where it means something: what is running, and what failed) */
+.dm-tmx-blk{position:relative}
+.dm-tmx-blk::before{content:"";position:absolute;left:7px;top:4px;bottom:4px;width:2px;border-radius:1px;background:var(--dm-rail);transition:background .3s}
+.dm-tmx-blk[data-s="run"]::before{background:var(--dm-accent-mark,var(--dm-accent));animation:dm-tmxpulse 1.4s var(--dm-ease-io) infinite}
+.dm-tmx-blk[data-s="bad"]::before{background:var(--dm-bad-mark)}
+@keyframes dm-tmxpulse{50%{opacity:.35}}
+/* an edit shows the lines it changed, removed in red and added in green, each on its own tint; the words start on the
+   output's column, their tint reaching 8px out round them */
+.dm-tmx-df{display:block;margin:2px var(--dm-s-4) var(--dm-s-1) 32px;border-radius:var(--dm-r-sm);overflow:hidden}
+.dm-tmx-df span{display:block;padding:1px var(--dm-s-2);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dm-fg2)}
+.dm-tmx-df .dm-a{background:color-mix(in srgb,var(--dm-add) 10%,transparent)}.dm-tmx-df .dm-a::first-letter{color:var(--dm-add)}
+.dm-tmx-df .dm-d{background:color-mix(in srgb,var(--dm-del) 10%,transparent)}.dm-tmx-df .dm-d::first-letter{color:var(--dm-del)}
+/* a block cursor blinks after the newest line while the run goes on */
+.dm-tmx.dm-live .dm-tmx-body::after{content:"";display:block;width:7px;height:14px;margin:var(--dm-s-1) 0 0 40px;background:var(--dm-fg2);animation:dm-bpblink 1.1s steps(1,end) infinite}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-tmx-h:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *))::after{background:repeating-linear-gradient(90deg,var(--dm-accent-mark) 0 6px,transparent 6px 12px);animation:dm-tmxmarch .6s steps(4) infinite}
+@keyframes dm-tmxmarch{to{background-position:12px 0}}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-tmx-blk:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *))::before{width:1px}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-tmx-blk[data-s="run"]:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *))::before{animation:dm-bpblink 1.1s steps(1,end) infinite}
+/* Studio (owner, 18 Nov): an off-white head strip with the directory and the run's state, Stop and Copy 16px from the card's
+   edges and the strip's hairline as 28px pills (owner, 23 Nov); the output on white, 16px in, with no coloured lines (the mark at each command's end says how it went)
+   and the $ in grey; and once the run is over, the summary as the off-white foot strip */
+:root[data-style="studio"] .dm-tmx-h,:root [data-style="studio"] .dm-tmx-h,:root [data-style="studio"].dm-tmx-h{height:calc(28px + 2 * var(--dm-strip-y) + 1px);padding:0 16px;background:var(--dm-strip);border-bottom-color:var(--dm-line);border-radius:var(--dm-r-card) var(--dm-r-card) 0 0}
+:root[data-style="studio"] .dm-tmx-h::after,:root [data-style="studio"] .dm-tmx-h::after,:root [data-style="studio"].dm-tmx-h::after,:root[data-style="studio"] .dm-tmx-blk::before,:root [data-style="studio"] .dm-tmx-blk::before,:root [data-style="studio"].dm-tmx-blk::before{display:none}
+:root[data-style="studio"] .dm-tmx .dm-ib,:root [data-style="studio"] .dm-tmx .dm-ib,:root [data-style="studio"].dm-tmx .dm-ib{width:28px;height:28px}
+:root[data-style="studio"] .dm-tmx-body,:root [data-style="studio"] .dm-tmx-body,:root [data-style="studio"].dm-tmx-body{padding:12px 0}
+:root[data-style="studio"] :where([data-dm],.dm-tip,.dm-kbx-k.dm-ghost) code.dm-tmx-p,:root [data-style="studio"] :where([data-dm],.dm-tip,.dm-kbx-k.dm-ghost) code.dm-tmx-p,:root [data-style="studio"]:where([data-dm],.dm-tip,.dm-kbx-k.dm-ghost) code.dm-tmx-p{color:var(--dm-muted)}
+:root[data-style="studio"] .dm-tmx-note>svg,:root [data-style="studio"] .dm-tmx-note>svg,:root [data-style="studio"].dm-tmx-note>svg{color:var(--dm-fg2)}
+:root[data-style="studio"] .dm-tmx-f,:root [data-style="studio"] .dm-tmx-f,:root [data-style="studio"].dm-tmx-f{padding:var(--dm-strip-y) 16px;line-height:28px;font-size:12.5px;background:var(--dm-strip);border-top-color:var(--dm-line);border-radius:0 0 var(--dm-r-card) var(--dm-r-card)}
+:root[data-style="studio"] .dm-tmx-f:not(.dm-stop,.dm-bad) .dm-g,:root [data-style="studio"] .dm-tmx-f:not(.dm-stop,.dm-bad) .dm-g,:root [data-style="studio"].dm-tmx-f:not(.dm-stop,.dm-bad) .dm-g{color:color-mix(in srgb,var(--dm-ok-mark) 80%,var(--dm-ok))}
+:root[data-style="studio"] .dm-tmx-st,:root [data-style="studio"] .dm-tmx-st,:root [data-style="studio"].dm-tmx-st{transition:background-color var(--dm-t-fast) var(--dm-ease),color var(--dm-t-fast) var(--dm-ease)}
+/* (on the off-white strip the state's grey chip is a step darker, so it shows as a chip does on white) */
+:root[data-style="studio"] .dm-tmx-st:not(.dm-ok,.dm-bad),:root [data-style="studio"] .dm-tmx-st:not(.dm-ok,.dm-bad),:root [data-style="studio"].dm-tmx-st:not(.dm-ok,.dm-bad){background:var(--dm-chip-fill-h)}
+:root[data-style="studio"] .dm-tmx-more,:root [data-style="studio"] .dm-tmx-more,:root [data-style="studio"].dm-tmx-more{transition:color var(--dm-t-fast) var(--dm-ease),background-color var(--dm-t-fast) var(--dm-ease)}

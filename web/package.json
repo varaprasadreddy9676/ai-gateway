@@ -22,6 +22,7 @@
     "@tanstack/react-query": "5.108.7",
     "@tanstack/react-router": "1.171.0",
     "@tanstack/react-table": "9.3.1",
+    "border-beam": "^1.4.1",
     "cmdk": "^1.1.1",
     "lucide-react": "1.89.0",
     "motion": "^15.0.2",
@@ -32,6 +33,7 @@
     "recharts": "3.11.3",
     "remark-gfm": "4.0.1",
     "sonner": "2.0.8",
+    "thinking-orbs": "^0.3.2",
     "zod": "4.6.7"
   },
   "devDependencies": {

@@ -139,3 +139,47 @@ func TestChatReturns429WhenApplicationIsAtCapacity(t *testing.T) {
 		t.Fatalf("error type = %q, want rate_limited", out.Error.Type)
 	}
 }
+
+func TestAdmitEnforcesMonthlyBudget(t *testing.T) {
+	testServer(t)
+	ctx := context.Background()
+	cases := []struct {
+		name        string
+		budget      float64
+		currentCost float64
+		oldCost     float64
+		wantBlocked bool
+	}{
+		{"spent below the budget", 10, 3, 0, false},
+		{"spent at the budget", 10, 10, 0, true},
+		{"previous months do not count", 10, 1, 100, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			app := "budget-" + randomID()
+			if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO applications(id,name,budget_usd) VALUES($1,$1,$2)`, app, tc.budget); err != nil {
+				t.Fatal(err)
+			}
+			if tc.currentCost > 0 {
+				if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO requests(application_id,profile,kind,started_at,duration_ms,status,cost_usd) VALUES($1,'p','chat',now(),1,'succeeded',$2)`, app, tc.currentCost); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.oldCost > 0 {
+				if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO requests(application_id,profile,kind,started_at,duration_ms,status,cost_usd) VALUES($1,'p','chat',now()-interval '2 months',1,'succeeded',$2)`, app, tc.oldCost); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tx, err := apiTestStore.DB.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			var budgetErr *admission.BudgetError
+			_, err = admission.Admit(ctx, tx, app)
+			if errors.As(err, &budgetErr) != tc.wantBlocked {
+				t.Fatalf("limited = %v, want %v (err %v)", errors.As(err, &budgetErr), tc.wantBlocked, err)
+			}
+		})
+	}
+}

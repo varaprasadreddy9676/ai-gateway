@@ -1,0 +1,133 @@
+/* Generated from designme.dev by scripts/sync.mjs. Edit the site, then sync. */
+/* ---------- Attachment tray ---------- */
+/* a drop zone, then the files as plain rows. Each file wears its type's hue: its badge, its ring and the wash that fills its
+   row from the left as it uploads. Once it is up the agent reads it (the line shimmers) and says what it found, like 12 pages */
+.dm-atx{display:flex;flex-direction:column;gap:10px}
+/* its motion (the core's motion pieces, owner, 26 Nov): a press on a file's remove button shows at once (.mx-press), and in
+   Studio the card grows with its files on the spring (.mx-grow) */
+.dm-atx-drop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:26px var(--dm-s-4);border-radius:var(--dm-r-card);background:none;cursor:pointer;position:relative;font-size:13.5px;transition:background .35s,box-shadow .35s,transform .45s var(--dm-ease)}
+/* the dashed edge is drawn in SVG so its dashes can march around the corners: drifting slowly at rest, taking the accent
+   under the pointer, and marching faster while a file is dragged over */
+.dm-atx-ants{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.dm-atx-ants rect{fill:none;stroke:var(--dm-faint);stroke-width:1.5;stroke-linecap:round;stroke-dasharray:4.5px var(--dm-ag,6.5px);transition:stroke .35s}
+@keyframes dm-atxants{to{stroke-dashoffset:calc(var(--dm-ap,11px) * -1)}}
+.dm-atx-drop.dm-over{background:var(--dm-accent-bg)}
+@media (hover:hover) and (pointer:fine){.dm-atx-drop:hover{background:var(--dm-accent-bg)}}
+.dm-atx-drop.dm-over .dm-atx-ants rect{stroke:var(--dm-accent-mark,var(--dm-accent))}
+@media (hover:hover) and (pointer:fine){.dm-atx-drop:hover .dm-atx-ants rect{stroke:var(--dm-accent-mark,var(--dm-accent))}}
+.dm-atx-ants rect{animation:dm-atxants 2.6s linear infinite}
+.dm-atx-drop.dm-over .dm-atx-ants rect{animation-duration:.9s}
+.dm-atx-drop.dm-over{transform:scale(1.015)}
+.dm-atx-file{position:absolute;inset:0;opacity:0;cursor:pointer}
+/* the file input is clear over the drop zone, so the zone shows its focus */
+.dm-atx-drop:has(.dm-atx-file:focus-visible){outline:2px solid var(--dm-focus);outline-offset:2px}
+.dm-atx-ic{position:relative;width:34px;height:34px;border-radius:calc(11px * var(--dm-rk-l,var(--dm-rk)));background:var(--dm-surface);box-shadow:var(--dm-shadow);display:grid;place-items:center;color:var(--dm-fg2);transition:transform .45s var(--dm-ease),background .35s,color .35s}
+.dm-atx-drop.dm-over .dm-atx-ic{transform:translateY(-3px);background:var(--dm-surface);color:var(--dm-accent-fg,var(--dm-accent))}
+@media (hover:hover) and (pointer:fine){.dm-atx-drop:hover .dm-atx-ic{transform:translateY(-3px);background:var(--dm-surface);color:var(--dm-accent-fg,var(--dm-accent))}}
+/* while a file is over the zone its arrow bobs, and rings spread from the badge */
+.dm-atx-drop.dm-over .dm-atx-ic .dm-i{animation:dm-atxbob .9s var(--dm-ease-io) infinite}
+@keyframes dm-atxbob{50%{transform:translateY(-2px)}}
+.dm-atx-ic::before,.dm-atx-ic::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:0 0 0 1.5px var(--dm-accent-mark,var(--dm-accent));opacity:0;pointer-events:none}
+.dm-atx-drop.dm-over .dm-atx-ic::before{animation:dm-atxring 1.4s var(--dm-ease) infinite}
+.dm-atx-drop.dm-over .dm-atx-ic::after{animation:dm-atxring 1.4s var(--dm-ease) .7s infinite}
+@keyframes dm-atxring{from{opacity:.5;transform:scale(1)}to{opacity:0;transform:scale(1.9)}}
+.dm-atx-sample{color:var(--dm-accent-fg,var(--dm-accent));font-weight:500;position:relative;z-index:1}
+.dm-atx-list{display:flex;flex-direction:column;gap:2px}
+.dm-atx-it{--dm-p:0%;position:relative;display:flex;align-items:center;gap:10px;padding:var(--dm-s-2) 6px var(--dm-s-2) var(--dm-s-2);border-radius:var(--dm-r-in);overflow:hidden;background:linear-gradient(90deg,color-mix(in srgb,var(--dm-c,var(--dm-accent)) 8%,transparent) calc(var(--dm-p) - 24px),color-mix(in srgb,var(--dm-c,var(--dm-accent)) 16%,transparent) calc(var(--dm-p) - 1px),transparent var(--dm-p)) no-repeat}
+/* the wash fades once the file is up */
+.dm-atx-it.dm-up{background-size:0 100%;transition:background-size .6s var(--dm-ease) .2s}
+.dm-atx-ti{width:30px;height:30px;border-radius:calc(9px * var(--dm-rk-m,var(--dm-rk)));display:grid;place-items:center;flex:none;font-size:9.5px;font-weight:500;letter-spacing:.02em;color:var(--dm-c);background:var(--dm-cb)}
+.dm-atx-n{flex:1;min-width:0;font-size:13px}
+.dm-atx-nm{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dm-atx-m{display:block;font-size:12px;color:var(--dm-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dm-atx-m .dm-shim{font-size:inherit}
+/* on the wash, the line steps up a grey so it keeps its contrast */
+.dm-atx-it:not(.dm-up) .dm-atx-m{color:var(--dm-fg2)}
+.dm-atx-ring{width:22px;height:22px;flex:none}
+.dm-atx-ring circle{transition:stroke-dashoffset .3s linear}
+.dm-atx-ok{display:grid;place-items:center;width:22px;flex:none;color:var(--dm-ok)}
+.dm-atx-ok .dm-i{animation:dm-atxpop .45s var(--dm-ease) backwards}
+@keyframes dm-atxpop{0%{transform:scale(.4);opacity:0}60%{transform:scale(1.15);opacity:1}100%{transform:none}}
+.dm-atx-rd{display:grid;place-items:center;width:22px;flex:none;color:var(--dm-c)}
+.dm-atx-rd .dm-spin{width:12px;height:12px}
+/* (a file's remove button is a 28px icon button, as most icon buttons in a row are) */
+.dm-atx-it .dm-ib{width:28px;height:28px;flex:none}
+.dm-atx-sum{font-size:12.5px;text-align:center;min-height:18px}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-atx-it:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){background:linear-gradient(var(--dm-c,var(--dm-accent)),var(--dm-c,var(--dm-accent))) 0 100%/var(--dm-p) 2px no-repeat}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-atx-it.dm-up:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){background-size:0 2px}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-atx-drop.dm-over .dm-atx-ic:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *))::before{animation:dm-atxringbp 1s steps(4,end) infinite}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-atx-drop.dm-over .dm-atx-ic:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *))::after{animation:none}
+@keyframes dm-atxringbp{from{opacity:.6;transform:scale(1)}to{opacity:0;transform:scale(1.6)}}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-atx-ok .dm-i:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){animation:none}
+/* Studio (owner, 18 Nov): one card that grows as files arrive (grow()), its content 16px from each edge, and the whole card is
+   the drop target: a file dragged over it fills it with the row grey and draws a dashed hairline 8px in from its edge. Empty,
+   it shows Studio's empty state (.atx-em): a small sketch of a file list on a white card, the title, one muted line with a
+   browse link, and Add sample files. Files are rows with hairline dividers under their text: one neutral grey circle with the
+   type's letters for every file (owner, 18 Nov: one colour, not a hue per type), and while a file uploads its divider becomes
+   a rail that fills with ink, the same for every file, a soft sheen running along
+   it while the agent reads, then fades as a green tick draws itself. Once there are files, the off-white foot strip (.atx-ft)
+   says what the agent can read, its count rolling as each file is read, and holds Add files 16px from the card's side and
+   bottom and from the strip's hairline (owner, 23 Nov) */
+/* (the dashed hairline is an outline drawn 8px inside the card, so it follows the card's corners) */
+:root[data-style="studio"] .dm-atx,:root [data-style="studio"] .dm-atx,:root [data-style="studio"].dm-atx{position:relative;gap:0;background:var(--dm-surface);border-radius:var(--dm-r-card);box-shadow:var(--dm-shadow);overflow:clip;outline:1px dashed transparent;outline-offset:-9px;transition:background-color var(--dm-t-fast) var(--dm-ease),outline-color var(--dm-t-fast) var(--dm-ease)}
+:root[data-style="studio"] .dm-atx.dm-over,:root [data-style="studio"] .dm-atx.dm-over,:root [data-style="studio"].dm-atx.dm-over{background:var(--dm-row);outline-color:var(--dm-faint)}
+/* the empty state, the lab's: the sketch is a white card with a hairline and three rows, each a square and a bar,
+   fading downward; under it the title, one grey line and a secondary button */
+.dm-atx-em{display:flex;flex-direction:column;align-items:center;gap:4px;padding:16px;text-align:center}
+.dm-atx-em b{font-size:13.5px;line-height:18px;font-weight:500;color:var(--dm-fg)}
+.dm-atx-em>span:not(.dm-atx-em-art){max-width:290px;font-size:12.5px;line-height:1.5;color:var(--dm-muted)}
+.dm-atx-em .dm-pill{margin-top:12px}
+.dm-atx-em-art{position:relative;display:block;width:136px;height:70px;margin:0 0 16px;border-radius:calc(10px * var(--dm-rk-l,var(--dm-rk)));background:var(--dm-surface);box-shadow:var(--dm-shadow)}
+.dm-atx-em-art::before{content:"";position:absolute;left:14px;top:14px;width:10px;height:10px;border-radius:3px;background:var(--dm-ghost);box-shadow:0 16px 0 var(--dm-ghost),0 32px 0 var(--dm-ghost-2)}
+.dm-atx-em-art::after{content:"";position:absolute;left:32px;top:16px;width:58px;height:6px;border-radius:3px;background:var(--dm-ghost);box-shadow:0 16px 0 var(--dm-ghost),0 32px 0 var(--dm-ghost-2)}
+/* the browse link wraps a clear file input, so it opens the file dialog and shows the keyboard's focus */
+.dm-atx-br{position:relative;color:var(--dm-accent-fg,var(--dm-accent));font-weight:500;cursor:pointer}
+@media (hover:hover) and (pointer:fine){.dm-atx-br:hover{text-decoration:underline;text-underline-offset:2px}}
+.dm-atx-br:has(.dm-atx-file:focus-visible),.dm-atx-add:has(:focus-visible){outline:2px solid var(--dm-focus);outline-offset:2px}
+.dm-atx-br:has(.dm-atx-file:focus-visible){border-radius:4px}
+/* the empty state shows until the first file lands, and the foot strip from then on */
+.dm-atx-list:not(:empty)~.dm-atx-em,.dm-atx-list:empty~.dm-atx-ft{display:none}
+/* (on a phone the count can take two lines: the strip grows with it and Add files stays 16px from the corner) */
+.dm-atx-ft{display:flex;align-items:flex-end;gap:12px;padding:var(--dm-strip-y) 16px;background:var(--dm-strip);border-top:1px solid var(--dm-line);border-radius:0 0 var(--dm-r-card) var(--dm-r-card)}
+.dm-atx-add{position:relative;overflow:hidden;flex:none;margin-left:auto;cursor:pointer}
+:root[data-style="studio"] .dm-atx-list,:root [data-style="studio"] .dm-atx-list,:root [data-style="studio"].dm-atx-list{gap:0;padding:0 16px}
+:root[data-style="studio"] .dm-atx-list:not(:empty),:root [data-style="studio"] .dm-atx-list:not(:empty),:root [data-style="studio"].dm-atx-list:not(:empty){padding-block:6px}
+/* while the last file is still going up its rail is the lowest thing in the list, so the list keeps 16px under it before the
+   foot strip (owner, 18 Nov); once it is read its rail goes, and its words are the lowest, 16px from the strip as they are */
+:root[data-style="studio"] .dm-atx-list:has(>.dm-atx-it:last-child :is(.dm-atx-ring,.dm-atx-rd)),:root [data-style="studio"] .dm-atx-list:has(>.dm-atx-it:last-child :is(.dm-atx-ring,.dm-atx-rd)),:root [data-style="studio"].dm-atx-list:has(>.dm-atx-it:last-child :is(.dm-atx-ring,.dm-atx-rd)){padding-bottom:16px}
+:root[data-style="studio"] .dm-atx-it,:root [data-style="studio"] .dm-atx-it,:root [data-style="studio"].dm-atx-it{gap:12px;padding:10px 0;border-radius:0;overflow:visible;background:none}
+:root[data-style="studio"] .dm-atx-it.dm-up,:root [data-style="studio"] .dm-atx-it.dm-up,:root [data-style="studio"].dm-atx-it.dm-up{background:none}
+/* the divider under a row's text (.atx-ln, Studio's own), which is the upload's rail while the file goes up, its ink fill
+   clipped to the progress with a soft sheen running along it; a file that is read keeps the hairline, the last one none */
+.dm-atx-ln{position:absolute;left:44px;right:0;bottom:0;height:1px;border-radius:999px;background:var(--dm-line);pointer-events:none;transition:height var(--dm-t) var(--dm-ease),background-color var(--dm-t) var(--dm-ease)}
+.dm-atx-it:last-child .dm-atx-ln{background:transparent}
+.dm-atx-it:not(:has(.dm-atx-ok)) .dm-atx-ln{height:2px;background:var(--dm-rail)}
+.dm-atx-ln i{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(90deg,var(--dm-fg) 40%,color-mix(in srgb,var(--dm-fg) 35%,var(--dm-surface)) 50%,var(--dm-fg) 60%) 0 0/250% 100%;clip-path:inset(0 calc(100% - var(--dm-p)) 0 0 round 999px);transition:clip-path .2s linear,opacity .4s var(--dm-ease);animation:dm-atxsheen 1.6s linear infinite}
+.dm-atx-it:has(.dm-atx-ok) .dm-atx-ln i{opacity:0;animation:none}
+@keyframes dm-atxsheen{from{background-position:100% 0}to{background-position:0 0}}
+:root[data-style="studio"] .dm-atx-ti,:root [data-style="studio"] .dm-atx-ti,:root [data-style="studio"].dm-atx-ti{position:relative;width:32px;height:32px;border-radius:50%;font-size:9.5px;color:var(--dm-fg2);background:var(--dm-chip)}
+:root[data-style="studio"] .dm-atx-it .dm-atx-m,:root [data-style="studio"] .dm-atx-it .dm-atx-m,:root [data-style="studio"].dm-atx-it .dm-atx-m,:root[data-style="studio"] .dm-atx-it:not(.dm-up) .dm-atx-m,:root [data-style="studio"] .dm-atx-it:not(.dm-up) .dm-atx-m,:root [data-style="studio"].dm-atx-it:not(.dm-up) .dm-atx-m{color:var(--dm-muted)}
+/* the upload's own ring stays for screen readers; the rail shows the progress */
+:root[data-style="studio"] .dm-atx-ring,:root [data-style="studio"] .dm-atx-ring,:root [data-style="studio"].dm-atx-ring{opacity:0}
+:root[data-style="studio"] .dm-atx-rd,:root [data-style="studio"] .dm-atx-rd,:root [data-style="studio"].dm-atx-rd{color:var(--dm-muted)}
+/* read: a green disc lands and its tick draws itself */
+.dm-atx-okc{display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--dm-ok-mark);color:var(--dm-surface);animation:dm-atxokin .32s var(--dm-ease) backwards}
+.dm-atx-okc svg{width:10px;height:10px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.dm-atx-okc path{stroke-dasharray:1;stroke-dashoffset:1;animation:dm-atxokdraw .34s var(--dm-ease) .16s forwards}
+@keyframes dm-atxokin{from{opacity:0;transform:scale(.5)}}
+@keyframes dm-atxokdraw{to{stroke-dashoffset:0}}
+/* the remove button sits on the content's 16px edge, where the dividers end */
+:root[data-style="studio"] .dm-atx-it .dm-ib,:root [data-style="studio"] .dm-atx-it .dm-ib,:root [data-style="studio"].dm-atx-it .dm-ib{width:28px;height:28px}
+@media (hover:hover) and (pointer:fine){:root[data-style="studio"] .dm-atx-it .dm-ib:hover,:root [data-style="studio"] .dm-atx-it .dm-ib:hover,:root [data-style="studio"].dm-atx-it .dm-ib:hover{background:var(--dm-row);color:var(--dm-fg)}}
+/* in the foot strip: what the agent can read now, its count rolling up as each file is read. The tick and the words belong
+   together (owner, 18 Nov): the tick on the content's edge, 8px, then the words */
+:root[data-style="studio"] .dm-atx-sum,:root [data-style="studio"] .dm-atx-sum,:root [data-style="studio"].dm-atx-sum{display:flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:0;padding:5px 0;font-size:12.5px;line-height:18px;text-align:left;color:var(--dm-fg2)}
+:root[data-style="studio"] .dm-atx-sum:empty,:root [data-style="studio"] .dm-atx-sum:empty,:root [data-style="studio"].dm-atx-sum:empty{display:none}
+/* (a step of --dm-ok in the vivid green keeps the small tick at 3:1 on the off-white strip) */
+:root[data-style="studio"] .dm-atx-tk,:root [data-style="studio"] .dm-atx-tk,:root [data-style="studio"].dm-atx-tk{display:grid;place-items:center;flex:none;color:color-mix(in srgb,var(--dm-ok-mark) 80%,var(--dm-ok))}
+:root[data-style="studio"] .dm-atx-tk .dm-i,:root [data-style="studio"] .dm-atx-tk .dm-i,:root [data-style="studio"].dm-atx-tk .dm-i{stroke-width:2.2}
+.dm-atx-roll{display:inline-grid;overflow:hidden;height:1lh;vertical-align:top}
+.dm-atx-roll i{font-style:normal}
+.dm-atx-roll i.dm-in{animation:dm-atxroll .32s var(--dm-ease) both}
+@keyframes dm-atxroll{from{opacity:0;transform:translateY(60%)}}
+@media (prefers-reduced-motion:reduce){.dm-atx-ln i,.dm-atx-okc,.dm-atx-roll i.dm-in{animation:none}.dm-atx-okc path{animation:none;stroke-dashoffset:0}.dm-atx-ln,:root[data-style="studio"] .dm-atx,:root [data-style="studio"] .dm-atx,:root [data-style="studio"].dm-atx{transition:none}}

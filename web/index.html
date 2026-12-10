@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-style="soft">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0B1020" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#111111" />
     <meta name="description" content="Operate the ai-gateway instance." />
     <title>gateway console</title>
     <script>
@@ -12,9 +13,10 @@
           var mode = localStorage.getItem('gateway.theme') || 'system';
           var dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
           var theme = dark ? 'dark' : 'light';
+          document.documentElement.dataset.style = 'soft';
           document.documentElement.dataset.theme = theme;
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', theme === 'dark' ? '#0B1020' : '#F8FAFC');
+          if (meta) meta.setAttribute('content', theme === 'dark' ? '#111111' : '#f7f7f7');
         } catch (e) {}
       })();
     </script>

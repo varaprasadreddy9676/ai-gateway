@@ -14,7 +14,7 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) (bool, error) {
 	return tag.RowsAffected() > 0, err
 }
 func (s *Store) UpdateApplication(ctx context.Context, a Application) (bool, error) {
-	tag, err := s.DB.Exec(ctx, `UPDATE applications SET name=$2,group_name=NULLIF($3,''),disabled=$4,allow_workspaces=$5,max_inflight=$6,priority=$7 WHERE id=$1`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.MaxInflight, a.Priority)
+	tag, err := s.DB.Exec(ctx, `UPDATE applications SET name=$2,group_name=NULLIF($3,''),disabled=$4,allow_workspaces=$5,max_inflight=$6,priority=$7,budget_usd=$8,budget_alert_pct=$9 WHERE id=$1`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.MaxInflight, a.Priority, a.BudgetUSD, a.BudgetAlertPct)
 	return tag.RowsAffected() > 0, err
 }
 func (s *Store) DeleteApplication(ctx context.Context, id string) (bool, error) {

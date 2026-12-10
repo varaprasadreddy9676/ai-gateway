@@ -46,7 +46,7 @@ import {
 } from './playground/storage'
 import './apps-profiles-playground.css'
 
-const MarkdownView = lazy(() => import('../ui/MarkdownView'))
+const MarkdownView = lazy(() => import('../components/MarkdownView'))
 
 type PlayMode = 'chat' | 'task'
 

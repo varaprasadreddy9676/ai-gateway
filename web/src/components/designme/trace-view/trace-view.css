@@ -1,0 +1,122 @@
+/* Generated from designme.dev by scripts/sync.mjs. Edit the site, then sync. */
+/* ---------- Trace view ---------- */
+/* one agent run as a waterfall: every span on a shared time axis, nested under the span that started it, with its tokens
+   and latency. The run itself is the head: its mark, its name, how it is going, and its total tokens and time. The card
+   sits on two columns (owner, 18 Nov): the head's mark in a 32px column with the title's words 12px after it; each span's
+   mark is centred in that column (nested ones step in 16px a level) and the top spans' names start where the title's
+   words do, as do the key and the Span heading. Everything sits on the card's 16px column on both sides (owner, 22 Nov: "all padding inside the card"): the
+   run's totals, the times and tokens and an open span's details end 16px from the right edge, as the head's tile starts 16px
+   from the left. A row's hover and selection fill is a quiet grey that reaches 8px out round the row on each side, into the
+   padding, as a select's box reaches out round its words (owner, 26 Nov: rows keep the head's columns). Each kind has its colour (the chart
+   palette's identity slots): its bar and its count in the key, drawn at full strength so the key matches them. While the
+   run streams, a playhead marks now and the running bars grow with a bright leading edge. A span over its time budget
+   turns amber and hatched, and any span opens to show where it sat in the run, its input and its output, on the same
+   columns. The card keeps no room for spans still to come: it grows as each one starts (grow()) and stays centred */
+.dm-trv{width:100%;max-width:720px;margin:0 auto;padding:15px 16px 0;container-type:inline-size;--dm-cols:minmax(0,11fr) minmax(0,8fr) 40px 44px}
+.dm-trv.dm-growing{overflow-clip-margin:0px}
+.dm-trv-h{display:flex;align-items:center;gap:12px}
+.dm-trv-hi{width:32px;height:32px;display:grid;place-items:center;flex:none;border-radius:calc(9px * var(--dm-rk-m,var(--dm-rk)));color:var(--dm-fg2);background:var(--dm-chip)}
+.dm-trv-ht{flex:1;display:flex;flex-direction:column;min-width:0}
+.dm-trv-ht b{font-weight:500;font-size:14px;line-height:20px}
+.dm-trv-st{font-size:12.5px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* the run's totals: its tokens, quiet, then its time over the Time column */
+.dm-trv-tt{flex:none;margin-right:-4px;font-size:12.5px;white-space:nowrap}
+.dm-trv-tot{font-size:14px;font-weight:500;flex:none}
+/* (the tokens and the time share one baseline; the row round them stays centred on the tile) */
+.dm-trv-nums{flex:none;display:flex;align-items:baseline;gap:12px}
+/* the key: each kind with its colour and how many of its spans have started */
+.dm-trv-lg{display:flex;flex-wrap:wrap;gap:2px var(--dm-s-3);padding:8px 0 12px 44px;font-size:12px;color:var(--dm-muted)}
+.dm-trv-lg span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;transition:color .3s}
+.dm-trv-lg i{width:8px;height:8px;border-radius:var(--dm-r-tiny,2px);background:var(--dm-k);flex:none}
+.dm-trv-lg b{font-weight:500;color:var(--dm-fg2)}
+.dm-trv-lg span.dm-z{color:var(--dm-dis)}.dm-trv-lg span.dm-z b{color:inherit}.dm-trv-lg span.dm-z i{opacity:.45}
+.dm-trv-ax,.dm-trv-r{display:grid;grid-template-columns:var(--dm-cols);align-items:center;gap:var(--dm-s-2)}
+.dm-trv-ax{height:30px;border-top:1px solid color-mix(in srgb,var(--dm-line) 50%,transparent);font-size:12px;color:var(--dm-muted)}
+.dm-trv-ax>span:first-child{padding-left:44px}
+.dm-trv-tk,.dm-trv-ms{text-align:right;white-space:nowrap}
+.dm-trv-sc{position:relative;height:18px}
+.dm-trv-sc span{position:absolute;top:0;transform:translateX(-50%);font-size:12px}
+.dm-trv-sc span:first-child{transform:none}
+.dm-trv-rows{display:flex;flex-direction:column;padding-bottom:var(--dm-s-4)}
+.dm-trv-r{width:calc(100% + 16px);margin:0 -8px;padding:0 8px;min-height:32px;border-radius:calc(10px * var(--dm-rk-m,var(--dm-rk)));font-size:13px;text-align:left;transition:background .16s}
+.dm-trv-r[aria-expanded="true"]{background:var(--dm-row)}
+@media (hover:hover) and (pointer:fine){.dm-trv-r:hover{background:var(--dm-row)}}
+.dm-trv-r[aria-expanded="true"] .dm-trv-tk{color:var(--dm-fg2)}
+/* its motion pieces (core's "motion pieces", 26 Nov): one highlight glides from span to span in every style (.mx-glide), the
+   picked span keeps its own fill; the details' parts settle one after another as they open (.mx-rows); Close presses at once */
+.dm-trv-r:focus-visible{outline:0;box-shadow:inset 0 0 0 2px var(--dm-focus)}
+.dm-trv-n{position:relative;display:flex;align-items:center;gap:19px;min-width:0;align-self:stretch;padding-left:calc(7px + var(--dm-lv,0) * 16px)}
+.dm-trv-k{position:relative;z-index:1;width:18px;height:18px;display:grid;place-items:center;flex:none;border-radius:var(--dm-r-tiny,5px);color:color-mix(in srgb,var(--dm-k) 70%,var(--dm-fg));background:color-mix(in srgb,var(--dm-k) 13%,var(--dm-surface))}
+.dm-trv-nm{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dm-trv-n .dm-tag{flex:none;margin-left:-11px}
+/* the tree: a guide from each parent's mark down past its children, with an elbow into each child */
+.dm-trv-g{position:absolute;top:0;bottom:0;left:0;pointer-events:none}
+.dm-trv-g i{position:absolute;top:0;bottom:0;left:calc(var(--dm-x) * 16px + 15.5px);width:1px;background:color-mix(in srgb,var(--dm-rail) 60%,transparent)}
+.dm-trv-g i.dm-end{bottom:50%}
+.dm-trv-g i.dm-el::after{content:"";position:absolute;left:0;top:calc(50% - 1px);width:7px;height:1px;background:inherit}
+.dm-trv-g i.dm-end.dm-el::after{top:auto;bottom:-1px}
+.dm-trv-g i.dm-dn{top:50%}
+/* a bar per span on the shared axis: faint lines mark the ticks */
+.dm-trv-b{position:relative;height:20px;background:linear-gradient(to right,var(--dm-line) 1px,transparent 1px) 0 0/20% 100%}
+/* a bar is laid out once at its full length; while it runs, --dm-f (0 to 1) reveals it with a clip and moves its bright edge with a
+   transform, so a streaming run repaints without laying the page out again */
+.dm-trv-b i{position:absolute;top:5px;height:10px;min-width:3px;border-radius:var(--dm-r-tiny,3px);clip-path:inset(-6px calc((1 - var(--dm-f,1)) * 100% - 2px) -6px -6px);background:var(--dm-k);transition:background .3s,opacity .3s}
+.dm-trv-r.dm-run:not([data-k="agent"]) .dm-trv-b i::after{content:"";position:absolute;left:0;right:0;top:-2px;bottom:-2px;--dm-e:var(--dm-k);background:linear-gradient(to left,var(--dm-e) 0 2px,transparent 2px);transform:translateX(calc(var(--dm-f,1) * 100% - 100% + 1px))}
+/* an agent span holds the others, so it is drawn as a bracket over the time they take */
+.dm-trv-r[data-k="agent"] .dm-trv-b i,.dm-trv-r.dm-run[data-k="agent"] .dm-trv-b i{top:9px;height:2px;border-radius:1px;background:var(--dm-faint);animation:none}
+.dm-trv-r[data-k="agent"] .dm-trv-b i::before,.dm-trv-r[data-k="agent"] .dm-trv-b i::after{content:"";position:absolute;top:-3px;width:2px;height:8px;border-radius:1px;background:var(--dm-faint)}
+.dm-trv-r[data-k="agent"] .dm-trv-b i::before{left:0}.dm-trv-r[data-k="agent"] .dm-trv-b i::after{right:0}
+.dm-trv-r.dm-run[data-k="agent"] .dm-trv-b i::after{background:var(--dm-muted)}
+/* over budget: amber, hatched */
+.dm-trv-r.dm-slow .dm-trv-b i,.dm-trv-r.dm-run.dm-slow .dm-trv-b i{background:repeating-linear-gradient(135deg,var(--dm-warn-mark) 0 3px,color-mix(in srgb,var(--dm-warn-mark) 55%,var(--dm-surface)) 3px 6px)}
+.dm-trv-r.dm-run.dm-slow .dm-trv-b i::after{--dm-e:var(--dm-warn-mark)}
+.dm-trv-r .dm-trv-tk{font-size:12px;color:var(--dm-muted)}
+.dm-trv-r .dm-trv-ms{font-size:12.5px;color:var(--dm-fg2)}
+.dm-trv-r.dm-slow .dm-trv-ms{color:var(--dm-warn)}
+/* the playhead: where the run is now, one line down every bar's track while it streams */
+.dm-trv-b::after,.dm-trv-sc::after{content:"";position:absolute;left:0;right:0;top:-6px;bottom:-6px;background:linear-gradient(90deg,var(--dm-accent-mark,var(--dm-accent)) 0 1px,transparent 1px);transform:translateX(calc(var(--dm-now,0) * 100% - .5px));opacity:0;transition:opacity .4s;pointer-events:none}
+.dm-trv-sc::after{top:12px;bottom:-6px}
+.dm-trv.dm-live .dm-trv-b::after,.dm-trv.dm-live .dm-trv-sc::after{opacity:.75}
+/* an open span's details, at the card's foot on the same columns: its mark under the head's, its words on the names'
+   column, its close button's glyph on the Time column */
+.dm-trv-dt{margin:0 -16px}
+.dm-trv-dc{display:flex;flex-direction:column;gap:12px;padding:10px 16px 16px 60px;border-top:1px solid color-mix(in srgb,var(--dm-line) 50%,transparent)}
+.dm-trv-dh{position:relative;display:flex;align-items:center;gap:var(--dm-s-2);min-width:0;min-height:28px;font-size:13px}
+.dm-trv-dh>.dm-trv-k{position:absolute;left:-37px;top:5px}
+.dm-trv-dh b{min-width:0;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dm-trv-dh .dm-ib{width:28px;height:28px;margin:0 0 0 auto}
+/* nothing in it grows or shrinks when it is pressed (owner, 18 Nov) */
+.dm-trv :is(.dm-ib,.dm-pill):active,:root[data-style="studio"] .dm-trv .dm-ib:active,:root [data-style="studio"] .dm-trv .dm-ib:active,:root [data-style="studio"].dm-trv .dm-ib:active{transform:none}
+/* where the open span sat in the run */
+.dm-trv-pos{position:relative;height:6px;border-radius:var(--dm-r-tiny,3px);background:var(--dm-line)}
+.dm-trv-pos i{position:absolute;top:0;bottom:0;min-width:3px;border-radius:var(--dm-r-tiny,3px);background:var(--dm-k);transition:width .25s linear}
+.dm-trv-kv{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--dm-s-2)}
+.dm-trv-kv div{display:flex;flex-direction:column;min-width:0}
+.dm-trv-kv span{font-size:12px;color:var(--dm-muted)}
+.dm-trv-kv b{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dm-trv-io{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:6px 10px;font-size:12px;color:var(--dm-muted)}
+.dm-trv-io code{font-family:var(--dm-mono);font-size:12px;color:var(--dm-fg2);background:var(--dm-chip-fill);padding:5px var(--dm-s-3);border-radius:var(--dm-r-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-trv-r.dm-run:not(.dm-slow):not([data-k="agent"]) .dm-trv-b i:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){background:repeating-linear-gradient(90deg,var(--dm-k) 0 4px,color-mix(in srgb,var(--dm-k) 55%,var(--dm-surface)) 4px 6px);animation:none}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-trv-r.dm-run:not([data-k="agent"]) .dm-trv-b i:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *))::after{filter:none;background:linear-gradient(to left,var(--dm-e) 0 1px,transparent 1px);transform:translateX(calc(var(--dm-f,1) * 100% - 100%))}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-trv-g i:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)),:root:not([data-style="soft"],[data-style="studio"]) .dm-trv-g i.dm-el:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *))::after{background:var(--dm-faint)}
+/* narrow: the names keep their room. Tokens move into each span's details, the slow tag leaves the amber bar and time to
+   say it (the time keeps its tooltip), the tree draws closer, and the details give the start its own line. The head's mark
+   keeps its 32px tile, so each span's mark stays centred under it, with the words 8px after it; the same columns
+   run down the card, and the time axis is a little shorter */
+@container (max-width:330px){
+  .dm-trv-ax,.dm-trv-r{grid-template-columns:minmax(0,1fr) 60px 44px}.dm-trv-tk,.dm-trv-n .dm-tag{display:none}.dm-trv-g{display:none}.dm-trv-kv{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dm-trv-h,.dm-trv-nums{gap:8px}.dm-trv-tt{margin-right:0}
+  .dm-trv-lg,.dm-trv-ax>span:first-child{padding-left:40px}
+  .dm-trv-n{gap:15px;padding-left:calc(7px + var(--dm-lv,0) * 10px)}
+  .dm-trv-dc{padding-left:56px}.dm-trv-dh>.dm-trv-k{left:-33px}
+}
+/* Studio (owner, 18 Nov): the marks beside the names are one neutral grey, as file types are, and the head's has a hairline
+   like them; running bars are flat, with no bright edge; an open span's details are an off-white foot strip, edge to edge, its close button 16px from the strip's top (owner, 23 Nov) and on
+   the 16px column */
+:root[data-style="studio"] .dm-trv-hi,:root [data-style="studio"] .dm-trv-hi,:root [data-style="studio"].dm-trv-hi{box-shadow:inset 0 0 0 1px var(--dm-hair)}
+:root[data-style="studio"] .dm-trv-r,:root [data-style="studio"] .dm-trv-r,:root [data-style="studio"].dm-trv-r{transition:background-color var(--dm-t-fast) var(--dm-ease)}
+:root[data-style="studio"] .dm-trv-r[aria-expanded="true"],:root [data-style="studio"] .dm-trv-r[aria-expanded="true"],:root [data-style="studio"].dm-trv-r[aria-expanded="true"]{background:var(--dm-row-on)}
+:root[data-style="studio"] .dm-trv-k,:root [data-style="studio"] .dm-trv-k,:root [data-style="studio"].dm-trv-k{color:var(--dm-fg2);background:var(--dm-chip);box-shadow:inset 0 0 0 1px var(--dm-hair)}
+:root[data-style="studio"] .dm-trv-r.dm-run:not([data-k="agent"]) .dm-trv-b i::after,:root [data-style="studio"] .dm-trv-r.dm-run:not([data-k="agent"]) .dm-trv-b i::after,:root [data-style="studio"].dm-trv-r.dm-run:not([data-k="agent"]) .dm-trv-b i::after{display:none}
+:root[data-style="studio"] .dm-trv-dc,:root [data-style="studio"] .dm-trv-dc,:root [data-style="studio"].dm-trv-dc{padding-top:var(--dm-strip-y);background:var(--dm-strip);border-top-color:var(--dm-line);border-radius:0 0 var(--dm-r-card) var(--dm-r-card)}
+:root[data-style="studio"] .dm-trv-io code,:root [data-style="studio"] .dm-trv-io code,:root [data-style="studio"].dm-trv-io code{background:var(--dm-surface);box-shadow:inset 0 0 0 1px var(--dm-hair)}

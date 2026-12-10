@@ -25,14 +25,37 @@ func (e *LimitError) Error() string {
 	return "too many tasks in flight for this application"
 }
 
+// BudgetError means the application has spent its monthly budget.
+type BudgetError struct {
+	BudgetUSD float64
+	SpentUSD  float64
+	Period    string
+}
+
+func (e *BudgetError) Error() string {
+	return "application budget exhausted"
+}
+
 // Admit rejects a submission when the application already has its limit of queued or running
 // tasks, and returns the application's queue priority when it is admitted. Call it inside the
 // transaction that inserts the task. The application row is locked while the tasks are counted,
 // so concurrent submissions for one application serialise.
 func Admit(ctx context.Context, tx pgx.Tx, applicationID string) (int, error) {
 	var maxInflight, priority int
-	if err := tx.QueryRow(ctx, `SELECT max_inflight, priority FROM applications WHERE id=$1`, applicationID).Scan(&maxInflight, &priority); err != nil {
+	var budgetUSD float64
+	if err := tx.QueryRow(ctx, `SELECT max_inflight, priority, budget_usd FROM applications WHERE id=$1`, applicationID).
+		Scan(&maxInflight, &priority, &budgetUSD); err != nil {
 		return 0, err
+	}
+	if budgetUSD > 0 {
+		var spent float64
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(cost_usd),0) FROM requests
+			WHERE application_id=$1 AND started_at >= date_trunc('month', now())`, applicationID).Scan(&spent); err != nil {
+			return 0, err
+		}
+		if spent >= budgetUSD {
+			return priority, &BudgetError{BudgetUSD: budgetUSD, SpentUSD: spent, Period: time.Now().UTC().Format("2006-01")}
+		}
 	}
 	if effectiveLimit(maxInflight) <= 0 {
 		return priority, nil

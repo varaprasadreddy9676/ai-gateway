@@ -21,9 +21,10 @@ export function resolveTheme(mode: ThemeMode): ResolvedTheme {
 export function applyTheme(mode: ThemeMode): ResolvedTheme {
   const resolved = resolveTheme(mode)
   if (typeof document !== 'undefined') {
+    document.documentElement.dataset.style = 'soft'
     document.documentElement.dataset.theme = resolved
     const meta = document.querySelector('meta[name="theme-color"]')
-    if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0B1020' : '#F8FAFC')
+    if (meta) meta.setAttribute('content', resolved === 'dark' ? '#111111' : '#f7f7f7')
   }
   return resolved
 }

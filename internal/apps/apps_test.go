@@ -14,12 +14,14 @@ func TestNormalizeApplication(t *testing.T) {
 		want        store.Application
 		wantErr     error
 	}{
-		{"trims the name and defaults priority", store.Application{Name: "  my app  "}, store.Application{Name: "my app", Priority: 2}, nil},
-		{"keeps an explicit priority", store.Application{Name: "app", Priority: 1, MaxInflight: 5}, store.Application{Name: "app", Priority: 1, MaxInflight: 5}, nil},
+		{"trims the name and defaults priority", store.Application{Name: "  my app  "}, store.Application{Name: "my app", Priority: 2, BudgetAlertPct: 80}, nil},
+		{"keeps an explicit priority", store.Application{Name: "app", Priority: 1, MaxInflight: 5, BudgetUSD: 12.5, BudgetAlertPct: 60}, store.Application{Name: "app", Priority: 1, MaxInflight: 5, BudgetUSD: 12.5, BudgetAlertPct: 60}, nil},
 		{"rejects a missing name", store.Application{Name: "   "}, store.Application{}, ErrName},
-		{"rejects priority zero after defaulting", store.Application{Name: "app", Priority: 0}, store.Application{Name: "app", Priority: 2}, nil},
+		{"rejects priority zero after defaulting", store.Application{Name: "app", Priority: 0}, store.Application{Name: "app", Priority: 2, BudgetAlertPct: 80}, nil},
 		{"rejects priority five", store.Application{Name: "app", Priority: 5}, store.Application{}, ErrPriority},
 		{"rejects negative max_inflight", store.Application{Name: "app", MaxInflight: -1}, store.Application{}, ErrMaxInflight},
+		{"rejects a negative budget", store.Application{Name: "app", BudgetUSD: -1}, store.Application{}, ErrBudget},
+		{"rejects an out-of-range alert threshold", store.Application{Name: "app", BudgetAlertPct: 101}, store.Application{}, ErrBudgetAlert},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -78,6 +78,9 @@ type Application struct {
 	// WebhookURL receives terminal task events; the signing secret is never returned.
 	WebhookURL       *string `json:"webhook_url,omitempty"`
 	WebhookSecretSet bool    `json:"webhook_secret_set"`
+	// BudgetUSD is the monthly spend limit; 0 means no budget.
+	BudgetUSD      float64 `json:"budget_usd"`
+	BudgetAlertPct int     `json:"budget_alert_pct"`
 }
 type Target struct {
 	Engine           string  `json:"engine"`
@@ -167,7 +170,7 @@ func (s *Store) CreateAccount(ctx context.Context, a Account) error {
 	return err
 }
 func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,max_inflight,priority,webhook_url,webhook_secret_enc IS NOT NULL FROM applications ORDER BY name`)
+	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,max_inflight,priority,webhook_url,webhook_secret_enc IS NOT NULL,budget_usd,budget_alert_pct FROM applications ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +178,7 @@ func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
 	out := []Application{}
 	for rows.Next() {
 		var a Application
-		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.MaxInflight, &a.Priority, &a.WebhookURL, &a.WebhookSecretSet); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.MaxInflight, &a.Priority, &a.WebhookURL, &a.WebhookSecretSet, &a.BudgetUSD, &a.BudgetAlertPct); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -183,7 +186,7 @@ func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
 	return out, rows.Err()
 }
 func (s *Store) CreateApplication(ctx context.Context, a Application) error {
-	_, err := s.DB.Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled,allow_workspaces,max_inflight,priority) VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7)`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.MaxInflight, a.Priority)
+	_, err := s.DB.Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled,allow_workspaces,max_inflight,priority,budget_usd,budget_alert_pct) VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9)`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.MaxInflight, a.Priority, a.BudgetUSD, a.BudgetAlertPct)
 	return err
 }
 func (s *Store) ApplicationExists(ctx context.Context, id string) (bool, error) {

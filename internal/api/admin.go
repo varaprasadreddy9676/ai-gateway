@@ -76,23 +76,29 @@ func applicationErrorMessage(err error, fallback string) string {
 		return "priority must be between 1 and 4"
 	case errors.Is(err, apps.ErrMaxInflight):
 		return "max_inflight cannot be negative"
+	case errors.Is(err, apps.ErrBudget):
+		return "budget_usd cannot be negative"
+	case errors.Is(err, apps.ErrBudgetAlert):
+		return "budget_alert_pct must be between 1 and 100"
 	}
 	return fallback
 }
 
 func (s *Server) createApp(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name            string `json:"name"`
-		GroupName       string `json:"group_name"`
-		Disabled        bool   `json:"disabled"`
-		AllowWorkspaces bool   `json:"allow_workspaces"`
-		MaxInflight     int    `json:"max_inflight"`
-		Priority        int    `json:"priority"`
+		Name            string  `json:"name"`
+		GroupName       string  `json:"group_name"`
+		Disabled        bool    `json:"disabled"`
+		AllowWorkspaces bool    `json:"allow_workspaces"`
+		MaxInflight     int     `json:"max_inflight"`
+		Priority        int     `json:"priority"`
+		BudgetUSD       float64 `json:"budget_usd"`
+		BudgetAlertPct  int     `json:"budget_alert_pct"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	a := store.Application{ID: randomID(), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces, MaxInflight: in.MaxInflight, Priority: in.Priority}
+	a := store.Application{ID: randomID(), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces, MaxInflight: in.MaxInflight, Priority: in.Priority, BudgetUSD: in.BudgetUSD, BudgetAlertPct: in.BudgetAlertPct}
 	if in.GroupName != "" {
 		a.GroupName = &in.GroupName
 	}
