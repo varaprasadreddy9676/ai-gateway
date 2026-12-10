@@ -6,6 +6,9 @@ export interface ParsedProfileApiErrors {
   timeoutError?: string
   defaultsError?: string
   capabilityError?: string
+  sandboxError?: string
+  allowedToolsError?: string
+  policyError?: string
   targetErrors: Record<number, string>
 }
 
@@ -38,6 +41,18 @@ function assignByPath(
   }
   if (/^capability$/i.test(path)) {
     out.capabilityError = msg
+    return true
+  }
+  if (/^(?:policy\.)?sandbox$/i.test(path)) {
+    out.sandboxError = msg
+    return true
+  }
+  if (/^(?:policy\.)?allowed_tools$/i.test(path)) {
+    out.allowedToolsError = msg
+    return true
+  }
+  if (/^policy$/i.test(path)) {
+    out.policyError = msg
     return true
   }
   return false
@@ -88,6 +103,12 @@ export function parseProfileApiError(error: unknown): ParsedProfileApiErrors {
         out.targetErrors[idx] = message
         matchedAny = true
       }
+    } else if (/\bsandbox\b/i.test(message)) {
+      out.sandboxError = message
+      matchedAny = true
+    } else if (/\ballowed_tools\b/i.test(message)) {
+      out.allowedToolsError = message
+      matchedAny = true
     }
   }
 
