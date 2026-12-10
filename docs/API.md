@@ -43,6 +43,23 @@ curl -fsS http://localhost:8080/v1/models \
 
 ---
 
+## Operations endpoints
+
+These are unauthenticated and sit outside `/v1` and `/admin/v1`.
+
+| Method | Path | Description | Status |
+|---|---|---|---|
+| `GET` | `/healthz` | Liveness; answers without touching a dependency | `200 OK` |
+| `GET` | `/readyz` | Readiness: PostgreSQL, plus the worker heartbeat when `GW_READY_REQUIRE_WORKER` is set | `200 OK` or `503 Service Unavailable` |
+
+See [OPERATIONS.md](OPERATIONS.md) for the response shape, shutdown and retention behaviour.
+
+```sh
+curl -fsS http://localhost:8080/readyz
+```
+
+---
+
 ## Tasks
 
 Tasks run instructions against a named routing profile, either asynchronously or with long-polling (`?wait=0..120`).

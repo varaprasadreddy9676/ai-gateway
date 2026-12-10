@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
 
@@ -32,7 +33,7 @@ func Validate(in Input) (store.Account, error) {
 	if in.Name == "" || !ValidEngine(in.Engine) || in.MaxConcurrency < 1 {
 		return store.Account{}, ErrInvalid
 	}
-	modelEngine := isModelEngine(in.Engine)
+	modelEngine := engines.IsModel(in.Engine)
 	if modelEngine {
 		if (in.Engine == "ollama" || in.Engine == "openai_compatible") && in.AuthMethod != "none" && in.AuthMethod != "api_key" {
 			return store.Account{}, ErrInvalid
@@ -70,9 +71,6 @@ func Validate(in Input) (store.Account, error) {
 	return a, nil
 }
 
-func isModelEngine(engine string) bool {
-	return engine == "openai" || engine == "anthropic" || engine == "gemini" || engine == "ollama" || engine == "openai_compatible"
-}
 func Create(ctx context.Context, s *store.Store, in Input) (store.Account, error) {
 	a, err := Validate(in)
 	if err != nil {

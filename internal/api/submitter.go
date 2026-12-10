@@ -40,7 +40,7 @@ func (d *DBSubmitter) Submit(ctx context.Context, appID, profile string, in Chat
 	}
 	if err = nextSessionOrder(ctx, tx, appID, profile, in.SessionID, id); err != nil {
 		return "", err
-	} // sessions:
+	}
 	job, err := d.River.InsertTx(ctx, tx, tasks.Args{TaskID: id}, &river.InsertOpts{Queue: "tasks"})
 	if err != nil {
 		return "", err

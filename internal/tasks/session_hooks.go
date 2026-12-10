@@ -24,7 +24,7 @@ type taskSession struct {
 	ID, Profile, Engine, AccountID, Volume, AgentID string
 }
 
-// sessions: Claim the next queued turn and either pin its first account or enforce the pinned one.
+// Claim the next queued turn and either pin its first account or enforce the pinned one.
 func (w *Worker) selectTaskCandidate(ctx context.Context, taskID, app, profile string) (router.Candidate, []router.Skip, error) {
 	var sid string
 	if err := w.db.QueryRow(ctx, `SELECT COALESCE(session_id,'') FROM tasks WHERE id=$1`, taskID).Scan(&sid); err != nil {
@@ -67,7 +67,7 @@ func (w *Worker) selectTaskCandidate(ctx context.Context, taskID, app, profile s
 	return c, skips, err
 }
 
-// sessions: Release only the session claim owned by this task.
+// Release only the session claim owned by this task.
 func (w *Worker) releaseTaskSession(ctx context.Context, taskID string) {
 	_, _ = w.db.Exec(ctx, `UPDATE sessions SET busy_task_id=NULL WHERE busy_task_id=$1`, taskID)
 }

@@ -220,16 +220,16 @@ func (w *Worker) execute(parent context.Context, id string) error {
 	if err = w.db.QueryRow(parent, "SELECT timeout_s FROM profiles WHERE name=$1", profile).Scan(&timeout); err != nil {
 		return err
 	}
-	candidate, skips, err := w.selectTaskCandidate(parent, id, app, profile) // sessions:
+	candidate, skips, err := w.selectTaskCandidate(parent, id, app, profile)
 	if err == nil {
 		defer w.releaseTaskSession(context.Background(), id)
-	} // sessions:
+	}
 	if err != nil {
 		if errors.Is(err, errSessionAccountUnavailable) {
 			data, _ := json.Marshal(map[string]string{"type": "session_account_unavailable", "message": "the account pinned to this session is unavailable"})
 			_, _ = w.db.Exec(parent, `UPDATE tasks SET status='failed',error=$2,finished_at=now() WHERE id=$1 AND status='queued'`, id, data)
 			return nil
-		} // sessions:
+		}
 		if errors.Is(err, router.ErrNoEligibleAccount) {
 			// Accounts that are only busy or cooling down will free up: wait for them, within the task's timeout.
 			if onlyTemporarySkips(skips) && w.queuedFor(parent, id) < time.Duration(timeout)*time.Second {
@@ -320,7 +320,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			}
 			_, saveErr := fs.SaveArtifactsLimited(ctx, app, id, dir, count, bytes)
 			return saveErr
-		}}, func(e engines.Event) { _ = w.event(ctx, id, attempt, e.Type, e.Data) }) // sessions:
+		}}, func(e engines.Event) { _ = w.event(ctx, id, attempt, e.Type, e.Data) })
 		if ctx.Err() != nil {
 			break
 		}

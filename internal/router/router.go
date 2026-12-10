@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
 )
 
 // Candidate is an account chosen to run a request.
@@ -98,7 +100,7 @@ func skipReason(c Candidate, enabled bool, health string, cooldownUntil *time.Ti
 		return "disabled"
 	case health == "down":
 		return "health_down"
-	case isModelEngine(c.Engine) && authMethod == "api_key" && !credentialConfigured:
+	case engines.IsModel(c.Engine) && authMethod == "api_key" && !credentialConfigured:
 		return "credentials_missing"
 	case cooldownUntil != nil && cooldownUntil.After(now):
 		return "cooldown"
@@ -106,10 +108,6 @@ func skipReason(c Candidate, enabled bool, health string, cooldownUntil *time.Ti
 		return "at_capacity"
 	}
 	return ""
-}
-
-func isModelEngine(engine string) bool {
-	return engine == "openai" || engine == "anthropic" || engine == "gemini" || engine == "ollama" || engine == "openai_compatible"
 }
 
 // CooldownFor returns the cooldown after the given number of consecutive failures:

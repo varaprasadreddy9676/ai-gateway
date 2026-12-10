@@ -64,4 +64,9 @@ deletions are picked up on the worker's five-second cleanup loop.
 Run `./scripts/e2e.sh` for the end-to-end API flow. It starts the compose stack and removes its containers and
 database volume on exit.
 
+## Operating it
+
+Liveness (`/healthz`) and readiness (`/readyz`) probes, graceful shutdown, structured logging and history
+retention are documented in [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
 Licensed under the Apache License 2.0.

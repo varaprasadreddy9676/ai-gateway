@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/profiles"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
@@ -63,7 +64,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			internalError(w, r)
 			return
 		}
-	} // sessions:
+	}
 	taskID, err := s.Tasks.Submit(r.Context(), appID(r), in.Model, ChatInput{Prompt: prompt.String(), SessionID: sessionID})
 	if err != nil {
 		taskFailure(w, r, err)
@@ -232,7 +233,7 @@ func messagesPrompt(messages []chatMessage) string {
 }
 
 func isModelEngine(engine string) bool {
-	return engine == "openai" || engine == "anthropic" || engine == "gemini" || engine == "ollama" || engine == "openai_compatible"
+	return engines.IsModel(engine)
 }
 
 func retryableModelError(err error) bool {

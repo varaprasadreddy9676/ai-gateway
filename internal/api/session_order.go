@@ -37,7 +37,7 @@ func validateSession(ctx context.Context, db *pgxpool.Pool, app, profile, id str
 	return nil
 }
 
-// sessions: Allocate an order number while holding the session row lock.
+// Allocate an order number while holding the session row lock.
 func nextSessionOrder(ctx context.Context, tx pgx.Tx, app, profile, sessionID, taskID string) error {
 	if sessionID == "" {
 		return nil

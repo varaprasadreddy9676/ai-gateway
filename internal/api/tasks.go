@@ -145,7 +145,7 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	} else if e != nil {
 		internalError(w, r)
 		return
-	} // sessions:
+	}
 	body, _ := json.Marshal(in)
 	hash := sha256.Sum256(body)
 	id := randomID()
@@ -216,7 +216,7 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	if e = nextSessionOrder(r.Context(), tx, app, in.Profile, in.SessionID, id); e != nil {
 		fail(w, r, 404, "not_found", "session not found", nil)
 		return
-	} // sessions:
+	}
 	if s.River == nil {
 		fail(w, r, 503, "queue_unavailable", "task queue is unavailable", nil)
 		return

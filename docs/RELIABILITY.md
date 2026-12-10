@@ -8,7 +8,10 @@ Run the isolated Compose reliability suite with:
 
 The script uses Compose project `gw-rel`, binds the gateway to `127.0.0.1:18280`, generates a temporary master key, builds the `ai-gateway-fakecli:local` runner image, runs the `reliability` tagged Go package, and tears down only the `gw-rel` project. Task state is created through the admin and application HTTP APIs. Docker operations are scoped to project containers or task IDs created by the tests.
 
-## Results
+## Baseline results (before the fixes)
+
+The table below is the pre-fix baseline from the first two complete runs. The current state is
+recorded under [Fixed (10 December 2026)](#fixed-10-december-2026), where all scenarios pass.
 
 Two complete runs were performed on 2026-12-10. Each scenario creates its own application and accounts; scenario cleanup cancels any task left active after a failure.
 

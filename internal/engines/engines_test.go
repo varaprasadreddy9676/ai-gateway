@@ -151,3 +151,16 @@ func TestFailureMessageSurfaced(t *testing.T) {
 		t.Fatalf("claude failure not surfaced: %v", err)
 	}
 }
+
+func TestIsModel(t *testing.T) {
+	for _, engine := range []string{"openai", "anthropic", "gemini", "ollama", "openai_compatible"} {
+		if !IsModel(engine) {
+			t.Fatalf("%s should be a model engine", engine)
+		}
+	}
+	for _, engine := range []string{"codex", "claude_code", "agy", ""} {
+		if IsModel(engine) {
+			t.Fatalf("%s should not be a model engine", engine)
+		}
+	}
+}
