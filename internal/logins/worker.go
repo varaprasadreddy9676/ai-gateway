@@ -281,7 +281,9 @@ func (w *Worker) capture(id, line string) {
 }
 
 // ansiRE matches terminal colour and cursor escape codes, which the CLIs print around links and codes.
-var ansiRE = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+// CSI sequences (colours, cursor moves) and OSC sequences such as OSC 8 hyperlinks
+// (ESC ] 8 ;; URL ESC \ text ESC ] 8 ;; ESC \), which Claude Code uses for its sign-in link.
+var ansiRE = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
 
 func stripANSI(s string) string { return ansiRE.ReplaceAllString(s, "") }
 

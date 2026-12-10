@@ -1,6 +1,9 @@
 package logins
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestParseRealCodexDeviceOutput uses the lines Codex 0.175.0 printed in a real device login (colour codes included).
 func TestParseRealCodexDeviceOutput(t *testing.T) {
@@ -24,5 +27,17 @@ func TestParseRealCodexDeviceOutput(t *testing.T) {
 	}
 	if url != "https://auth.openai.com/codex/device" || code != "TK9C-ENMX9" {
 		t.Fatalf("url=%q code=%q", url, code)
+	}
+}
+
+func TestParseClaudeHyperlinkOutput(t *testing.T) {
+	link := "https://claude.ai/oauth/authorize?code=true&client_id=abc"
+	raw := "Opening browser to sign in…\r\nIf the browser didn't open, visit:\r\n\x1b]8;;" + link + "\x1b\\" + link + "\x1b]8;;\x1b\\\r\n"
+	clean := stripANSI(raw)
+	if strings.Contains(clean, "\x1b") || strings.Contains(clean, "]8;;") {
+		t.Fatalf("escape codes left: %q", clean)
+	}
+	if got := loginURLRE.FindString(clean); got != link {
+		t.Fatalf("url = %q, want %q", got, link)
 	}
 }
