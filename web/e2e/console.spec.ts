@@ -71,7 +71,7 @@ test('Profile editor selects a discovered model, effort and Fast speed',async({p
   await page.route('**/admin/v1/models?engine=codex',route=>route.fulfill({json:[{model:'gpt-6-luna',label:'GPT-6-Luna',description:'Fast model',efforts:['low','medium','high'],default_effort:'medium',speeds:[{id:'priority',name:'Fast',description:'2x speed, increased usage'}],accounts:[{account_id:'acct-codex',account:'Personal Codex'}]}]}))
   await page.route('**/admin/v1/profiles/prof-chat',async route=>{if(route.request().method()==='PUT'){saved=route.request().postDataJSON();await route.fulfill({json:{...profileRows[0],...saved}})}else await route.fulfill({json:profileRows[0]})})
   await page.goto('/console/profiles');await page.getByRole('button',{name:'Edit'}).click()
-  await page.getByLabel('Model').first().fill('gpt-6-luna')
+  await page.getByRole('combobox',{name:'Model',exact:true}).click();await expect(page.getByRole('option',{name:/GPT-6-Luna/})).toBeVisible();await page.getByRole('option',{name:/GPT-6-Luna/}).click()
   await page.getByRole('combobox',{name:'Model effort'}).click();await page.getByRole('option',{name:'high'}).click()
   await page.getByRole('combobox',{name:'Model speed'}).click();await page.getByRole('option',{name:/Fast · 2x speed/}).click()
   await page.getByRole('button',{name:'Save profile'}).click()
