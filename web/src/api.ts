@@ -1,34 +1,29 @@
-export type Account = {
-  id: string; name: string; engine: string; auth_method: string; state_volume: string
-  health: string; config: Record<string, unknown>; enabled: boolean; max_concurrency: number
-  health_detail?: string | null; group_name?: string | null; cooldown_until?: string | null
-}
+export type Account = { id: string; name: string; engine: string; auth_method: string; health: string; health_detail?: string | null; enabled: boolean; max_concurrency: number; group_name?: string | null; cooldown_until?: string | null; login_expires_at?: string | null; config: Record<string, unknown> }
 export type Application = { id: string; name: string; group_name?: string | null; disabled: boolean }
 export type Target = { engine: string; model: string; account_id?: string }
 export type Profile = { id: string; name: string; kind: string; capability?: string | null; defaults: unknown; timeout_s: number; targets: Target[] }
 export type Usage = { requests: number; failures: number; input_tokens: number; output_tokens: number; duration_ms: number }
-export type RequestRow = {
-  id: number; application_id?: string | null; profile: string; kind: string; engine?: string
-  account_id?: string; model?: string; task_id?: string; started_at: string; duration_ms: number
-  status: string; error?: unknown; input_tokens?: number; output_tokens?: number
-}
+export type RequestRow = { id: number; application_id?: string | null; profile: string; kind: string; engine?: string; account_id?: string; model?: string; task_id?: string; started_at: string; duration_ms: number; status: string; error?: unknown; input_tokens?: number; output_tokens?: number }
 export type TaskResult = { id: string; profile: string; status: string; input?: unknown; result?: unknown; error?: unknown }
-
+export type LoginSession = { id: string; account_id: string; status: string; verification_url?: string | null; user_code?: string | null; output?: string; created_at: string; finished_at?: string | null }
+export type SystemInfo = { services: { name: string; status: 'up' | 'down' | 'unknown'; version?: string; uptime_s?: number; last_check?: string; detail?: string; managed: boolean; actions: string[] }[]; engines: { engine: string; installed: boolean; version?: string; auth_methods: string[]; capabilities: string[] }[]; worker: { online: boolean; last_heartbeat?: string } }
+export type ApiErrorBody = { type: string; message: string; request_id: string; details?: unknown }
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message) }
+  constructor(message: string, readonly status: number, readonly type = 'request_failed', readonly requestId?: string, readonly details?: unknown) { super(message); this.name = 'ApiError' }
+}
+
+export function normalizeError(status: number, statusText: string, body: unknown, requestId?: string): ApiError {
+  const envelope = body && typeof body === 'object' && 'error' in body ? (body as { error?: Partial<ApiErrorBody> }).error : undefined
+  return new ApiError(envelope?.message || `${status} ${statusText}`, status, envelope?.type || 'request_failed', envelope?.request_id || requestId, envelope?.details)
 }
 
 export function createApi(token: string, base = '') {
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const response = await fetch(`${base}${path}`, {
-      ...init,
-      headers: { Authorization: `Bearer ${token}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...init.headers },
-    })
-    if (!response.ok) {
-      let message = `${response.status} ${response.statusText}`
-      try { const body = await response.json(); message = body.error?.message ?? message } catch { /* use status */ }
-      throw new ApiError(message, response.status)
-    }
+    let response: Response
+    try {
+      response = await fetch(`${base}${path}`, { ...init, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...init.headers } })
+    } catch (error) { throw new ApiError(error instanceof Error ? error.message : 'Network request failed', 0, 'network_error') }
+    if (!response.ok) { let body: unknown; try { body = await response.json() } catch { body = undefined }; throw normalizeError(response.status, response.statusText, body, response.headers.get('X-Request-ID') || undefined) }
     if (response.status === 204) return undefined as T
     return response.json() as Promise<T>
   }
@@ -36,28 +31,35 @@ export function createApi(token: string, base = '') {
   const admin = (path: string) => `/admin/v1${path}`
   return {
     request,
-    accounts: () => request<Account[]>(admin('/accounts')),
-    createAccount: (data: Partial<Account>) => request<Account>(admin('/accounts'), json('POST', data)),
+    accounts: (signal?: AbortSignal) => request<Account[]>(admin('/accounts'), { signal }),
+    createAccount: (data: Partial<Account> & { auth_method: string }) => request<Account>(admin('/accounts'), json('POST', data)),
     updateAccount: (id: string, data: Partial<Account>) => request<Account>(admin(`/accounts/${encodeURIComponent(id)}`), json('PUT', data)),
     deleteAccount: (id: string) => request<void>(admin(`/accounts/${encodeURIComponent(id)}`), json('DELETE')),
-    applications: () => request<Application[]>(admin('/applications')),
+    startLogin: (id: string) => request<{ session: LoginSession }>(admin(`/accounts/${encodeURIComponent(id)}/login`), json('POST', {})),
+    getLogin: (id: string, signal?: AbortSignal) => request<LoginSession>(admin(`/logins/${encodeURIComponent(id)}`), { signal }),
+    loginInput: (id: string, text: string) => request<void>(admin(`/logins/${encodeURIComponent(id)}/input`), json('POST', { text })),
+    cancelLogin: (id: string) => request<void>(admin(`/logins/${encodeURIComponent(id)}`), json('DELETE')),
+    setCredentials: (id: string, api_key: string) => request<{ status: string }>(admin(`/accounts/${encodeURIComponent(id)}/credentials`), json('POST', { api_key })),
+    testAccount: (id: string) => request<{ status: string }>(admin(`/accounts/${encodeURIComponent(id)}/test`), json('POST', {})),
+    applications: (signal?: AbortSignal) => request<Application[]>(admin('/applications'), { signal }),
     createApplication: (data: { name: string; group_name?: string }) => request<Application>(admin('/applications'), json('POST', data)),
     createKey: (id: string) => request<{ id: string; key: string; prefix: string }>(admin(`/applications/${encodeURIComponent(id)}/keys`), json('POST', {})),
     applicationKeys: (id: string) => request<{ id: string; prefix: string }[]>(admin(`/applications/${encodeURIComponent(id)}/keys`)),
     revokeKey: (id: string) => request<void>(admin(`/keys/${encodeURIComponent(id)}`), json('DELETE')),
     applicationAccounts: async (id: string) => (await request<{ account_ids: string[] }>(admin(`/applications/${encodeURIComponent(id)}/accounts`))).account_ids,
     allowAccounts: (id: string, ids: string[]) => request<{ account_ids: string[] }>(admin(`/applications/${encodeURIComponent(id)}/accounts`), json('PUT', ids)),
-    profiles: () => request<Profile[]>(admin('/profiles')),
+    profiles: (signal?: AbortSignal) => request<Profile[]>(admin('/profiles'), { signal }),
     createProfile: (data: Omit<Profile, 'id'>) => request<Profile>(admin('/profiles'), json('POST', data)),
     updateProfile: (id: string, data: Omit<Profile, 'id'>) => request<Profile>(admin(`/profiles/${encodeURIComponent(id)}`), json('PUT', data)),
     deleteProfile: (id: string) => request<void>(admin(`/profiles/${encodeURIComponent(id)}`), json('DELETE')),
-    usage: (query = '') => request<Usage>(admin(`/usage${query}`)),
-    requests: (query = '') => request<{ data: RequestRow[]; limit: number; offset: number }>(admin(`/requests${query}`)),
-    testAccountAction: (id: string, action: 'login' | 'test') => request<unknown>(admin(`/accounts/${encodeURIComponent(id)}/${action}`), json('POST', {})),
+    usage: (query = '', signal?: AbortSignal) => request<Usage>(admin(`/usage${query}`), { signal }),
+    requests: (query = '', signal?: AbortSignal) => request<{ data: RequestRow[]; limit: number; offset: number }>(admin(`/requests${query}`), { signal }),
+    system: (signal?: AbortSignal) => request<SystemInfo>(admin('/system'), { signal }),
     chat: (key: string, data: unknown, signal?: AbortSignal) => fetch(`${base}/v1/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal }),
-    task: (key: string, profile: string, instructions: string, signal?: AbortSignal) => fetch(`${base}/v1/tasks?wait=60`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ profile, input: { instructions } }), signal }),
+    task: (key: string, profile: string, instructions: string, signal?: AbortSignal, files: { name: string; text: string }[] = []) => fetch(`${base}/v1/tasks`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ profile, input: { instructions, files } }), signal }),
     taskEvents: (key: string, id: string, signal: AbortSignal) => fetch(`${base}/v1/tasks/${encodeURIComponent(id)}/events`, { headers: { Authorization: `Bearer ${key}`, Accept: 'text/event-stream' }, signal }),
     getTask: (key: string, id: string, signal?: AbortSignal) => fetch(`${base}/v1/tasks/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${key}` }, signal }),
+    cancelTask: (key: string, id: string, signal?: AbortSignal) => fetch(`${base}/v1/tasks/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${key}` }, signal }),
   }
 }
 export type Api = ReturnType<typeof createApi>
