@@ -343,7 +343,7 @@ func (w *Worker) deliverInput(ctx context.Context, id string, conn io.Writer) er
 }
 
 func (w *Worker) prepareVolume(ctx context.Context, volume string) error {
-	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: []string{"sh", "-c", "mkdir -p /state && chown -R 1000:1000 /state"}, User: "0:0"}, &container.HostConfig{CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN"}, NetworkMode: "none", LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: "/state"}}}, nil, nil, "")
+	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: []string{"sh", "-c", "mkdir -p /state && chown -R 1000:1000 /state"}, User: "0:0"}, &container.HostConfig{CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN", "DAC_READ_SEARCH"}, NetworkMode: "none", LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: "/state"}}}, nil, nil, "")
 	if err != nil {
 		return err
 	}

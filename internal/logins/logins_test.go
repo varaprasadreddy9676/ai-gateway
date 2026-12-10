@@ -372,3 +372,21 @@ func TestHealthScheduleRuns(t *testing.T) {
 		t.Fatal("health schedule did not run")
 	}
 }
+
+// A real Codex sign-in leaves a private directory (mode 0700, owned by the agent
+// user) in the account volume. A second sign-in must still be able to prepare it.
+func TestLoginAgainAfterPrivateDirLeftInVolume(t *testing.T) {
+	s := service(t)
+	id := seedAccount(t, "codex", "subscription")
+	vol := "gw-test-" + id
+	seed := exec.Command("docker", "run", "--rm", "--user", "0:0", "--network", "none", "-v", vol+":/state", "gw-fakelogin:test",
+		"sh", "-c", "mkdir -p /state/tmp/private && touch /state/tmp/private/f && chown -R 1000:1000 /state && chmod 700 /state/tmp/private")
+	if out, err := seed.CombinedOutput(); err != nil {
+		t.Fatalf("seed volume: %v: %s", err, out)
+	}
+	v, err := s.Start(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, s, v.ID, "waiting_for_user")
+}

@@ -163,7 +163,7 @@ func (s *Service) prepareVolume(ctx context.Context, name string) error {
 		image = "gw-fakecli:test"
 	}
 	config := &containertypes.Config{Image: image, Cmd: []string{"sh", "-c", "mkdir -p /state && chown -R 1000:1000 /state"}, User: "0:0"}
-	host := &containertypes.HostConfig{NetworkMode: "none", CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: name, Target: "/state"}}}
+	host := &containertypes.HostConfig{NetworkMode: "none", CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN", "DAC_READ_SEARCH"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: name, Target: "/state"}}}
 	c, err := s.Docker.ContainerCreate(ctx, config, host, nil, nil, "")
 	if err != nil {
 		return err
