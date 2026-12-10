@@ -21,6 +21,7 @@ import (
 	"github.com/riverqueue/river/rivermigrate"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
 	filedata "github.com/varaprasadreddy9676/ai-gateway/internal/files"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 )
@@ -54,9 +55,21 @@ func NewWorker(db *pgxpool.Pool, r *runner.Runner) *Worker { return &Worker{db: 
 
 func (w *Worker) fileStore() (*filedata.Store, error) {
 	w.filesOnce.Do(func() {
-		w.files, w.filesErr = filedata.New(w.db, filedata.Config{Dir: envOr("GW_FILES_DIR", "/data/files")})
+		cfg := filedata.Config{Dir: envOr("GW_FILES_DIR", "/data/files")}
+		cfg.UploadQuotaBytes = envInt64("GW_FILE_APP_QUOTA_BYTES", filedata.DefaultAppUploadQuota)
+		cfg.ArtifactMaxCount = envInt("GW_TASK_ARTIFACT_MAX_COUNT", filedata.DefaultArtifactCount)
+		cfg.ArtifactMaxBytes = envInt64("GW_TASK_ARTIFACT_MAX_BYTES", filedata.DefaultArtifactBytes)
+		w.files, w.filesErr = filedata.New(w.db, cfg)
 	})
 	return w.files, w.filesErr
+}
+
+func (w *Worker) CleanupFiles(ctx context.Context) error {
+	fs, err := w.fileStore()
+	if err != nil {
+		return err
+	}
+	return fs.Cleanup(ctx, time.Now())
 }
 
 func NewProducer(db *pgxpool.Pool) (*river.Client[pgx.Tx], error) {
@@ -288,7 +301,10 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		_ = w.event(ctx, id, attempt, "attempt_started", map[string]any{"account_id": accountID, "engine": engine, "model": model})
 		var config map[string]any
 		_ = json.Unmarshal(configRaw, &config)
-		memory := int64From(config["memory_bytes"], 2<<30)
+		memory := int64From(config["memory_bytes"], taskMemoryLimit())
+		if configuredMemory := envInt64("GW_TASK_MEMORY", 0); configuredMemory > 0 {
+			memory = configuredMemory
+		}
 		cpus := int64From(config["nano_cpus"], 2_000_000_000)
 		fakeAuthEnabled, configured := config["fakecli_auth_failure"].(bool)
 		fakeAuthDisabled := configured && !fakeAuthEnabled
@@ -297,12 +313,12 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			// Sign-in accounts talk to their vendor directly, so they need a network with internet access.
 			network = envOr("GW_AGENT_NETWORK", "gw-agents")
 		}
-		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Instructions: input.Instructions, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string) error {
+		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Instructions: input.Instructions, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
 			fs, storeErr := w.fileStore()
 			if storeErr != nil {
 				return storeErr
 			}
-			_, saveErr := fs.SaveArtifacts(ctx, app, id, dir)
+			_, saveErr := fs.SaveArtifactsLimited(ctx, app, id, dir, count, bytes)
 			return saveErr
 		}}, func(e engines.Event) { _ = w.event(ctx, id, attempt, e.Type, e.Data) }) // sessions:
 		if ctx.Err() != nil {
@@ -450,6 +466,9 @@ func (w *Worker) event(ctx context.Context, id string, attempt int, typ string, 
 	if err != nil {
 		return err
 	}
+	if redacted := logins.Redact(string(raw)); redacted != string(raw) {
+		raw = []byte(redacted)
+	}
 	_, err = w.db.Exec(ctx, `INSERT INTO task_events(task_id,type,data) SELECT $1,$3,$4 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND attempt=$2 AND status='running')`, id, attempt, typ, raw)
 	return err
 }
@@ -462,13 +481,13 @@ func errorString(e error) string {
 	if e == nil {
 		return "task failed"
 	}
-	return e.Error()
+	return logins.Redact(e.Error())
 }
 func nullJSON(e error) any {
 	if e == nil {
 		return nil
 	}
-	b, _ := json.Marshal(map[string]string{"message": e.Error()})
+	b, _ := json.Marshal(map[string]string{"message": logins.Redact(e.Error())})
 	return b
 }
 func isAccountFailure(e error) bool {
@@ -488,6 +507,16 @@ func int64From(v any, d int64) int64 {
 	}
 	return d
 }
+
+func envInt64(key string, fallback int64) int64 {
+	if value := os.Getenv(key); value != "" {
+		if n, err := strconv.ParseInt(value, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+	return fallback
+}
+func envInt(key string, fallback int) int { return int(envInt64(key, int64(fallback))) }
 func engineConfigDir(engine string) string {
 	switch engine {
 	case "codex":

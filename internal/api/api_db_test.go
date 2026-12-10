@@ -119,6 +119,31 @@ func TestSystemEndpoint(t *testing.T) {
 		t.Fatalf("engines=%v", engines)
 	}
 }
+
+func TestAdminAuthRequiresBearerPrefix(t *testing.T) {
+	ts, admin := testServer(t)
+	request := func(auth string) int {
+		req, err := http.NewRequest(http.MethodGet, ts.URL+"/admin/v1/system", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := request(admin); got != http.StatusUnauthorized {
+		t.Fatalf("raw admin token accepted: status %d", got)
+	}
+	if got := request("Bearer " + admin); got != http.StatusOK {
+		t.Fatalf("Bearer admin token rejected: status %d", got)
+	}
+}
 func requestJSON(t *testing.T, method, url, token string, body any) (int, map[string]any) {
 	t.Helper()
 	var data *bytes.Reader

@@ -256,7 +256,8 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		rows, e := s.Store.DB.Query(r.Context(), "SELECT id,type,data FROM task_events WHERE task_id=$1 AND id>$2 ORDER BY id", chi.URLParam(r, "id"), last)
+		taskID := chi.URLParam(r, "id")
+		rows, e := s.Store.DB.Query(r.Context(), "SELECT id,type,data FROM task_events WHERE task_id=$1 AND id>$2 ORDER BY id LIMIT 200", taskID, last)
 		if e != nil {
 			return
 		}
@@ -271,6 +272,26 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 		rows.Close()
 		flusher.Flush()
+		var state string
+		if e = s.Store.DB.QueryRow(r.Context(), `SELECT status FROM tasks WHERE id=$1 AND application_id=$2`, taskID, appID(r)).Scan(&state); e != nil {
+			return
+		}
+		if terminal(state) {
+			typ := state
+			if state == "succeeded" {
+				typ = "result"
+			}
+			if state == "canceled" {
+				typ = "cancelled"
+			}
+			var delivered bool
+			if e = s.Store.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM task_events WHERE task_id=$1 AND type=$2 AND id<=$3)`, taskID, typ, last).Scan(&delivered); e != nil {
+				return
+			}
+			if delivered {
+				return
+			}
+		}
 		select {
 		case <-r.Context().Done():
 			return

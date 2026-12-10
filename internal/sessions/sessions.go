@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	containertypes "github.com/docker/docker/api/types/container"
@@ -163,7 +164,12 @@ func (s *Service) prepareVolume(ctx context.Context, name string) error {
 		image = "gw-fakecli:test"
 	}
 	config := &containertypes.Config{Image: image, Cmd: []string{"sh", "-c", "mkdir -p /state && chown -R 1000:1000 /state"}, User: "0:0"}
-	host := &containertypes.HostConfig{NetworkMode: "none", CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN", "DAC_READ_SEARCH"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: name, Target: "/state"}}}
+	memory := int64(2 << 30)
+	if n, parseErr := strconv.ParseInt(os.Getenv("GW_TASK_MEMORY"), 10, 64); parseErr == nil && n > 0 {
+		memory = n
+	}
+	pids := int64(64)
+	host := &containertypes.HostConfig{ReadonlyRootfs: true, SecurityOpt: []string{"no-new-privileges:true"}, Resources: containertypes.Resources{Memory: memory, PidsLimit: &pids}, NetworkMode: "none", CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN", "DAC_READ_SEARCH"}, LogConfig: containertypes.LogConfig{Type: "none"}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=67108864"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: name, Target: "/state"}}}
 	c, err := s.Docker.ContainerCreate(ctx, config, host, nil, nil, "")
 	if err != nil {
 		return err

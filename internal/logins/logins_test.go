@@ -1,6 +1,7 @@
 package logins
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -16,6 +17,59 @@ import (
 	"github.com/docker/docker/client"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
+
+func TestLoginInputsDeletedAfterUse(t *testing.T) {
+	if testStore == nil {
+		t.Skip("PostgreSQL unavailable")
+	}
+	accountID := seedAccount(t, "codex", "subscription")
+	sessionID := "input-" + randomID()
+	if _, err := testStore.DB.Exec(context.Background(), `INSERT INTO login_sessions(id,account_id,status) VALUES($1,$2,'waiting_for_user')`, sessionID, accountID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testStore.DB.Exec(context.Background(), `INSERT INTO login_inputs(session_id,text) VALUES($1,'one-time input')`, sessionID); err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(&Service{Store: testStore}, nil)
+	var delivered bytes.Buffer
+	if err := w.deliverInput(context.Background(), sessionID, &delivered); err != nil {
+		t.Fatal(err)
+	}
+	if got := delivered.String(); got != "one-time input\n" {
+		t.Fatalf("delivered input=%q", got)
+	}
+	var remaining int
+	if err := testStore.DB.QueryRow(context.Background(), `SELECT count(*) FROM login_inputs WHERE session_id=$1`, sessionID).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 {
+		t.Fatalf("login input rows remain after delivery: %d", remaining)
+	}
+	_, _ = testStore.DB.Exec(context.Background(), `DELETE FROM login_sessions WHERE id=$1`, sessionID)
+}
+
+func TestLoginHelperContainerHardening(t *testing.T) {
+	host := loginHostConfig(nil, "none", false)
+	if !host.ReadonlyRootfs || host.Resources.PidsLimit == nil || host.Resources.Memory <= 0 || host.NetworkMode != "none" {
+		t.Fatalf("login helper is not bounded and isolated: %+v", host)
+	}
+	if !containsString(host.SecurityOpt, "no-new-privileges:true") {
+		t.Fatalf("no-new-privileges missing: %v", host.SecurityOpt)
+	}
+	login := loginHostConfig(nil, "gw-agents", false)
+	if login.NetworkMode != "gw-agents" {
+		t.Fatalf("subscription login network=%s", login.NetworkMode)
+	}
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
 
 var testStore *store.Store
 var dockerClient *client.Client
@@ -345,6 +399,16 @@ func TestOutputRedacted(t *testing.T) {
 	for _, secret := range []string{"sk-abcdefghijklmnop", "abcdefghijklmnopqrstuvwxyz.abcdefghijklmnop.abcdefghijklmnop"} {
 		if strings.Contains(v.Output, secret) {
 			t.Fatalf("stored output contains token: %s", v.Output)
+		}
+	}
+}
+
+func TestRedactReviewTokenFormats(t *testing.T) {
+	input := "gwk_Abcdefghijklmnop AIza123456789012345678901234567890 ya29.abcdefghijklmnopqrstuvwxyz012345 ?code=oauth-code-value&access_token=url_safe-token_value_1234567890 0123456789abcdef0123456789abcdef"
+	got := Redact(input)
+	for _, secret := range []string{"gwk_Abcdefghijklmnop", "AIza123456789012345678901234567890", "ya29.abcdefghijklmnopqrstuvwxyz012345", "oauth-code-value", "url_safe-token_value_1234567890", "0123456789abcdef0123456789abcdef"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("redacted output retained %q: %s", secret, got)
 		}
 	}
 }
