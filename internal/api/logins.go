@@ -89,6 +89,10 @@ func (s *Server) setCredentials(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if err := s.syncModelAccount(r.Context(), chi.URLParam(r, "id")); err != nil {
+		fail(w, r, 503, "model_sync_failed", "credential was stored but Bifrost could not be synchronized", nil)
+		return
+	}
 	writeJSON(w, 200, map[string]string{"status": "configured"})
 }
 func (s *Server) deleteCredentials(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +105,10 @@ func (s *Server) deleteCredentials(w http.ResponseWriter, r *http.Request) {
 	} else if err != nil {
 		fail(w, r, 409, "logout_failed", "credentials could not be cleared", err.Error())
 	} else {
+		if err := s.syncModelAccount(r.Context(), chi.URLParam(r, "id")); err != nil {
+			fail(w, r, 503, "model_sync_failed", "credentials were cleared but Bifrost could not be synchronized", nil)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

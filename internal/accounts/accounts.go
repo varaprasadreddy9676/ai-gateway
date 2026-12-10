@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
+	"strings"
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
@@ -17,10 +19,41 @@ type Input struct {
 	MaxConcurrency                          int
 }
 
-func ValidEngine(v string) bool { return v == "codex" || v == "claude_code" || v == "agy" }
+func ValidEngine(v string) bool {
+	switch v {
+	case "codex", "claude_code", "agy", "openai", "anthropic", "gemini", "ollama", "openai_compatible":
+		return true
+	default:
+		return false
+	}
+}
 
 func Validate(in Input) (store.Account, error) {
-	if in.Name == "" || !ValidEngine(in.Engine) || (in.AuthMethod != "subscription" && in.AuthMethod != "api_key") || in.MaxConcurrency < 1 {
+	if in.Name == "" || !ValidEngine(in.Engine) || in.MaxConcurrency < 1 {
+		return store.Account{}, ErrInvalid
+	}
+	modelEngine := isModelEngine(in.Engine)
+	if modelEngine {
+		if (in.Engine == "ollama" || in.Engine == "openai_compatible") && in.AuthMethod != "none" && in.AuthMethod != "api_key" {
+			return store.Account{}, ErrInvalid
+		}
+		if in.Engine != "ollama" && in.Engine != "openai_compatible" && in.AuthMethod != "api_key" {
+			return store.Account{}, ErrInvalid
+		}
+		base, hasBase := in.Config["base_url"].(string)
+		if _, present := in.Config["base_url"]; present && !hasBase {
+			return store.Account{}, ErrInvalid
+		}
+		if (in.Engine == "ollama" || in.Engine == "openai_compatible") && (!hasBase || strings.TrimSpace(base) == "") {
+			return store.Account{}, ErrInvalid
+		}
+		if hasBase && strings.TrimSpace(base) != "" {
+			u, err := url.Parse(strings.TrimSpace(base))
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return store.Account{}, ErrInvalid
+			}
+		}
+	} else if in.AuthMethod != "subscription" && in.AuthMethod != "api_key" {
 		return store.Account{}, ErrInvalid
 	}
 	cfg, err := json.Marshal(in.Config)
@@ -35,6 +68,10 @@ func Validate(in Input) (store.Account, error) {
 		a.GroupName = &in.GroupName
 	}
 	return a, nil
+}
+
+func isModelEngine(engine string) bool {
+	return engine == "openai" || engine == "anthropic" || engine == "gemini" || engine == "ollama" || engine == "openai_compatible"
 }
 func Create(ctx context.Context, s *store.Store, in Input) (store.Account, error) {
 	a, err := Validate(in)

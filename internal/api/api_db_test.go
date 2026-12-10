@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
 
@@ -56,6 +57,10 @@ func TestMain(m *testing.M) {
 }
 
 func testServer(t *testing.T) (*httptest.Server, string) {
+	return testServerWithModelGW(t, nil)
+}
+
+func testServerWithModelGW(t *testing.T, backend modelgw.Backend, submitters ...TaskSubmitter) (*httptest.Server, string) {
 	t.Helper()
 	if apiTestStore == nil {
 		t.Skip("PostgreSQL via Docker is unavailable")
@@ -67,7 +72,11 @@ func testServer(t *testing.T) (*httptest.Server, string) {
 	if err := os.WriteFile(tokenPath, []byte("test-admin-secret\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewServer((&Server{Store: apiTestStore, AdminToken: tokenPath}).Handler())
+	var tasks TaskSubmitter
+	if len(submitters) > 0 {
+		tasks = submitters[0]
+	}
+	ts := httptest.NewServer((&Server{Store: apiTestStore, AdminToken: tokenPath, ModelGW: backend, Tasks: tasks}).Handler())
 	t.Cleanup(ts.Close)
 	return ts, "test-admin-secret"
 }

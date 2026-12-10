@@ -11,6 +11,7 @@ import (
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/api"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
@@ -63,7 +64,14 @@ func main() {
 		if err = loginService.Recover(ctx); err != nil {
 			log.Fatal(err)
 		}
-		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: (&api.Server{Store: s, AdminToken: path, River: producer, Tasks: &api.DBSubmitter{DB: s.DB, River: producer}, Logins: loginService}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+		var models modelgw.Backend
+		if bifrostURL := os.Getenv("GW_BIFROST_URL"); bifrostURL != "" {
+			models, err = modelgw.NewBifrost(bifrostURL, os.Getenv("GW_BIFROST_TOKEN"))
+			if err != nil {
+				log.Fatal(err)
+			}
+		}
+		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: (&api.Server{Store: s, AdminToken: path, River: producer, Tasks: &api.DBSubmitter{DB: s.DB, River: producer}, Logins: loginService, ModelGW: models}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 		log.Printf("gw serving on %s", srv.Addr)
 		if e = srv.ListenAndServe(); e != nil && e != http.ErrServerClosed {
 			log.Fatal(e)

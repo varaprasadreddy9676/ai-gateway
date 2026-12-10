@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/profiles"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
 )
@@ -26,6 +27,13 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	for _, m := range in.Messages {
 		if m.Role != "system" && m.Role != "user" && m.Role != "assistant" {
 			fail(w, r, 400, "invalid_request", "message role must be system, user, or assistant", nil)
+			return
+		}
+	}
+	if s.Store != nil && s.Store.DB != nil {
+		candidate, _, routeErr := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, nil)
+		if routeErr == nil && isModelEngine(candidate.Engine) {
+			s.modelChat(w, r, in, candidate)
 			return
 		}
 	}
@@ -62,6 +70,195 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	result := chatResponse{ID: completionID(), Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: task.Text}, FinishReason: stringPtr("stop")}}, Usage: reportedUsage(task)}
 	writeJSON(w, 200, result)
+}
+
+func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatRequest, candidate router.Candidate) {
+	if s.ModelGW == nil {
+		fail(w, r, 503, "model_unavailable", "model engines are unavailable because Bifrost is not configured", nil)
+		return
+	}
+	messages := make([]modelgw.Message, len(in.Messages))
+	for i, m := range in.Messages {
+		messages[i] = modelgw.Message{Role: m.Role, Content: m.Content}
+	}
+	tried := map[string]bool{}
+	for {
+		if !isModelEngine(candidate.Engine) {
+			s.agentFallback(w, r, in)
+			return
+		}
+		tried[candidate.AccountID] = true
+		attemptStarted := time.Now()
+		if in.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Connection", "keep-alive")
+			flusher, ok := w.(http.Flusher)
+			if !ok {
+				fail(w, r, 500, "stream_unavailable", "streaming is unavailable", nil)
+				return
+			}
+			id, created := completionID(), time.Now().Unix()
+			result, sent, err := s.ModelGW.ChatStream(r.Context(), candidate.AccountID, candidate.Model, messages, in.MaxTokens, func(part string) error {
+				return writeStreamChunk(w, flusher, chatResponse{ID: id, Object: "chat.completion.chunk", Created: created, Model: in.Model, Choices: []chatChoice{{Index: 0, Delta: &chatDelta{Content: part}}}})
+			})
+			if err != nil {
+				if retryableModelError(err) {
+					_ = router.RecordFailure(r.Context(), s.Store.DB, candidate.AccountID, retryAfter(err))
+					s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, result.Usage)
+					if !sent && r.Context().Err() == nil {
+						next, _, routeErr := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, tried)
+						if routeErr == nil {
+							candidate = next
+							continue
+						}
+					}
+				} else {
+					s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, result.Usage)
+				}
+				if sent {
+					streamError(w, flusher, r, err)
+				} else {
+					modelFailure(w, r, err)
+				}
+				return
+			}
+			_ = sent
+			if u := reportedModelUsage(result.Usage); u != nil {
+				_ = writeStreamChunk(w, flusher, chatResponse{ID: id, Object: "chat.completion.chunk", Created: created, Model: in.Model, Choices: []chatChoice{}, Usage: u})
+			}
+			_ = writeStreamChunk(w, flusher, chatResponse{ID: id, Object: "chat.completion.chunk", Created: created, Model: in.Model, Choices: []chatChoice{{Index: 0, Delta: &chatDelta{}, FinishReason: stringPtr("stop")}}})
+			_, _ = fmt.Fprintf(w, "data: [DONE]\n\n")
+			flusher.Flush()
+			s.recordModelUsage(r, in.Model, candidate, attemptStarted, "succeeded", nil, result.Usage)
+			return
+		}
+		result, err := s.ModelGW.Chat(r.Context(), candidate.AccountID, candidate.Model, messages, in.MaxTokens)
+		if err != nil {
+			if retryableModelError(err) && r.Context().Err() == nil {
+				_ = router.RecordFailure(r.Context(), s.Store.DB, candidate.AccountID, retryAfter(err))
+				s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, modelgw.Usage{})
+				next, _, routeErr := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, tried)
+				if routeErr == nil {
+					candidate = next
+					continue
+				}
+			} else {
+				s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, modelgw.Usage{})
+			}
+			modelFailure(w, r, err)
+			return
+		}
+		s.recordModelUsage(r, in.Model, candidate, attemptStarted, "succeeded", nil, result.Usage)
+		u := reportedModelUsage(result.Usage)
+		writeJSON(w, 200, chatResponse{ID: result.ID, Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: result.Content}, FinishReason: stringPtr("stop")}}, Usage: u})
+		return
+	}
+}
+
+func (s *Server) agentFallback(w http.ResponseWriter, r *http.Request, in chatRequest) {
+	if s.Tasks == nil {
+		fail(w, r, 503, "task_unavailable", "no eligible model account succeeded and task execution is unavailable", nil)
+		return
+	}
+	taskID, err := s.Tasks.Submit(r.Context(), appID(r), in.Model, ChatInput{Prompt: messagesPrompt(in.Messages)})
+	if err != nil {
+		taskFailure(w, r, err)
+		return
+	}
+	if in.Stream {
+		s.streamChat(w, r, taskID, in.Model)
+		return
+	}
+	task, err := s.Tasks.Wait(r.Context(), taskID, 10*time.Minute)
+	if err != nil {
+		taskFailure(w, r, err)
+		return
+	}
+	if err = taskError(task); err != nil {
+		taskFailure(w, r, err)
+		return
+	}
+	writeJSON(w, 200, chatResponse{ID: completionID(), Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: task.Text}, FinishReason: stringPtr("stop")}}, Usage: reportedUsage(task)})
+}
+
+func writeStreamChunk(w http.ResponseWriter, f http.Flusher, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if _, err = fmt.Fprintf(w, "data: %s\n\n", b); err == nil {
+		f.Flush()
+	}
+	return err
+}
+
+func messagesPrompt(messages []chatMessage) string {
+	var prompt strings.Builder
+	for i, m := range messages {
+		if i > 0 {
+			prompt.WriteString("\n\n")
+		}
+		prompt.WriteString(m.Role)
+		prompt.WriteString(": ")
+		prompt.WriteString(m.Content)
+	}
+	return prompt.String()
+}
+
+func isModelEngine(engine string) bool {
+	return engine == "openai" || engine == "anthropic" || engine == "gemini" || engine == "ollama" || engine == "openai_compatible"
+}
+
+func retryableModelError(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var e *modelgw.HTTPError
+	if errors.As(err, &e) {
+		return e.StatusCode == 429 || e.StatusCode >= 500
+	}
+	return err != nil
+}
+func retryAfter(err error) time.Duration {
+	var e *modelgw.HTTPError
+	if errors.As(err, &e) {
+		return e.RetryAfter
+	}
+	return 0
+}
+func modelFailure(w http.ResponseWriter, r *http.Request, err error) {
+	var e *modelgw.HTTPError
+	if errors.As(err, &e) {
+		status := 502
+		if e.StatusCode == 429 {
+			status = 429
+		}
+		fail(w, r, status, "model_request_failed", "model provider request failed", map[string]any{"status": e.StatusCode})
+		return
+	}
+	fail(w, r, 502, "model_request_failed", "model provider request failed", nil)
+}
+func reportedModelUsage(u modelgw.Usage) *chatUsage {
+	if u.InputTokens == nil && u.OutputTokens == nil {
+		return nil
+	}
+	out := &chatUsage{}
+	if u.InputTokens != nil {
+		out.PromptTokens = *u.InputTokens
+	}
+	if u.OutputTokens != nil {
+		out.CompletionTokens = *u.OutputTokens
+	}
+	out.TotalTokens = out.PromptTokens + out.CompletionTokens
+	return out
+}
+func (s *Server) recordModelUsage(r *http.Request, profile string, c router.Candidate, started time.Time, status string, runErr error, u modelgw.Usage) {
+	var errorJSON any
+	if runErr != nil {
+		errorJSON = mustJSON(map[string]string{"message": runErr.Error()})
+	}
+	_, _ = s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,input_tokens,output_tokens,cost_usd) VALUES($1,$2,'chat',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, appID(r), profile, c.Engine, c.AccountID, c.Model, started, time.Since(started).Milliseconds(), status, errorJSON, u.InputTokens, u.OutputTokens, u.CostUSD)
 }
 
 func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, taskID, model string) {
@@ -162,6 +359,16 @@ func (s *Server) usableModels(w http.ResponseWriter, r *http.Request) {
 	}
 	data := make([]map[string]string, 0, len(names))
 	for _, name := range names {
+		if s.ModelGW == nil {
+			var hasAgent bool
+			if err := s.Store.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM profiles p JOIN profile_targets t ON t.profile_id=p.id JOIN accounts a ON a.engine=t.engine JOIN application_accounts aa ON aa.account_id=a.id AND aa.application_id=$1 WHERE p.name=$2 AND t.engine IN ('codex','claude_code','agy') AND (t.account_id IS NULL OR t.account_id=a.id))`, appID(r), name).Scan(&hasAgent); err != nil {
+				internalError(w, r)
+				return
+			}
+			if !hasAgent {
+				continue
+			}
+		}
 		data = append(data, map[string]string{"id": name, "object": "model", "owned_by": "ai-gateway"})
 	}
 	writeJSON(w, 200, map[string]any{"object": "list", "data": data})

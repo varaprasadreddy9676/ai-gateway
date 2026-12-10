@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 	webconsole "github.com/varaprasadreddy9676/ai-gateway/web"
 	"net/http"
@@ -24,6 +25,7 @@ type Server struct {
 	Tasks      TaskSubmitter
 	River      *river.Client[pgx.Tx]
 	Logins     *logins.Service
+	ModelGW    modelgw.Backend
 }
 type envelope struct {
 	Error apiError `json:"error"`
@@ -84,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/tasks/{id}/events", s.events)
 		r.Delete("/tasks/{id}", s.cancelTask)
 		r.Post("/chat/completions", s.chatCompletions)
+		r.Post("/embeddings", s.embeddings)
 		r.Get("/models", s.usableModels)
 	})
 	return r
