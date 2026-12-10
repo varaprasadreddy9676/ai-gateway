@@ -92,3 +92,12 @@ func TestStderrRedacted(t *testing.T) {
 		t.Fatal("request error JSON was not redacted")
 	}
 }
+
+func TestOnlyErrorEventsRedacted(t *testing.T) {
+	if redactedEventTypes["attempt_started"] || redactedEventTypes["message"] || redactedEventTypes["delta"] || redactedEventTypes["usage"] {
+		t.Fatal("answers and routing events must not be redacted")
+	}
+	if !redactedEventTypes["attempt_failed"] {
+		t.Fatal("error events must be redacted")
+	}
+}

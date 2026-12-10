@@ -461,13 +461,17 @@ func (w *Worker) maintain(ctx context.Context, id string, attempt int, cancel co
 		}
 	}
 }
+var redactedEventTypes = map[string]bool{"attempt_failed": true, "failed": true, "error": true, "timed_out": true}
+
 func (w *Worker) event(ctx context.Context, id string, attempt int, typ string, data any) error {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
-	if redacted := logins.Redact(string(raw)); redacted != string(raw) {
-		raw = []byte(redacted)
+	// Only error events can carry CLI error output with secrets in it. Answers, streamed text and
+	// routing details (account IDs) are stored as they are: redacting them would corrupt the result.
+	if redactedEventTypes[typ] {
+		raw = []byte(logins.Redact(string(raw)))
 	}
 	_, err = w.db.Exec(ctx, `INSERT INTO task_events(task_id,type,data) SELECT $1,$3,$4 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND attempt=$2 AND status='running')`, id, attempt, typ, raw)
 	return err
