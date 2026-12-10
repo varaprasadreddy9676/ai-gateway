@@ -17,5 +17,7 @@ const activity = createRoute({ getParentRoute: () => root, path: '/activity', co
 const settings = createRoute({ getParentRoute: () => root, path: '/settings', component: lazyRouteComponent(extended, 'SettingsExtendedPage') })
 const setup = createRoute({ getParentRoute: () => root, path: '/setup', component: lazyRouteComponent(extended, 'SetupWizardPage') })
 const showcase = createRoute({ getParentRoute: () => root, path: '/showcase', component: lazyRouteComponent(screens, 'ShowcasePage') })
-export const router = createRouter({ routeTree: root.addChildren([index, legacyOverview, accounts, accountDetail, profiles, applications, playground, activity, usage, services, settings, setup, showcase]), basepath: '/console' })
+export const router = createRouter({ routeTree: root.addChildren([index, legacyOverview, accounts, accountDetail, profiles, applications, playground, activity, usage, services, settings, setup, showcase]), basepath: '/console', defaultPreload: 'intent', defaultPendingMs: 0 })
+// Warm both page chunks so switching pages never waits on a download.
+void screens(); void extended()
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }
