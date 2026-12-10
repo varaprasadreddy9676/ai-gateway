@@ -41,7 +41,7 @@ type apiError struct {
 
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(requestID)
+	r.Use(requestID, recoverPanic, requestLog)
 	r.Get("/healthz", s.health)
 	r.Get("/readyz", s.ready)
 	r.Get("/console", func(w http.ResponseWriter, r *http.Request) {
