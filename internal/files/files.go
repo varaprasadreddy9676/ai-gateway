@@ -25,11 +25,15 @@ import (
 const DefaultFileLimit int64 = 25 << 20
 const DefaultTaskInputLimit int64 = 200 << 20
 const DefaultRetention = 7 * 24 * time.Hour
+const DefaultAppUploadQuota int64 = 1 << 30
+const DefaultArtifactCount = 100
+const DefaultArtifactBytes int64 = 100 << 20
 
 var (
 	ErrNotFound          = errors.New("file not found")
 	ErrTooLarge          = errors.New("file exceeds configured size limit")
 	ErrTaskInputTooLarge = errors.New("task input files exceed configured size limit")
+	ErrQuotaExceeded     = errors.New("application upload quota exceeded")
 )
 
 type Metadata struct {
@@ -50,6 +54,9 @@ type Config struct {
 	MaxFileBytes      int64
 	MaxTaskInputBytes int64
 	Retention         time.Duration
+	UploadQuotaBytes  int64
+	ArtifactMaxCount  int
+	ArtifactMaxBytes  int64
 }
 
 type Store struct {
@@ -72,6 +79,15 @@ func New(db *pgxpool.Pool, cfg Config) (*Store, error) {
 	}
 	if cfg.Retention <= 0 {
 		cfg.Retention = DefaultRetention
+	}
+	if cfg.UploadQuotaBytes <= 0 {
+		cfg.UploadQuotaBytes = DefaultAppUploadQuota
+	}
+	if cfg.ArtifactMaxCount <= 0 {
+		cfg.ArtifactMaxCount = DefaultArtifactCount
+	}
+	if cfg.ArtifactMaxBytes <= 0 {
+		cfg.ArtifactMaxBytes = DefaultArtifactBytes
 	}
 	if err := os.MkdirAll(cfg.Dir, 0700); err != nil {
 		return nil, err
@@ -126,6 +142,18 @@ func (s *Store) Save(ctx context.Context, appID, taskID, kind, name, contentType
 		return Metadata{}, err
 	}
 	defer tx.Rollback(ctx)
+	if kind == "input" {
+		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('files-app:' || $1))`, appID); err != nil {
+			return Metadata{}, err
+		}
+		var used int64
+		if err = tx.QueryRow(ctx, `SELECT COALESCE(sum(size),0) FROM files WHERE application_id=$1 AND kind='input'`, appID).Scan(&used); err != nil {
+			return Metadata{}, err
+		}
+		if used+n > s.cfg.UploadQuotaBytes {
+			return Metadata{}, ErrQuotaExceeded
+		}
+	}
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, digest); err != nil {
 		return Metadata{}, err
 	}
@@ -222,6 +250,16 @@ func (s *Store) Resolve(ctx context.Context, appID string, ids []string) ([]stri
 // SaveArtifacts stores regular files under dir. Symlinks and other special
 // filesystem entries are rejected; nested paths are flattened to safe names.
 func (s *Store) SaveArtifacts(ctx context.Context, appID, taskID, dir string) ([]Metadata, error) {
+	return s.SaveArtifactsLimited(ctx, appID, taskID, dir, s.cfg.ArtifactMaxCount, s.cfg.ArtifactMaxBytes)
+}
+
+func (s *Store) SaveArtifactsLimited(ctx context.Context, appID, taskID, dir string, maxCount int, maxBytes int64) ([]Metadata, error) {
+	if maxCount <= 0 {
+		maxCount = s.cfg.ArtifactMaxCount
+	}
+	if maxBytes <= 0 {
+		maxBytes = s.cfg.ArtifactMaxBytes
+	}
 	var owned bool
 	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND application_id=$2)`, taskID, appID).Scan(&owned); err != nil {
 		return nil, err
@@ -230,6 +268,7 @@ func (s *Store) SaveArtifacts(ctx context.Context, appID, taskID, dir string) ([
 		return nil, ErrNotFound
 	}
 	var paths []string
+	var totalBytes int64
 	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -250,6 +289,10 @@ func (s *Store) SaveArtifacts(ctx context.Context, appID, taskID, dir string) ([
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("non-regular artifact refused: %s", path)
 		}
+		if len(paths) >= maxCount || totalBytes+info.Size() > maxBytes {
+			return filepath.SkipAll
+		}
+		totalBytes += info.Size()
 		paths = append(paths, path)
 		return nil
 	})

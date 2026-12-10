@@ -21,6 +21,9 @@ func (s *Server) fileStore() (*filedata.Store, error) {
 		dir = "/data/files"
 	}
 	cfg := filedata.Config{Dir: dir}
+	if n, err := strconv.ParseInt(os.Getenv("GW_FILE_APP_QUOTA_BYTES"), 10, 64); err == nil && n > 0 {
+		cfg.UploadQuotaBytes = n
+	}
 	if n, err := strconv.ParseInt(os.Getenv("GW_FILE_MAX_BYTES"), 10, 64); err == nil && n > 0 {
 		cfg.MaxFileBytes = n
 	}
@@ -92,7 +95,9 @@ func (s *Server) uploadFiles(w http.ResponseWriter, r *http.Request) {
 			m, saveErr := saveMultipart(r, fs, part, header)
 			closeErr := part.Close()
 			if saveErr != nil {
-				if errors.Is(saveErr, filedata.ErrTooLarge) {
+				if errors.Is(saveErr, filedata.ErrQuotaExceeded) {
+					fail(w, r, 413, "quota_exceeded", "application upload quota exceeded", nil)
+				} else if errors.Is(saveErr, filedata.ErrTooLarge) {
 					fail(w, r, 413, "file_too_large", "file exceeds the configured size limit", nil)
 				} else {
 					internalError(w, r)

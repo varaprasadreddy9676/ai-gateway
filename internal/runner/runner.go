@@ -2,6 +2,7 @@
 package runner
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,10 +42,14 @@ type Request struct {
 	Timeout                    time.Duration
 	Memory                     int64
 	NanoCPUs                   int64
+	MaxStdoutBytes             int
+	MaxStderrBytes             int
+	MaxArtifactCount           int
+	MaxArtifactBytes           int64
 	Network                    string
 	FakeCLIAuthFailureDisabled bool
 	ResumeSessionID            string
-	SaveArtifacts              func(string) error
+	SaveArtifacts              func(string, int, int64) error
 }
 type Artifact struct {
 	Name string `json:"name"`
@@ -50,7 +57,8 @@ type Artifact struct {
 }
 type Result struct {
 	engines.Result
-	Artifacts []Artifact `json:"files,omitempty"`
+	Artifacts          []Artifact `json:"files,omitempty"`
+	ArtifactsTruncated bool       `json:"files_truncated,omitempty"`
 }
 type EventFunc func(engines.Event)
 type Runner struct {
@@ -81,10 +89,22 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		req.Network = env("GW_RUNNER_NETWORK", "none")
 	}
 	if req.Memory <= 0 {
-		req.Memory = 2 << 30
+		req.Memory = taskMemory()
 	}
 	if req.NanoCPUs <= 0 {
 		req.NanoCPUs = 2_000_000_000
+	}
+	if req.MaxStdoutBytes <= 0 {
+		req.MaxStdoutBytes = envInt("GW_TASK_STDOUT_MAX_BYTES", 8<<20)
+	}
+	if req.MaxStderrBytes <= 0 {
+		req.MaxStderrBytes = envInt("GW_TASK_STDERR_MAX_BYTES", 64<<10)
+	}
+	if req.MaxArtifactCount <= 0 {
+		req.MaxArtifactCount = envInt("GW_TASK_ARTIFACT_MAX_COUNT", 100)
+	}
+	if req.MaxArtifactBytes <= 0 {
+		req.MaxArtifactBytes = int64(envInt("GW_TASK_ARTIFACT_MAX_BYTES", 100<<20))
 	}
 	base, err := os.MkdirTemp(env("GW_RUNNER_TMP_DIR", os.TempDir()), "gw-task-")
 	if err != nil {
@@ -173,9 +193,9 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		containerConfig.OpenStdin = true
 		containerConfig.StdinOnce = true
 	}
-	hostConfig := &containertypes.HostConfig{ReadonlyRootfs: true, NetworkMode: containertypes.NetworkMode(req.Network), CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, Resources: containertypes.Resources{PidsLimit: ptrInt64(256), Memory: req.Memory, NanoCPUs: req.NanoCPUs}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,size=536870912"}, Mounts: []mount.Mount{
+	hostConfig := &containertypes.HostConfig{ReadonlyRootfs: true, NetworkMode: containertypes.NetworkMode(req.Network), CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, Resources: containertypes.Resources{PidsLimit: ptrInt64(256), Memory: req.Memory, NanoCPUs: req.NanoCPUs}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=536870912"}, Mounts: []mount.Mount{
 		{Type: mount.TypeBind, Source: workspace, Target: "/workspace", ReadOnly: true},
-		{Type: mount.TypeBind, Source: outDir, Target: "/out"},
+		{Type: mount.TypeTmpfs, Target: "/out", TmpfsOptions: &mount.TmpfsOptions{SizeBytes: req.MaxArtifactBytes, Mode: 0777}},
 		{Type: mount.TypeVolume, Source: req.StateVolume, Target: config},
 	}}
 	created, err := r.Docker.ContainerCreate(runCtx, containerConfig, hostConfig, nil, nil, "")
@@ -209,8 +229,8 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		_, _ = io.WriteString(attach.Conn, "\n")
 		_ = attach.CloseWrite()
 	}
-	stdout := &eventStreamWriter{adapter: adapter, emit: emit}
-	stderr := new(bytes.Buffer)
+	stdout := &eventStreamWriter{adapter: adapter, emit: emit, limit: req.MaxStdoutBytes}
+	stderr := &tailBuffer{limit: req.MaxStderrBytes}
 	copyDone := make(chan error, 1)
 	go func() { _, e := stdcopy.StdCopy(stdout, stderr, attach.Reader); copyDone <- e }()
 	waitCh, errCh := r.Docker.ContainerWait(runCtx, created.ID, containertypes.WaitConditionNotRunning)
@@ -223,7 +243,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 			waitErr = errors.New(status.Error.Message)
 		}
 		if status.StatusCode != 0 {
-			waitErr = fmt.Errorf("CLI exited %d: %s", status.StatusCode, strings.TrimSpace(stderr.String()))
+			waitErr = fmt.Errorf("CLI exited %d: %s", status.StatusCode, stderr.String())
 		}
 	case <-runCtx.Done():
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -242,7 +262,16 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	case <-time.After(2 * time.Second):
 	}
 	stdout.flushEvent()
+	if stdout.truncated {
+		emit(engines.Event{Type: "output_truncated", Data: map[string]any{"stream": "stdout", "limit_bytes": req.MaxStdoutBytes}})
+	}
+	if stderr.truncated {
+		emit(engines.Event{Type: "output_truncated", Data: map[string]any{"stream": "stderr", "limit_bytes": req.MaxStderrBytes}})
+	}
 	parsed, parseErr := adapter.Parse(stdout.Bytes(), nil)
+	if stdout.truncated {
+		parsed.Text += "\n[stdout truncated; showing the last captured bytes]"
+	}
 	if waitErr != nil {
 		if parseErr != nil && strings.TrimSpace(stderr.String()) == "" {
 			// Some CLIs (Codex) report the reason only in their JSON output.
@@ -254,37 +283,71 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		return result, parseErr
 	}
 	result.Result = parsed
-	outHasEntries := false
-	err = filepath.WalkDir(outDir, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if path != outDir {
-			outHasEntries = true
-		}
-		if entry.IsDir() || !entry.Type().IsRegular() {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		name, err := filepath.Rel(outDir, path)
-		if err != nil {
-			return err
-		}
-		result.Artifacts = append(result.Artifacts, Artifact{Name: filepath.ToSlash(name), Size: info.Size()})
-		return nil
-	})
+	result.Artifacts, result.ArtifactsTruncated, err = collectArtifacts(runCtx, r.Docker, created.ID, outDir, req.MaxArtifactCount, req.MaxArtifactBytes)
 	if err != nil {
 		return result, err
 	}
-	if req.SaveArtifacts != nil && outHasEntries {
-		if err = req.SaveArtifacts(outDir); err != nil {
+	if req.SaveArtifacts != nil && len(result.Artifacts) > 0 {
+		if err = req.SaveArtifacts(outDir, req.MaxArtifactCount, req.MaxArtifactBytes); err != nil {
 			return result, err
 		}
 	}
 	return result, nil
+}
+
+func collectArtifacts(ctx context.Context, docker *client.Client, containerID, outDir string, maxCount int, maxBytes int64) ([]Artifact, bool, error) {
+	archive, _, err := docker.CopyFromContainer(ctx, containerID, "/out")
+	if err != nil {
+		return nil, false, fmt.Errorf("collect runner artifacts: %w", err)
+	}
+	defer archive.Close()
+	reader := tar.NewReader(archive)
+	var artifacts []Artifact
+	var total int64
+	truncated := false
+	for {
+		header, nextErr := reader.Next()
+		if errors.Is(nextErr, io.EOF) {
+			break
+		}
+		if nextErr != nil {
+			return nil, truncated, nextErr
+		}
+		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA {
+			continue
+		}
+		name := strings.TrimPrefix(filepath.ToSlash(header.Name), "out/")
+		clean := path.Clean(name)
+		if name == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+			continue
+		}
+		if len(artifacts) >= maxCount || header.Size < 0 || total+header.Size > maxBytes {
+			truncated = true
+			break
+		}
+		dest := filepath.Join(outDir, filepath.FromSlash(clean))
+		if err = os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			return nil, truncated, err
+		}
+		f, createErr := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if createErr != nil {
+			return nil, truncated, createErr
+		}
+		written, copyErr := io.CopyN(f, reader, header.Size)
+		closeErr := f.Close()
+		if copyErr != nil {
+			return nil, truncated, copyErr
+		}
+		if closeErr != nil {
+			return nil, truncated, closeErr
+		}
+		if written != header.Size {
+			return nil, truncated, io.ErrUnexpectedEOF
+		}
+		artifacts = append(artifacts, Artifact{Name: filepath.ToSlash(clean), Size: written})
+		total += written
+	}
+	return artifacts, truncated, nil
 }
 
 func dstClose(f *os.File, prior error) error {
@@ -299,18 +362,28 @@ func dstClose(f *os.File, prior error) error {
 
 // eventStreamWriter stores stdout while parsing complete JSONL records as the CLI emits them.
 type eventStreamWriter struct {
-	mu      sync.Mutex
-	all     bytes.Buffer
-	pending bytes.Buffer
-	adapter engines.Adapter
-	emit    EventFunc
+	mu        sync.Mutex
+	all       tailBuffer
+	pending   bytes.Buffer
+	limit     int
+	truncated bool
+	adapter   engines.Adapter
+	emit      EventFunc
 }
 
 func (w *eventStreamWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.all.limit = w.limit
 	_, _ = w.all.Write(p)
+	w.truncated = w.all.truncated
 	_, _ = w.pending.Write(p)
+	if w.pending.Len() > w.limit {
+		b := w.pending.Bytes()
+		w.pending.Reset()
+		_, _ = w.pending.Write(b[len(b)-w.limit:])
+		w.truncated = true
+	}
 	for {
 		line, err := w.pending.ReadString('\n')
 		if err != nil {
@@ -368,5 +441,53 @@ func env(k, d string) string {
 	}
 	return d
 }
+func envInt(k string, d int) int {
+	if n, err := strconv.Atoi(os.Getenv(k)); err == nil && n > 0 {
+		return n
+	}
+	return d
+}
+func taskMemory() int64 {
+	if n, err := strconv.ParseInt(os.Getenv("GW_TASK_MEMORY"), 10, 64); err == nil && n > 0 {
+		return n
+	}
+	return 2 << 30
+}
 func ptrInt64(v int64) *int64 { return &v }
 func ptrInt(v int) *int       { return &v }
+
+type tailBuffer struct {
+	data      []byte
+	limit     int
+	truncated bool
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if b.limit <= 0 {
+		b.limit = 1
+	}
+	if len(p) >= b.limit {
+		if len(p) > b.limit || len(b.data) > 0 {
+			b.truncated = true
+		}
+		b.data = append(b.data[:0], p[len(p)-b.limit:]...)
+		return n, nil
+	}
+	if len(b.data)+len(p) > b.limit {
+		drop := len(b.data) + len(p) - b.limit
+		copy(b.data, b.data[drop:])
+		b.data = b.data[:len(b.data)-drop]
+		b.truncated = true
+	}
+	b.data = append(b.data, p...)
+	return n, nil
+}
+func (b *tailBuffer) String() string {
+	s := string(b.data)
+	if b.truncated {
+		return "[stderr truncated; showing the last captured bytes]\n" + s
+	}
+	return s
+}
+func (b *tailBuffer) Bytes() []byte { return b.data }

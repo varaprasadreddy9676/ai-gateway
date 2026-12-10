@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	containertypes "github.com/docker/docker/api/types/container"
@@ -120,7 +123,7 @@ func (w *Worker) withAccountLock(ctx context.Context, accountVolume string, fn f
 
 func (w *Worker) prepareSessionVolume(ctx context.Context, name string) error {
 	config := &containertypes.Config{Image: w.runner.Image, Cmd: []string{"sh", "-c", "mkdir -p /state && chown -R 1000:1000 /state"}, User: "0:0"}
-	host := &containertypes.HostConfig{NetworkMode: "none", CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN", "DAC_READ_SEARCH"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: name, Target: "/state"}}}
+	host := helperHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: name, Target: "/state"}}, true)
 	c, err := w.runner.Docker.ContainerCreate(ctx, config, host, nil, nil, "")
 	if err != nil {
 		return err
@@ -145,17 +148,11 @@ func (w *Worker) prepareSessionVolume(ctx context.Context, name string) error {
 }
 
 func (w *Worker) copyCredentials(ctx context.Context, from, to, engine string) error {
-	files := "auth.json"
-	if engine == "claude_code" {
-		files = ".credentials.json"
-	}
-	if engine == "agy" {
-		files = ".gemini/antigravity-cli/settings.json .local/share/keyrings"
-	}
-	cmd := []string{"sh", "-c", fmt.Sprintf("for f in %s; do if [ -e /src/$f ]; then mkdir -p /dst/$(dirname $f); cp -Rp /src/$f /dst/$f; fi; done", files)}
+	cmdText := credentialCopyScript(engine)
+	cmd := []string{"sh", "-c", cmdText, "sh", "/src", "/dst"}
 	image := w.runner.Image
 	config := &containertypes.Config{Image: image, Cmd: cmd, User: "1000:1000"}
-	host := &containertypes.HostConfig{NetworkMode: "none", CapDrop: []string{"ALL"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: from, Target: "/src", ReadOnly: true}, {Type: mount.TypeVolume, Source: to, Target: "/dst"}}}
+	host := helperHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: from, Target: "/src", ReadOnly: true}, {Type: mount.TypeVolume, Source: to, Target: "/dst"}}, false)
 	c, err := w.runner.Docker.ContainerCreate(ctx, config, host, nil, nil, "")
 	if err != nil {
 		return err
@@ -178,6 +175,38 @@ func (w *Worker) copyCredentials(ctx context.Context, from, to, engine string) e
 	_ = w.runner.Docker.ContainerRemove(context.Background(), c.ID, containertypes.RemoveOptions{Force: true})
 	return err
 }
+
+func credentialCopyScript(engine string) string {
+	files := "auth.json"
+	if engine == "claude_code" {
+		files = ".credentials.json"
+	}
+	if engine == "agy" {
+		files = ".gemini/antigravity-cli/settings.json"
+	}
+	cmdText := fmt.Sprintf(`src=$1; dst=$2; no_links() { p=$1; root=$2; while [ "$p" != "$root" ]; do [ ! -L "$p" ] || return 1; p=$(dirname "$p"); done; [ ! -L "$root" ]; }; for f in %s; do if no_links "$src/$f" "$src" && [ -f "$src/$f" ] && [ ! -L "$src/$f" ] && no_links "$dst/$f" "$dst"; then mkdir -p "$dst/$(dirname "$f")" && no_links "$dst/$f" "$dst" && { [ ! -e "$dst/$f" ] || [ -f "$dst/$f" ]; } && cp -P "$src/$f" "$dst/$f"; fi; done`, files)
+	if engine == "agy" {
+		cmdText += `; if no_links "$src/.local/share/keyrings" "$src" && [ -d "$src/.local/share/keyrings" ]; then cd "$src" && find .local/share/keyrings -type f -exec sh -c 'src=$1; dst=$2; shift 2; no_links() { p=$1; root=$2; while [ "$p" != "$root" ]; do [ ! -L "$p" ] || return 1; p=$(dirname "$p"); done; [ ! -L "$root" ]; }; for f do if no_links "$src/$f" "$src" && no_links "$dst/$f" "$dst"; then mkdir -p "$dst/$(dirname "$f")" && no_links "$dst/$f" "$dst" && { [ ! -e "$dst/$f" ] || [ -f "$dst/$f" ]; } && cp -P "$src/$f" "$dst/$f"; fi; done' sh "$src" "$dst" {} +; fi`
+	}
+	return cmdText
+}
+
+func helperHostConfig(mounts []mount.Mount, prepare bool) *containertypes.HostConfig {
+	host := &containertypes.HostConfig{ReadonlyRootfs: true, SecurityOpt: []string{"no-new-privileges:true"}, Resources: containertypes.Resources{Memory: taskMemoryLimit(), PidsLimit: taskInt64(64)}, NetworkMode: "none", CapDrop: []string{"ALL"}, LogConfig: containertypes.LogConfig{Type: "none"}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=67108864"}, Mounts: mounts}
+	if prepare {
+		host.CapAdd = []string{"CHOWN", "DAC_READ_SEARCH"}
+	}
+	return host
+}
+
+func taskMemoryLimit() int64 {
+	if n, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("GW_TASK_MEMORY")), 10, 64); err == nil && n > 0 {
+		return n
+	}
+	return 2 << 30
+}
+
+func taskInt64(v int64) *int64 { return &v }
 
 func (w *Worker) runSessionTask(ctx context.Context, req runner.Request, emit func(engines.Event)) (runner.Result, error) {
 	var s taskSession

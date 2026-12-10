@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -154,6 +155,7 @@ func (w *Worker) process(ctx context.Context) error {
 }
 
 func (w *Worker) runLogin(parent context.Context, id string) error {
+	defer w.Service.Store.DB.Exec(context.Background(), `DELETE FROM login_inputs WHERE session_id=$1`, id)
 	timeout := w.SessionTimeout
 	if timeout <= 0 {
 		timeout = sessionLimit
@@ -181,7 +183,7 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 	if auth == "subscription" {
 		network = "gw-agents"
 	}
-	cont, err := w.Docker.ContainerCreate(setupCtx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", OpenStdin: true, AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true}, &container.HostConfig{CapDrop: []string{"ALL"}, NetworkMode: container.NetworkMode(network), LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}}, nil, nil, "")
+	cont, err := w.Docker.ContainerCreate(setupCtx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", OpenStdin: true, AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true}, loginHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}, network, false), nil, nil, "")
 	if err != nil {
 		return err
 	}
@@ -299,6 +301,7 @@ func loginURL(line string) *string {
 		return nil
 	}
 	m = strings.TrimRight(m, ".,)")
+	m = Redact(m)
 	return &m
 }
 
@@ -336,7 +339,7 @@ func (w *Worker) deliverInput(ctx context.Context, id string, conn io.Writer) er
 		if _, err = io.WriteString(conn, x.text+"\n"); err != nil {
 			return err
 		}
-		_, err = w.Service.Store.DB.Exec(ctx, `UPDATE login_inputs SET delivered_at=now() WHERE id=$1 AND delivered_at IS NULL`, x.id)
+		_, err = w.Service.Store.DB.Exec(ctx, `DELETE FROM login_inputs WHERE id=$1`, x.id)
 		if err != nil {
 			return err
 		}
@@ -345,7 +348,7 @@ func (w *Worker) deliverInput(ctx context.Context, id string, conn io.Writer) er
 }
 
 func (w *Worker) prepareVolume(ctx context.Context, volume string) error {
-	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: []string{"sh", "-c", "mkdir -p /state && chown -R 1000:1000 /state"}, User: "0:0"}, &container.HostConfig{CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN", "DAC_READ_SEARCH"}, NetworkMode: "none", LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: "/state"}}}, nil, nil, "")
+	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: []string{"sh", "-c", "mkdir -p /state && chown -R 1000:1000 /state"}, User: "0:0"}, loginHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: "/state"}}, "none", true), nil, nil, "")
 	if err != nil {
 		return err
 	}
@@ -485,7 +488,7 @@ func healthCommand(eng string) ([]string, []string, string) {
 	return []string{"codex", "login", "status"}, []string{"CODEX_HOME=/home/agent/.codex", "CODEX_CLI_AUTH_CREDENTIALS_STORE=file"}, "/home/agent/.codex"
 }
 func (w *Worker) runOne(ctx context.Context, volume string, cmd, env []string, dest, network string) (bool, string, *time.Time) {
-	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", AttachStdout: true, AttachStderr: true}, &container.HostConfig{CapDrop: []string{"ALL"}, NetworkMode: container.NetworkMode(network), LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}}, nil, nil, "")
+	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", AttachStdout: true, AttachStderr: true}, loginHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}, network, false), nil, nil, "")
 	if err != nil {
 		return false, "could not create health container", nil
 	}
@@ -624,7 +627,7 @@ func (w *Worker) refreshEngines(ctx context.Context) error {
 	return nil
 }
 func (w *Worker) version(ctx context.Context, bin string) (bool, string) {
-	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: []string{bin, "--version"}, User: "1000:1000", AttachStdout: true, AttachStderr: true}, &container.HostConfig{NetworkMode: "none", CapDrop: []string{"ALL"}, LogConfig: container.LogConfig{Type: "none"}}, nil, nil, "")
+	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: []string{bin, "--version"}, User: "1000:1000", AttachStdout: true, AttachStderr: true}, loginHostConfig(nil, "none", false), nil, nil, "")
 	if err != nil {
 		return false, ""
 	}
@@ -654,6 +657,19 @@ func (w *Worker) version(ctx context.Context, bin string) (bool, string) {
 		return false, ""
 	}
 }
+
+func loginHostConfig(mounts []mount.Mount, network string, prepare bool) *container.HostConfig {
+	memory := int64(2 << 30)
+	if n, err := strconv.ParseInt(os.Getenv("GW_TASK_MEMORY"), 10, 64); err == nil && n > 0 {
+		memory = n
+	}
+	host := &container.HostConfig{ReadonlyRootfs: true, SecurityOpt: []string{"no-new-privileges:true"}, Resources: container.Resources{Memory: memory, PidsLimit: loginInt64(64)}, NetworkMode: container.NetworkMode(network), CapDrop: []string{"ALL"}, LogConfig: container.LogConfig{Type: "none"}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=67108864"}, Mounts: mounts}
+	if prepare {
+		host.CapAdd = []string{"CHOWN", "DAC_READ_SEARCH"}
+	}
+	return host
+}
+func loginInt64(v int64) *int64 { return &v }
 func (w *Worker) processRefresh(ctx context.Context) error {
 	var requested bool
 	if err := w.Service.Store.DB.QueryRow(ctx, `SELECT requested FROM engine_refresh WHERE id=1`).Scan(&requested); err != nil {

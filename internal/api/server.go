@@ -134,8 +134,14 @@ func (s *Server) admin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, e := os.ReadFile(s.AdminToken)
 		want := strings.TrimSpace(string(b))
-		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if e != nil || want == "" || len(want) != len(got) || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+		authorization := r.Header.Get("Authorization")
+		validPrefix := strings.HasPrefix(authorization, "Bearer ")
+		got := ""
+		if validPrefix {
+			got = strings.TrimPrefix(authorization, "Bearer ")
+		}
+		gotHash, wantHash := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(want))
+		if e != nil || !validPrefix || want == "" || got == "" || subtle.ConstantTimeCompare(gotHash[:], wantHash[:]) != 1 {
 			fail(w, r, 401, "unauthorized", "admin token required", nil)
 			return
 		}

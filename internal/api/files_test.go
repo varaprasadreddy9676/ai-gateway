@@ -137,6 +137,57 @@ func TestSizeLimits(t *testing.T) {
 	}
 }
 
+func TestUploadQuotaExceeded(t *testing.T) {
+	ts, _ := testServer(t)
+	t.Setenv("GW_FILES_DIR", t.TempDir())
+	t.Setenv("GW_FILE_APP_QUOTA_BYTES", "4")
+	_, key := testAppKey(t)
+	body, ct := multipartFile(t, "first.txt", []byte("123"))
+	resp := fileRequest(t, ts, http.MethodPost, "/v1/files", key, body, ct)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("first upload status %d", resp.StatusCode)
+	}
+	body, ct = multipartFile(t, "second.txt", []byte("45"))
+	resp = fileRequest(t, ts, http.MethodPost, "/v1/files", key, body, ct)
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || !bytes.Contains(data, []byte("quota_exceeded")) {
+		t.Fatalf("quota response status=%d body=%s", resp.StatusCode, data)
+	}
+}
+
+func TestEventStreamEndsAfterTerminalEvent(t *testing.T) {
+	ts, _ := testServer(t)
+	app, key := testAppKey(t)
+	taskID := randomID()
+	if _, err := apiTestStore.DB.Exec(context.Background(), `INSERT INTO tasks(id,application_id,profile,status,input,finished_at) VALUES($1,$2,'default','succeeded','{}',now())`, taskID, app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apiTestStore.DB.Exec(context.Background(), `INSERT INTO task_events(task_id,type,data) VALUES($1,'result','{"text":"done"}')`, taskID); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/tasks/"+taskID+"/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		t.Fatalf("event stream did not close: %v", err)
+	}
+	body, readErr := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if readErr != nil {
+		t.Fatalf("read event stream: %v", readErr)
+	}
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("event: result")) {
+		t.Fatalf("event response status=%d body=%q", resp.StatusCode, body)
+	}
+}
+
 func TestArtifactsSaved(t *testing.T) {
 	ts, _ := testServer(t)
 	_ = ts

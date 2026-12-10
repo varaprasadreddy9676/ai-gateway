@@ -65,7 +65,7 @@ services:
       # Task folders are bind-mounted into sandboxes by the Docker daemon, so the same path must exist
       # on the host and inside the worker.
       - "/tmp/ai-gateway-tasks:/tmp/ai-gateway-tasks"
-    networks: [default, gw-agents]
+    networks: [default]
     depends_on:
       gw-init: {condition: service_completed_successfully}
       gw-migrate: {condition: service_completed_successfully}
@@ -82,3 +82,5 @@ networks:
   gw-agents:
     name: gw-agents
     driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
