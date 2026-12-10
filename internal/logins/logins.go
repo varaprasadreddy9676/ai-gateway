@@ -110,6 +110,18 @@ func (s *Service) TestAccount(ctx context.Context, id string) error {
 	return err
 }
 
+func (s *Service) RefreshModels(ctx context.Context, id string) error {
+	var engine string
+	if err := s.Store.DB.QueryRow(ctx, `SELECT engine FROM accounts WHERE id=$1`, id).Scan(&engine); err != nil {
+		return err
+	}
+	if engine != "codex" && engine != "claude_code" && engine != "agy" {
+		return errors.New("model catalog is not supported for this account engine")
+	}
+	_, err := s.Store.DB.Exec(ctx, `INSERT INTO account_jobs(account_id,kind,status) VALUES($1,'models','requested') ON CONFLICT(account_id) DO UPDATE SET kind='models',status='requested',updated_at=now()`, id)
+	return err
+}
+
 func (s *Service) SetAPIKey(ctx context.Context, id, key string) error {
 	if strings.TrimSpace(key) == "" {
 		return errors.New("api_key is required")

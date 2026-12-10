@@ -51,7 +51,7 @@ func (w *Worker) selectTaskCandidate(ctx context.Context, taskID, app, profile s
 	var c router.Candidate
 	var skips []router.Skip
 	if s.AccountID != "" {
-		err = w.db.QueryRow(ctx, `SELECT t.engine,t.model,a.id FROM profile_targets t JOIN profiles p ON p.id=t.profile_id JOIN application_accounts aa ON aa.application_id=$1 JOIN accounts a ON a.id=aa.account_id AND a.engine=t.engine WHERE p.name=$2 AND a.id=$3 AND (t.account_id IS NULL OR t.account_id=a.id) AND a.enabled AND a.health<>'down' AND (a.cooldown_until IS NULL OR a.cooldown_until<=now()) AND (SELECT count(*) FROM tasks x WHERE x.account_id=a.id AND x.status='running')<a.max_concurrency ORDER BY t.position LIMIT 1`, app, profile, s.AccountID).Scan(&c.Engine, &c.Model, &c.AccountID)
+		err = w.db.QueryRow(ctx, `SELECT t.engine,t.model,t.effort,t.speed,a.id FROM profile_targets t JOIN profiles p ON p.id=t.profile_id JOIN application_accounts aa ON aa.application_id=$1 JOIN accounts a ON a.id=aa.account_id AND a.engine=t.engine WHERE p.name=$2 AND a.id=$3 AND (t.account_id IS NULL OR t.account_id=a.id) AND a.enabled AND a.health<>'down' AND (a.cooldown_until IS NULL OR a.cooldown_until<=now()) AND (SELECT count(*) FROM tasks x WHERE x.account_id=a.id AND x.status='running')<a.max_concurrency ORDER BY t.position LIMIT 1`, app, profile, s.AccountID).Scan(&c.Engine, &c.Model, &c.Effort, &c.Speed, &c.AccountID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			_, _ = w.db.Exec(ctx, `UPDATE sessions SET busy_task_id=NULL WHERE id=$1 AND busy_task_id=$2`, sid, taskID)
 			return c, nil, errSessionAccountUnavailable

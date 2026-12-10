@@ -313,7 +313,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			// Sign-in accounts talk to their vendor directly, so they need a network with internet access.
 			network = envOr("GW_AGENT_NETWORK", "gw-agents")
 		}
-		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Instructions: input.Instructions, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
+		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
 			fs, storeErr := w.fileStore()
 			if storeErr != nil {
 				return storeErr

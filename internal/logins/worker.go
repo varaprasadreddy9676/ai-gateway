@@ -16,9 +16,12 @@ import (
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/mount"
+	dockervolume "github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/jackc/pgx/v5/pgxpool"
+	modelcatalog "github.com/varaprasadreddy9676/ai-gateway/internal/models"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
 
 // Worker is the only login component allowed to talk to Docker.
@@ -61,6 +64,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 	}
 	go w.runHealthSchedule(ctx, checkEvery)
+	go w.runModelSchedule(ctx, 24*time.Hour)
 	for {
 		select {
 		case <-ctx.Done():
@@ -81,6 +85,14 @@ func (w *Worker) runHealthSchedule(ctx context.Context, interval time.Duration) 
 	runSchedule(ctx, interval, func() {
 		if err := w.CheckAll(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "scheduled account health check: %v\n", err)
+		}
+	})
+}
+
+func (w *Worker) runModelSchedule(ctx context.Context, interval time.Duration) {
+	runSchedule(ctx, interval, func() {
+		if err := w.refreshAllModels(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "scheduled account model refresh: %v\n", err)
 		}
 	})
 }
@@ -238,6 +250,7 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 				if ok {
 					status = "succeeded"
 					_ = w.Service.Store.UpdateAccountHealth(ctx, accountID, "up", detail, expires)
+					_, _ = w.Service.Store.DB.Exec(ctx, `INSERT INTO account_jobs(account_id,kind,status) VALUES($1,'models','requested') ON CONFLICT(account_id) DO UPDATE SET kind='models',status='requested',updated_at=now()`, accountID)
 				} else {
 					_ = w.Service.Store.UpdateAccountHealth(ctx, accountID, "down", detail, expires)
 				}
@@ -402,6 +415,8 @@ func (w *Worker) processJobs(ctx context.Context) error {
 		}
 		if j.kind == "logout" {
 			e = w.logout(ctx, j.id)
+		} else if j.kind == "models" {
+			e = w.refreshAccountModels(ctx, j.id)
 		} else {
 			e = w.checkAccount(ctx, j.id)
 		}
@@ -411,12 +426,15 @@ func (w *Worker) processJobs(ctx context.Context) error {
 		}
 		status := "done"
 		detail := "checked"
+		if j.kind == "models" {
+			detail = "models refreshed"
+		}
 		if e != nil {
 			status = "failed"
 			detail = "health check failed"
 		}
 		_, _ = w.Service.Store.DB.Exec(ctx, `UPDATE account_jobs SET status=$2,updated_at=now() WHERE account_id=$1`, j.id, status)
-		if e != nil {
+		if e != nil && j.kind != "models" {
 			_, _ = w.Service.Store.DB.Exec(ctx, `UPDATE accounts SET health='down',health_detail=$2 WHERE id=$1`, j.id, detail)
 		}
 	}
@@ -455,6 +473,157 @@ func (w *Worker) CheckAll(ctx context.Context) error {
 		return errors.New(strings.Join(errs, "; "))
 	}
 	return nil
+}
+
+func (w *Worker) refreshAllModels(ctx context.Context) error {
+	rows, err := w.Service.Store.DB.Query(ctx, `SELECT id FROM accounts WHERE enabled AND engine IN ('codex','claude_code','agy') ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	var failures []string
+	for _, id := range ids {
+		if e := w.refreshAccountModels(ctx, id); e != nil && !strings.Contains(e.Error(), "account already has a login or check in progress") {
+			failures = append(failures, id+": "+e.Error())
+		}
+	}
+	if len(failures) > 0 {
+		return errors.New(strings.Join(failures, "; "))
+	}
+	return nil
+}
+
+// Catalog commands run against a throwaway copy: even a buggy CLI cannot mutate shared auth state.
+func (w *Worker) refreshAccountModels(ctx context.Context, id string) (retErr error) {
+	defer func() {
+		if retErr != nil {
+			_, _ = w.Service.Store.DB.Exec(context.Background(), `INSERT INTO account_model_refresh(account_id,last_error) VALUES($1,$2) ON CONFLICT(account_id) DO UPDATE SET last_error=EXCLUDED.last_error`, id, retErr.Error())
+		}
+	}()
+	lock, err := w.lockAccount(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	var engine, volume, auth string
+	if err = w.Service.Store.DB.QueryRow(ctx, `SELECT engine,state_volume,auth_method FROM accounts WHERE id=$1`, id).Scan(&engine, &volume, &auth); err != nil {
+		return err
+	}
+	if engine == "claude_code" {
+		return w.Service.Store.SaveAccountModels(ctx, id, modelcatalog.ClaudeCodeModels())
+	}
+	if engine != "codex" && engine != "agy" {
+		return fmt.Errorf("unsupported model catalog engine %q", engine)
+	}
+	clone, err := w.Docker.VolumeCreate(ctx, dockervolume.CreateOptions{Labels: map[string]string{"gw.models.account": id}})
+	if err != nil {
+		return err
+	}
+	defer w.Docker.VolumeRemove(context.Background(), clone.Name, true)
+	copy, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: []string{"sh", "-c", "mkdir -p /copy && cp -a /source/. /copy/ && chown -R 1000:1000 /copy"}, User: "0:0"}, &container.HostConfig{CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN", "DAC_READ_SEARCH"}, NetworkMode: "none", LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: "/source", ReadOnly: true}, {Type: mount.TypeVolume, Source: clone.Name, Target: "/copy"}}}, nil, nil, "")
+	if err != nil {
+		return err
+	}
+	defer w.Docker.ContainerRemove(context.Background(), copy.ID, container.RemoveOptions{Force: true})
+	if err = w.Docker.ContainerStart(ctx, copy.ID, container.StartOptions{}); err != nil {
+		return err
+	}
+	copyWait, copyErrs := w.Docker.ContainerWait(ctx, copy.ID, container.WaitConditionNotRunning)
+	select {
+	case result := <-copyWait:
+		if result.Error != nil || result.StatusCode != 0 {
+			return errors.New("could not copy account state")
+		}
+	case <-copyErrs:
+		return errors.New("could not copy account state")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	dest := "/home/agent/.codex"
+	env := []string{"CODEX_HOME=" + dest, "CODEX_CLI_AUTH_CREDENTIALS_STORE=file"}
+	commands := [][]string{{"codex", "debug", "models"}}
+	if engine == "agy" {
+		commands = [][]string{{"agy", "models", "--output-format", "json"}, {"agy", "models"}}
+		dest = "/home/agent"
+		env = []string{"HOME=" + dest}
+	}
+	network := "none"
+	if auth == "subscription" {
+		network = envValue("GW_AGENT_NETWORK", "gw-agents")
+	}
+	var lastErr error
+	for _, cmd := range commands {
+		output, runErr := w.runCatalogCLI(ctx, clone.Name, dest, network, cmd, env)
+		if runErr != nil {
+			lastErr = runErr
+			continue
+		}
+		var catalog []store.AccountModel
+		if engine == "codex" {
+			catalog, runErr = modelcatalog.ParseCodexModels(output)
+		} else {
+			catalog, runErr = modelcatalog.ParseAgyModels(output)
+		}
+		if runErr == nil {
+			return w.Service.Store.SaveAccountModels(ctx, id, catalog)
+		}
+		lastErr = runErr
+	}
+	return lastErr
+}
+
+func (w *Worker) runCatalogCLI(ctx context.Context, volume, dest, network string, cmd, env []string) ([]byte, error) {
+	runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	c, err := w.Docker.ContainerCreate(runCtx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", AttachStdout: true, AttachStderr: true}, &container.HostConfig{CapDrop: []string{"ALL"}, NetworkMode: container.NetworkMode(network), LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}}, nil, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	defer w.Docker.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+	a, err := w.Docker.ContainerAttach(runCtx, c.ID, container.AttachOptions{Stream: true, Stdout: true, Stderr: true})
+	if err != nil {
+		return nil, err
+	}
+	defer a.Close()
+	if err = w.Docker.ContainerStart(runCtx, c.ID, container.StartOptions{}); err != nil {
+		return nil, err
+	}
+	var output bytes.Buffer
+	done := make(chan struct{})
+	go func() { _, _ = stdcopy.StdCopy(&output, &output, a.Reader); close(done) }()
+	wait, errs := w.Docker.ContainerWait(runCtx, c.ID, container.WaitConditionNotRunning)
+	select {
+	case result := <-wait:
+		<-done
+		if result.Error != nil || result.StatusCode != 0 {
+			return nil, errors.New("model listing command failed")
+		}
+		return output.Bytes(), nil
+	case <-errs:
+		return nil, errors.New("model listing command failed")
+	case <-runCtx.Done():
+		return nil, runCtx.Err()
+	}
+}
+
+func envValue(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func (w *Worker) checkAccount(ctx context.Context, id string) error {

@@ -29,6 +29,8 @@ async function mockApi(page:Page) {
   await page.route('**/admin/v1/logins/login-1/input',route=>route.fulfill({status:204,body:''}))
   await page.route('**/admin/v1/accounts/acct-new/test',route=>route.fulfill({json:{status:'checked'}}))
   await page.route('**/admin/v1/accounts/*/test',route=>route.fulfill({json:{status:'checked'}}))
+  await page.route('**/admin/v1/accounts/*/models/refresh',route=>route.fulfill({status:202,body:''}))
+  await page.route('**/admin/v1/accounts/*/models',route=>route.fulfill({json:{models:[],last_refreshed_at:null,last_error:''}}))
   await page.route('**/admin/v1/profiles',route=>route.fulfill({json:profileRows}))
   await page.route('**/admin/v1/profiles/prof-chat',async route=>{if(route.request().method()==='PUT'){await route.fulfill({json:{...profileRows[0],...route.request().postDataJSON()}});return} await route.fulfill({json:profileRows[0]})})
   await page.route('**/admin/v1/applications',async route=>{if(route.request().method()==='POST'){const body=route.request().postDataJSON();const app={id:'app-new',name:body.name,disabled:false};applicationRows.push(app);await route.fulfill({status:201,json:app});return}await route.fulfill({json:applicationRows})})
@@ -61,6 +63,19 @@ test('Profile editing keeps ordered targets and saves the change',async({page})=
   let saved:any
   await mockApi(page); await page.route('**/admin/v1/profiles/prof-chat',async route=>{if(route.request().method()==='PUT'){saved=route.request().postDataJSON();await route.fulfill({json:{...profileRows[0],...saved}})}else await route.fulfill({json:profileRows[0]})})
   await page.goto('/console/profiles'); await page.getByRole('button',{name:'Edit'}).click(); await page.getByRole('button',{name:'Move target down'}).first().click(); await page.getByRole('button',{name:'Save profile'}).click(); await expect.poll(()=>saved?.targets?.[0]?.engine).toBe('claude_code'); await expect(page.getByText('Profile saved')).toBeVisible()
+})
+
+test('Profile editor selects a discovered model, effort and Fast speed',async({page})=>{
+  let saved:any
+  await mockApi(page)
+  await page.route('**/admin/v1/models?engine=codex',route=>route.fulfill({json:[{model:'gpt-6-luna',label:'GPT-6-Luna',description:'Fast model',efforts:['low','medium','high'],default_effort:'medium',speeds:[{id:'priority',name:'Fast',description:'2x speed, increased usage'}],accounts:[{account_id:'acct-codex',account:'Personal Codex'}]}]}))
+  await page.route('**/admin/v1/profiles/prof-chat',async route=>{if(route.request().method()==='PUT'){saved=route.request().postDataJSON();await route.fulfill({json:{...profileRows[0],...saved}})}else await route.fulfill({json:profileRows[0]})})
+  await page.goto('/console/profiles');await page.getByRole('button',{name:'Edit'}).click()
+  await page.getByLabel('Model').first().fill('gpt-6-luna')
+  await page.getByRole('combobox',{name:'Model effort'}).click();await page.getByRole('option',{name:'high'}).click()
+  await page.getByRole('combobox',{name:'Model speed'}).click();await page.getByRole('option',{name:/Fast · 2x speed/}).click()
+  await page.getByRole('button',{name:'Save profile'}).click()
+  await expect.poll(()=>saved?.targets?.[0]).toMatchObject({model:'gpt-6-luna',effort:'high',speed:'fast'})
 })
 
 test('Playground streams chat output with the selected profile',async({page})=>{

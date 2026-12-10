@@ -11,6 +11,8 @@ import (
 
 type Spec struct {
 	Model        string
+	Effort       string
+	Speed        string
 	OutputSchema string
 	Instructions string
 }
@@ -43,6 +45,12 @@ func (ClaudeCode) Engine() string { return "claude_code" }
 func (Agy) Engine() string        { return "agy" }
 func (Codex) Command(s Spec) []string {
 	a := []string{"codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "danger-full-access", "-c", `approval_policy="never"`, "-m", s.Model}
+	if s.Effort != "" {
+		a = append(a, "-c", fmt.Sprintf(`model_reasoning_effort=%q`, s.Effort))
+	}
+	if s.Speed == "fast" {
+		a = append(a, "-c", `service_tier="priority"`)
+	}
 	if s.OutputSchema != "" {
 		a = append(a, "--output-schema", s.OutputSchema)
 	}
@@ -50,6 +58,9 @@ func (Codex) Command(s Spec) []string {
 }
 func (ClaudeCode) Command(s Spec) []string {
 	a := []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--model", s.Model, "--allowedTools", "Read,Glob,Grep"}
+	if s.Effort != "" {
+		a = append(a, "--effort", s.Effort)
+	}
 	if s.OutputSchema != "" {
 		a = append(a, "--json-schema", s.OutputSchema)
 	}
@@ -57,6 +68,12 @@ func (ClaudeCode) Command(s Spec) []string {
 }
 func (Agy) Command(s Spec) []string {
 	a := []string{"agy", "-p", s.Instructions, "--output-format", "stream-json"}
+	if s.Model != "" {
+		a = append(a, "--model", s.Model)
+	}
+	if s.Effort != "" {
+		a = append(a, "--effort", s.Effort)
+	}
 	if s.OutputSchema != "" {
 		a = append(a, "--json-schema", s.OutputSchema)
 	}
@@ -74,6 +91,12 @@ func (Agy) Env(_ Spec, a Account) map[string]string { return map[string]string{"
 // `codex exec resume` has no --sandbox flag, so the sandbox mode is passed as a config override.
 func (Codex) Resume(s Spec, id string) []string {
 	a := []string{"codex", "exec", "resume", "--json", "--skip-git-repo-check", "-c", `sandbox_mode="danger-full-access"`, "-c", `approval_policy="never"`, "-m", s.Model}
+	if s.Effort != "" {
+		a = append(a, "-c", fmt.Sprintf(`model_reasoning_effort=%q`, s.Effort))
+	}
+	if s.Speed == "fast" {
+		a = append(a, "-c", `service_tier="priority"`)
+	}
 	if s.OutputSchema != "" {
 		a = append(a, "--output-schema", s.OutputSchema)
 	}
@@ -81,6 +104,9 @@ func (Codex) Resume(s Spec, id string) []string {
 }
 func (ClaudeCode) Resume(s Spec, id string) []string {
 	a := []string{"claude", "-p", "--resume", id, "--output-format", "stream-json", "--verbose", "--model", s.Model, "--allowedTools", "Read,Glob,Grep"}
+	if s.Effort != "" {
+		a = append(a, "--effort", s.Effort)
+	}
 	if s.OutputSchema != "" {
 		a = append(a, "--json-schema", s.OutputSchema)
 	}
@@ -88,6 +114,12 @@ func (ClaudeCode) Resume(s Spec, id string) []string {
 }
 func (Agy) Resume(s Spec, id string) []string {
 	a := []string{"agy", "--conversation", id, "-p", s.Instructions, "--output-format", "stream-json"}
+	if s.Model != "" {
+		a = append(a, "--model", s.Model)
+	}
+	if s.Effort != "" {
+		a = append(a, "--effort", s.Effort)
+	}
 	if s.OutputSchema != "" {
 		a = append(a, "--json-schema", s.OutputSchema)
 	}
