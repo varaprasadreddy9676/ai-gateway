@@ -126,10 +126,39 @@ func (b *Bifrost) Health(ctx context.Context) error {
 }
 
 type chatRequest struct {
-	Model     string    `json:"model"`
-	Messages  []Message `json:"messages"`
-	Stream    bool      `json:"stream,omitempty"`
-	MaxTokens int       `json:"max_tokens,omitempty"`
+	Model             string          `json:"model"`
+	Messages          []Message       `json:"messages"`
+	Stream            bool            `json:"stream,omitempty"`
+	MaxTokens         int             `json:"max_tokens,omitempty"`
+	Temperature       *float64        `json:"temperature,omitempty"`
+	TopP              *float64        `json:"top_p,omitempty"`
+	Stop              json.RawMessage `json:"stop,omitempty"`
+	Seed              *int            `json:"seed,omitempty"`
+	StreamOptions     json.RawMessage `json:"stream_options,omitempty"`
+	Tools             json.RawMessage `json:"tools,omitempty"`
+	ToolChoice        json.RawMessage `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool           `json:"parallel_tool_calls,omitempty"`
+	ResponseFormat    json.RawMessage `json:"response_format,omitempty"`
+}
+
+// chatBody is the OpenAI-compatible body Bifrost receives. Options are passed through so the
+// provider validates tool definitions and response formats.
+func chatBody(accountID, model string, messages []Message, opts ChatOptions, stream bool) ([]byte, error) {
+	return json.Marshal(chatRequest{
+		Model:             "acct-" + accountID + "/" + model,
+		Messages:          messages,
+		Stream:            stream,
+		MaxTokens:         opts.MaxTokens,
+		Temperature:       opts.Temperature,
+		TopP:              opts.TopP,
+		Stop:              opts.Stop,
+		Seed:              opts.Seed,
+		StreamOptions:     opts.StreamOptions,
+		Tools:             opts.Tools,
+		ToolChoice:        opts.ToolChoice,
+		ParallelToolCalls: opts.ParallelToolCalls,
+		ResponseFormat:    opts.ResponseFormat,
+	})
 }
 
 type bifrostUsage struct {
@@ -143,7 +172,8 @@ type bifrostChatResponse struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Message struct {
-			Content string `json:"content"`
+			Content   string          `json:"content"`
+			ToolCalls json.RawMessage `json:"tool_calls,omitempty"`
 		} `json:"message"`
 		FinishReason *string `json:"finish_reason"`
 	} `json:"choices"`
@@ -153,15 +183,22 @@ type bifrostChatResponse struct {
 	} `json:"extra_fields"`
 }
 
-func (b *Bifrost) Chat(ctx context.Context, accountID, model string, messages []Message, maxTokens int) (Completion, error) {
+func (b *Bifrost) Chat(ctx context.Context, accountID, model string, messages []Message, opts ChatOptions) (Completion, error) {
+	body, err := chatBody(accountID, model, messages, opts, false)
+	if err != nil {
+		return Completion{}, err
+	}
 	var raw bifrostChatResponse
-	body, _ := json.Marshal(chatRequest{Model: b.providerName(accountID) + "/" + model, Messages: messages, MaxTokens: maxTokens})
-	if err := b.request(ctx, http.MethodPost, "/v1/chat/completions", body, &raw); err != nil {
+	if err = b.request(ctx, http.MethodPost, "/v1/chat/completions", body, &raw); err != nil {
 		return Completion{}, err
 	}
 	out := Completion{ID: raw.ID, Model: model}
 	if len(raw.Choices) > 0 {
 		out.Content = raw.Choices[0].Message.Content
+		out.ToolCalls = raw.Choices[0].Message.ToolCalls
+		if raw.Choices[0].FinishReason != nil {
+			out.FinishReason = *raw.Choices[0].FinishReason
+		}
 	}
 	out.Usage = Usage{InputTokens: raw.Usage.PromptTokens, OutputTokens: raw.Usage.CompletionTokens, CostUSD: raw.Usage.Cost}
 	if out.Usage.CostUSD == nil {
@@ -170,8 +207,11 @@ func (b *Bifrost) Chat(ctx context.Context, accountID, model string, messages []
 	return out, nil
 }
 
-func (b *Bifrost) ChatStream(ctx context.Context, accountID, model string, messages []Message, maxTokens int, emit func(string) error) (Completion, bool, error) {
-	body, _ := json.Marshal(chatRequest{Model: b.providerName(accountID) + "/" + model, Messages: messages, Stream: true, MaxTokens: maxTokens})
+func (b *Bifrost) ChatStream(ctx context.Context, accountID, model string, messages []Message, opts ChatOptions, emit func(StreamDelta) error) (Completion, bool, error) {
+	body, err := chatBody(accountID, model, messages, opts, true)
+	if err != nil {
+		return Completion{}, false, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.baseURL+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return Completion{}, false, err
@@ -202,8 +242,10 @@ func (b *Bifrost) ChatStream(ctx context.Context, accountID, model string, messa
 			ID      string `json:"id"`
 			Choices []struct {
 				Delta struct {
-					Content string `json:"content"`
+					Content   string          `json:"content"`
+					ToolCalls json.RawMessage `json:"tool_calls,omitempty"`
 				} `json:"delta"`
+				FinishReason *string `json:"finish_reason"`
 			} `json:"choices"`
 			Usage       bifrostUsage `json:"usage"`
 			ExtraFields struct {
@@ -216,12 +258,17 @@ func (b *Bifrost) ChatStream(ctx context.Context, accountID, model string, messa
 		if out.ID == "" {
 			out.ID = chunk.ID
 		}
-		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
-			part := chunk.Choices[0].Delta.Content
-			if err := emit(part); err != nil {
-				return out, sent, err
+		if len(chunk.Choices) > 0 {
+			choice := chunk.Choices[0]
+			if choice.FinishReason != nil && *choice.FinishReason != "" {
+				out.FinishReason = *choice.FinishReason
 			}
-			sent = true
+			if choice.Delta.Content != "" || len(choice.Delta.ToolCalls) > 0 {
+				if err := emit(StreamDelta{Content: choice.Delta.Content, ToolCalls: choice.Delta.ToolCalls}); err != nil {
+					return out, sent, err
+				}
+				sent = true
+			}
 		}
 		out.Usage = Usage{InputTokens: chunk.Usage.PromptTokens, OutputTokens: chunk.Usage.CompletionTokens, CostUSD: chunk.Usage.Cost}
 		if out.Usage.CostUSD == nil {

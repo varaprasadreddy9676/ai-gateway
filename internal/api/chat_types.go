@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"time"
 )
 
@@ -53,15 +54,27 @@ type TaskSubmitter interface {
 }
 
 type chatRequest struct {
-	Model     string        `json:"model"`
-	Messages  []chatMessage `json:"messages"`
-	Stream    bool          `json:"stream"`
-	MaxTokens int           `json:"max_tokens,omitempty"`
-	User      string        `json:"user"`
+	Model             string          `json:"model"`
+	Messages          []chatMessage   `json:"messages"`
+	Stream            bool            `json:"stream"`
+	MaxTokens         int             `json:"max_tokens,omitempty"`
+	User              string          `json:"user"`
+	Tools             json.RawMessage `json:"tools,omitempty"`
+	ToolChoice        json.RawMessage `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool           `json:"parallel_tool_calls,omitempty"`
+	ResponseFormat    json.RawMessage `json:"response_format,omitempty"`
+	Temperature       *float64        `json:"temperature,omitempty"`
+	TopP              *float64        `json:"top_p,omitempty"`
+	Stop              json.RawMessage `json:"stop,omitempty"`
+	Seed              *int            `json:"seed,omitempty"`
+	StreamOptions     json.RawMessage `json:"stream_options,omitempty"`
 }
 type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string          `json:"role"`
+	Content    string          `json:"content"`
+	ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	Name       string          `json:"name,omitempty"`
 }
 type chatResponse struct {
 	ID      string       `json:"id"`
@@ -78,7 +91,8 @@ type chatChoice struct {
 	FinishReason *string      `json:"finish_reason"`
 }
 type chatDelta struct {
-	Content string `json:"content,omitempty"`
+	Content   string          `json:"content,omitempty"`
+	ToolCalls json.RawMessage `json:"tool_calls,omitempty"`
 }
 type chatUsage struct {
 	PromptTokens     int64 `json:"prompt_tokens"`

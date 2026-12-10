@@ -27,8 +27,24 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, m := range in.Messages {
-		if m.Role != "system" && m.Role != "user" && m.Role != "assistant" {
-			fail(w, r, 400, "invalid_request", "message role must be system, user, or assistant", nil)
+		if m.Role != "system" && m.Role != "user" && m.Role != "assistant" && m.Role != "developer" && m.Role != "tool" {
+			fail(w, r, 400, "invalid_request", "message role must be system, user, assistant, developer, or tool", nil)
+			return
+		}
+	}
+	if len(in.Tools) > 0 {
+		var tools []json.RawMessage
+		if err := json.Unmarshal(in.Tools, &tools); err != nil || len(tools) == 0 {
+			fail(w, r, 400, "invalid_request", "tools must be a non-empty JSON array", nil)
+			return
+		}
+	}
+	if len(in.ResponseFormat) > 0 {
+		var format struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(in.ResponseFormat, &format); err != nil || (format.Type != "text" && format.Type != "json_object" && format.Type != "json_schema") {
+			fail(w, r, 400, "invalid_request", "response_format.type must be text, json_object, or json_schema", nil)
 			return
 		}
 	}
@@ -38,6 +54,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			s.modelChat(w, r, in, candidate)
 			return
 		}
+	}
+	if modelOnlyFeatures(in) {
+		fail(w, r, 400, "unsupported_feature", "tools and structured response formats require a model-engine target", nil)
+		return
 	}
 	if s.Tasks == nil {
 		fail(w, r, 503, "task_unavailable", "task execution is unavailable", nil)
@@ -95,8 +115,9 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 	}
 	messages := make([]modelgw.Message, len(in.Messages))
 	for i, m := range in.Messages {
-		messages[i] = modelgw.Message{Role: m.Role, Content: m.Content}
+		messages[i] = modelgw.Message{Role: m.Role, Content: m.Content, ToolCalls: m.ToolCalls, ToolCallID: m.ToolCallID, Name: m.Name}
 	}
+	options := chatOptions(in)
 	tried := map[string]bool{}
 	for {
 		if !isModelEngine(candidate.Engine) {
@@ -116,9 +137,12 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 			}
 			id, created := completionID(), time.Now().Unix()
 			var streamed strings.Builder
-			result, sent, err := s.ModelGW.ChatStream(r.Context(), candidate.AccountID, candidate.Model, messages, in.MaxTokens, func(part string) error {
-				streamed.WriteString(part)
-				return writeStreamChunk(w, flusher, chatResponse{ID: id, Object: "chat.completion.chunk", Created: created, Model: in.Model, Choices: []chatChoice{{Index: 0, Delta: &chatDelta{Content: part}}}})
+			result, sent, err := s.ModelGW.ChatStream(r.Context(), candidate.AccountID, candidate.Model, messages, options, func(delta modelgw.StreamDelta) error {
+				streamed.WriteString(delta.Content)
+				if delta.Content == "" && len(delta.ToolCalls) == 0 {
+					return nil
+				}
+				return writeStreamChunk(w, flusher, chatResponse{ID: id, Object: "chat.completion.chunk", Created: created, Model: in.Model, Choices: []chatChoice{{Index: 0, Delta: &chatDelta{Content: delta.Content, ToolCalls: delta.ToolCalls}}}})
 			})
 			if err != nil {
 				if retryableModelError(err) {
@@ -145,13 +169,17 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 			if u := reportedModelUsage(result.Usage); u != nil {
 				_ = writeStreamChunk(w, flusher, chatResponse{ID: id, Object: "chat.completion.chunk", Created: created, Model: in.Model, Choices: []chatChoice{}, Usage: u})
 			}
-			_ = writeStreamChunk(w, flusher, chatResponse{ID: id, Object: "chat.completion.chunk", Created: created, Model: in.Model, Choices: []chatChoice{{Index: 0, Delta: &chatDelta{}, FinishReason: stringPtr("stop")}}})
+			finish := result.FinishReason
+			if finish == "" {
+				finish = "stop"
+			}
+			_ = writeStreamChunk(w, flusher, chatResponse{ID: id, Object: "chat.completion.chunk", Created: created, Model: in.Model, Choices: []chatChoice{{Index: 0, Delta: &chatDelta{}, FinishReason: &finish}}})
 			_, _ = fmt.Fprintf(w, "data: [DONE]\n\n")
 			flusher.Flush()
 			s.recordModelUsage(r, in.Model, candidate, attemptStarted, "succeeded", nil, result.Usage, map[string]any{"messages": messages}, streamed.String())
 			return
 		}
-		result, err := s.ModelGW.Chat(r.Context(), candidate.AccountID, candidate.Model, messages, in.MaxTokens)
+		result, err := s.ModelGW.Chat(r.Context(), candidate.AccountID, candidate.Model, messages, options)
 		if err != nil {
 			if retryableModelError(err) && r.Context().Err() == nil {
 				_ = router.RecordFailure(r.Context(), s.Store.DB, candidate.AccountID, retryAfter(err))
@@ -169,12 +197,20 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 		}
 		s.recordModelUsage(r, in.Model, candidate, attemptStarted, "succeeded", nil, result.Usage, map[string]any{"messages": messages}, result.Content)
 		u := reportedModelUsage(result.Usage)
-		writeJSON(w, 200, chatResponse{ID: result.ID, Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: result.Content}, FinishReason: stringPtr("stop")}}, Usage: u})
+		finish := result.FinishReason
+		if finish == "" {
+			finish = "stop"
+		}
+		writeJSON(w, 200, chatResponse{ID: result.ID, Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls}, FinishReason: &finish}}, Usage: u})
 		return
 	}
 }
 
 func (s *Server) agentFallback(w http.ResponseWriter, r *http.Request, in chatRequest) {
+	if modelOnlyFeatures(in) {
+		fail(w, r, 400, "unsupported_feature", "tools and structured response formats require a model-engine target", nil)
+		return
+	}
 	if s.Tasks == nil {
 		fail(w, r, 503, "task_unavailable", "no eligible model account succeeded and task execution is unavailable", nil)
 		return
@@ -199,6 +235,41 @@ func (s *Server) agentFallback(w http.ResponseWriter, r *http.Request, in chatRe
 		return
 	}
 	writeJSON(w, 200, chatResponse{ID: completionID(), Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: task.Text}, FinishReason: stringPtr("stop")}}, Usage: reportedUsage(task)})
+}
+
+// chatOptions turns the request's OpenAI-compatible options into the model gateway's options.
+func chatOptions(in chatRequest) modelgw.ChatOptions {
+	return modelgw.ChatOptions{
+		MaxTokens:         in.MaxTokens,
+		Temperature:       in.Temperature,
+		TopP:              in.TopP,
+		Stop:              in.Stop,
+		Seed:              in.Seed,
+		StreamOptions:     in.StreamOptions,
+		Tools:             in.Tools,
+		ToolChoice:        in.ToolChoice,
+		ParallelToolCalls: in.ParallelToolCalls,
+		ResponseFormat:    in.ResponseFormat,
+	}
+}
+
+// modelOnlyFeatures reports whether the request needs a model-engine target. CLI agents cannot
+// honour tool definitions or a structured response format, so fail clearly instead of silently
+// dropping them.
+func modelOnlyFeatures(in chatRequest) bool {
+	if len(in.Tools) > 0 {
+		return true
+	}
+	if len(in.ResponseFormat) == 0 {
+		return false
+	}
+	var format struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(in.ResponseFormat, &format) != nil {
+		return false
+	}
+	return format.Type == "json_object" || format.Type == "json_schema"
 }
 
 func chatSessionID(r *http.Request, in chatRequest) string {

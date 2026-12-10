@@ -10,8 +10,32 @@ import (
 var ErrUnavailable = errors.New("model gateway unavailable")
 
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string          `json:"role"`
+	Content    string          `json:"content"`
+	ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	Name       string          `json:"name,omitempty"`
+}
+
+// ChatOptions carries the OpenAI-compatible request options the gateway forwards. Raw fields
+// are passed through untouched so the upstream provider validates their contents.
+type ChatOptions struct {
+	MaxTokens         int
+	Temperature       *float64
+	TopP              *float64
+	Stop              json.RawMessage
+	Seed              *int
+	StreamOptions     json.RawMessage
+	Tools             json.RawMessage
+	ToolChoice        json.RawMessage
+	ParallelToolCalls *bool
+	ResponseFormat    json.RawMessage
+}
+
+// StreamDelta is one streamed chunk: text, tool-call fragments, or both.
+type StreamDelta struct {
+	Content   string          `json:"content,omitempty"`
+	ToolCalls json.RawMessage `json:"tool_calls,omitempty"`
 }
 
 type Usage struct {
@@ -21,10 +45,12 @@ type Usage struct {
 }
 
 type Completion struct {
-	ID      string
-	Model   string
-	Content string
-	Usage   Usage
+	ID           string
+	Model        string
+	Content      string
+	ToolCalls    json.RawMessage
+	FinishReason string
+	Usage        Usage
 }
 
 type Embedding struct {
@@ -58,8 +84,8 @@ type Account struct {
 type Backend interface {
 	Sync(context.Context, Account) error
 	Delete(context.Context, string) error
-	Chat(context.Context, string, string, []Message, int) (Completion, error)
-	ChatStream(context.Context, string, string, []Message, int, func(string) error) (Completion, bool, error)
+	Chat(context.Context, string, string, []Message, ChatOptions) (Completion, error)
+	ChatStream(context.Context, string, string, []Message, ChatOptions, func(StreamDelta) error) (Completion, bool, error)
 	Embed(context.Context, string, string, []string) (Embeddings, error)
 	Health(context.Context) error
 }

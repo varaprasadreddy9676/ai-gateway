@@ -123,3 +123,74 @@ func TestUnavailableBifrostIsExplicit(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestBifrostChatForwardsOptionsAndToolCalls(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Errorf("request body is not JSON: %v", err)
+		}
+		_, _ = io.WriteString(w, `{"id":"c1","choices":[{"message":{"content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":4}}`)
+	}))
+	defer srv.Close()
+	b, err := NewBifrost(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	temperature := 0.5
+	out, err := b.Chat(context.Background(), "account-1", "gpt-x", []Message{{Role: "user", Content: "hi"}}, ChatOptions{
+		Tools:          json.RawMessage(`[{"type":"function","function":{"name":"lookup"}}]`),
+		ResponseFormat: json.RawMessage(`{"type":"json_object"}`),
+		ToolChoice:     json.RawMessage(`"auto"`),
+		Temperature:    &temperature,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["model"] != "acct-account-1/gpt-x" {
+		t.Fatalf("model = %v", got["model"])
+	}
+	if tools, ok := got["tools"].([]any); !ok || len(tools) != 1 {
+		t.Fatalf("tools = %v", got["tools"])
+	}
+	if format, ok := got["response_format"].(map[string]any); !ok || format["type"] != "json_object" {
+		t.Fatalf("response_format = %v", got["response_format"])
+	}
+	if got["temperature"] != 0.5 {
+		t.Fatalf("temperature = %v", got["temperature"])
+	}
+	if !strings.Contains(string(out.ToolCalls), "call_1") || out.FinishReason != "tool_calls" {
+		t.Fatalf("completion = %+v", out)
+	}
+}
+
+func TestBifrostChatStreamForwardsToolCallDeltas(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"\"}}]}}]}\n\n")
+		flusher.Flush()
+		_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	b, err := NewBifrost(srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deltas []StreamDelta
+	out, sent, err := b.ChatStream(context.Background(), "account-1", "gpt-x", []Message{{Role: "user", Content: "hi"}}, ChatOptions{}, func(delta StreamDelta) error {
+		deltas = append(deltas, delta)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sent || len(deltas) != 1 || !strings.Contains(string(deltas[0].ToolCalls), "call_1") {
+		t.Fatalf("sent=%v deltas=%+v", sent, deltas)
+	}
+	if out.FinishReason != "tool_calls" {
+		t.Fatalf("finish reason = %q", out.FinishReason)
+	}
+}

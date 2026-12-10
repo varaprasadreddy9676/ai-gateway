@@ -24,9 +24,11 @@ type fakeModelBackend struct {
 	chatByAccount              map[string]modelgw.Completion
 	errorByAccount             map[string]error
 	chatCalls                  int
-	stream                     func(func(string) error) (modelgw.Completion, bool, error)
+	stream                     func(func(modelgw.StreamDelta) error) (modelgw.Completion, bool, error)
 	embed                      modelgw.Embeddings
 	calledAccount, calledModel string
+	gotOptions                 modelgw.ChatOptions
+	gotMessages                []modelgw.Message
 }
 
 type openAIMockBackend struct{ base string }
@@ -34,7 +36,7 @@ type openAIMockBackend struct{ base string }
 func (b *openAIMockBackend) Sync(context.Context, modelgw.Account) error { return nil }
 func (b *openAIMockBackend) Delete(context.Context, string) error        { return nil }
 func (b *openAIMockBackend) Health(context.Context) error                { return nil }
-func (b *openAIMockBackend) Chat(ctx context.Context, _ string, model string, messages []modelgw.Message, _ int) (modelgw.Completion, error) {
+func (b *openAIMockBackend) Chat(ctx context.Context, _ string, model string, messages []modelgw.Message, _ modelgw.ChatOptions) (modelgw.Completion, error) {
 	raw, _ := json.Marshal(map[string]any{"model": model, "messages": messages})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.base+"/chat/completions", strings.NewReader(string(raw)))
 	if err != nil {
@@ -66,12 +68,12 @@ func (b *openAIMockBackend) Chat(ctx context.Context, _ string, model string, me
 	}
 	return modelgw.Completion{ID: got.ID, Model: model, Content: got.Choices[0].Message.Content, Usage: modelgw.Usage{InputTokens: &got.Usage.Prompt, OutputTokens: &got.Usage.Completion}}, nil
 }
-func (b *openAIMockBackend) ChatStream(ctx context.Context, id, model string, m []modelgw.Message, n int, emit func(string) error) (modelgw.Completion, bool, error) {
-	out, err := b.Chat(ctx, id, model, m, n)
+func (b *openAIMockBackend) ChatStream(ctx context.Context, id, model string, m []modelgw.Message, opts modelgw.ChatOptions, emit func(modelgw.StreamDelta) error) (modelgw.Completion, bool, error) {
+	out, err := b.Chat(ctx, id, model, m, opts)
 	if err != nil {
 		return out, false, err
 	}
-	err = emit(out.Content)
+	err = emit(modelgw.StreamDelta{Content: out.Content})
 	return out, err == nil, err
 }
 func (b *openAIMockBackend) Embed(context.Context, string, string, []string) (modelgw.Embeddings, error) {
@@ -108,8 +110,9 @@ func startPythonMockProvider(t *testing.T) string {
 func (f *fakeModelBackend) Sync(context.Context, modelgw.Account) error { return nil }
 func (f *fakeModelBackend) Delete(context.Context, string) error        { return nil }
 func (f *fakeModelBackend) Health(context.Context) error                { return nil }
-func (f *fakeModelBackend) Chat(_ context.Context, id, m string, _ []modelgw.Message, _ int) (modelgw.Completion, error) {
+func (f *fakeModelBackend) Chat(_ context.Context, id, m string, messages []modelgw.Message, opts modelgw.ChatOptions) (modelgw.Completion, error) {
 	f.calledAccount, f.calledModel = id, m
+	f.gotOptions, f.gotMessages = opts, messages
 	f.chatCalls++
 	if err := f.errorByAccount[id]; err != nil {
 		return modelgw.Completion{}, err
@@ -119,8 +122,9 @@ func (f *fakeModelBackend) Chat(_ context.Context, id, m string, _ []modelgw.Mes
 	}
 	return f.chat, f.chatErr
 }
-func (f *fakeModelBackend) ChatStream(_ context.Context, id, m string, _ []modelgw.Message, _ int, emit func(string) error) (modelgw.Completion, bool, error) {
+func (f *fakeModelBackend) ChatStream(_ context.Context, id, m string, messages []modelgw.Message, opts modelgw.ChatOptions, emit func(modelgw.StreamDelta) error) (modelgw.Completion, bool, error) {
 	f.calledAccount, f.calledModel = id, m
+	f.gotOptions, f.gotMessages = opts, messages
 	if f.stream != nil {
 		return f.stream(emit)
 	}
@@ -268,8 +272,8 @@ func TestModelRetryMovesToNextModelTarget(t *testing.T) {
 }
 
 func TestNoFallbackAfterFirstByte(t *testing.T) {
-	backend := &fakeModelBackend{stream: func(emit func(string) error) (modelgw.Completion, bool, error) {
-		if err := emit("partial"); err != nil {
+	backend := &fakeModelBackend{stream: func(emit func(modelgw.StreamDelta) error) (modelgw.Completion, bool, error) {
+		if err := emit(modelgw.StreamDelta{Content: "partial"}); err != nil {
 			return modelgw.Completion{}, false, err
 		}
 		return modelgw.Completion{}, true, &modelgw.HTTPError{StatusCode: 500, Message: "late failure"}

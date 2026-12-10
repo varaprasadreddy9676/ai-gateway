@@ -42,6 +42,8 @@ Create accounts with `POST /admin/v1/accounts`; set a keyed account credential w
 
 Profiles keep their existing ordered `targets` list. Model targets use the engine name and upstream model ID, such as `{"engine":"ollama","model":"qwen3:8b"}` or `{"engine":"openai_compatible","model":"mock-ok"}`. The application must be allowed to use the account. Profiles can mix model and agent targets; a retryable model failure cools that account and allows the task router to continue to the next eligible target. Streaming fallback stops once any response content has been sent.
 
+OpenAI-compatible request options are forwarded to Bifrost for model targets: `tools`, `tool_choice`, `parallel_tool_calls`, `response_format`, `temperature`, `top_p`, `stop`, `seed` and `stream_options`. Tool calls come back in `message.tool_calls` (or streamed `delta.tool_calls`) with `finish_reason: "tool_calls"`. These features require a model-engine target; an agent-only profile returns `400 unsupported_feature`.
+
 Use the profile name as the OpenAI-compatible `model` value:
 
 ```sh

@@ -179,12 +179,19 @@ Model requests use OpenAI-compatible endpoints where `model` is a **gateway prof
 | Field / Header | Type | Required | Notes |
 |---|---|---|---|
 | `model` | `string` | Yes | Configured profile name. |
-| `messages` | `array` | Yes | Non-empty list of `{"role": "system" \| "user" \| "assistant", "content": "..."}`. |
+| `messages` | `array` | Yes | Non-empty list of `{"role": "system" \| "user" \| "assistant" \| "developer" \| "tool", "content": "..."}`. Assistant messages may carry `tool_calls`; tool results carry `tool_call_id` (and optionally `name`). |
 | `stream` | `boolean` | No | Default `false`. When `true`, streams `text/event-stream` chunks ending with `data: [DONE]`. |
 | `max_tokens` | `integer` | No | Forwarded to Bifrost for model engines; ignored on agent task execution. |
+| `tools` | `array` | No | OpenAI function tools, forwarded to Bifrost. Requires a model-engine target. |
+| `tool_choice` | `string \| object` | No | Forwarded with `tools`. |
+| `parallel_tool_calls` | `boolean` | No | Forwarded with `tools`. |
+| `response_format` | `object` | No | `{"type":"text" \| "json_object" \| "json_schema", ...}`. Structured types require a model-engine target. |
+| `temperature`, `top_p`, `stop`, `seed`, `stream_options` | passthrough | No | Forwarded to Bifrost for model engines. |
 | `user` | `string` | No | Fallback session ID for direct agent execution when `X-Session-Id` is not set. |
 | `X-Session-Id` (header) | `string` | No | Session ID for direct agent execution (takes precedence over `user`). |
 
+- Tool calls are returned as OpenAI `choices[].message.tool_calls` with `finish_reason: "tool_calls"`; when streaming, fragments arrive as `choices[].delta.tool_calls` and the final chunk carries `finish_reason: "tool_calls"`.
+- Tools and structured response formats need a model-engine target. If the profile only resolves to a CLI agent, the request returns `400 unsupported_feature` rather than silently ignoring them.
 - When a model engine fails with HTTP `429`, `5xx`, or a transport error (before streaming bytes are written), the gateway puts that account in cooldown and retries the next eligible target, including falling back to an agent target if configured in the profile.
 - Agent execution waits up to 10 minutes. `usage` is omitted when token counts are not reported.
 

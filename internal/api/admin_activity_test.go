@@ -273,10 +273,10 @@ type unreachableModelGW struct{}
 
 func (unreachableModelGW) Sync(context.Context, modelgw.Account) error { return nil }
 func (unreachableModelGW) Delete(context.Context, string) error        { return nil }
-func (unreachableModelGW) Chat(context.Context, string, string, []modelgw.Message, int) (modelgw.Completion, error) {
+func (unreachableModelGW) Chat(context.Context, string, string, []modelgw.Message, modelgw.ChatOptions) (modelgw.Completion, error) {
 	return modelgw.Completion{}, nil
 }
-func (unreachableModelGW) ChatStream(context.Context, string, string, []modelgw.Message, int, func(string) error) (modelgw.Completion, bool, error) {
+func (unreachableModelGW) ChatStream(context.Context, string, string, []modelgw.Message, modelgw.ChatOptions, func(modelgw.StreamDelta) error) (modelgw.Completion, bool, error) {
 	return modelgw.Completion{}, false, nil
 }
 func (unreachableModelGW) Embed(context.Context, string, string, []string) (modelgw.Embeddings, error) {
