@@ -592,7 +592,7 @@ func (w *Worker) refreshAccountModels(ctx context.Context, id string) (retErr er
 func (w *Worker) runCatalogCLI(ctx context.Context, volume, dest, network string, cmd, env []string) ([]byte, error) {
 	runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	c, err := w.Docker.ContainerCreate(runCtx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", AttachStdout: true, AttachStderr: true}, &container.HostConfig{CapDrop: []string{"ALL"}, NetworkMode: container.NetworkMode(network), LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}}, nil, nil, "")
+	c, err := w.Docker.ContainerCreate(runCtx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", AttachStdout: true, AttachStderr: true}, loginHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}, network, false), nil, nil, "")
 	if err != nil {
 		return nil, err
 	}
