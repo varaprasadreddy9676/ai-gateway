@@ -1,0 +1,162 @@
+// Package engines adapts the supported command line agents to a common event model.
+package engines
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+type Spec struct {
+	Model        string
+	OutputSchema string
+	Instructions string
+}
+type Account struct{ StateVolume string }
+type Event struct {
+	Type string `json:"type"`
+	Data any    `json:"data,omitempty"`
+}
+type Result struct {
+	Text                      string `json:"text"`
+	Structured                any    `json:"structured,omitempty"`
+	InputTokens, OutputTokens int64
+}
+type Adapter interface {
+	Engine() string
+	Command(Spec) []string
+	Env(Spec, Account) map[string]string
+	Parse([]byte, func(Event)) (Result, error)
+	Resume(Spec, string) []string
+}
+
+type Codex struct{}
+type ClaudeCode struct{}
+type Agy struct{}
+
+func (Codex) Engine() string      { return "codex" }
+func (ClaudeCode) Engine() string { return "claude_code" }
+func (Agy) Engine() string        { return "agy" }
+func (Codex) Command(s Spec) []string {
+	a := []string{"codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-m", s.Model}
+	if s.OutputSchema != "" {
+		a = append(a, "--output-schema", s.OutputSchema)
+	}
+	return append(a, "-")
+}
+func (ClaudeCode) Command(s Spec) []string {
+	a := []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--model", s.Model, "--allowedTools", "Read,Glob,Grep"}
+	if s.OutputSchema != "" {
+		a = append(a, "--json-schema", s.OutputSchema)
+	}
+	return append(append(a, "--"), s.Instructions)
+}
+func (Agy) Command(s Spec) []string {
+	a := []string{"agy", "-p", s.Instructions, "--output-format", "stream-json"}
+	if s.OutputSchema != "" {
+		a = append(a, "--json-schema", s.OutputSchema)
+	}
+	return append(a, "--sandbox")
+}
+func (Codex) Env(_ Spec, a Account) map[string]string {
+	return map[string]string{"CODEX_HOME": a.StateVolume}
+}
+func (ClaudeCode) Env(_ Spec, a Account) map[string]string {
+	return map[string]string{"CLAUDE_CONFIG_DIR": a.StateVolume}
+}
+func (Agy) Env(_ Spec, a Account) map[string]string { return map[string]string{"HOME": a.StateVolume} }
+func (Codex) Resume(s Spec, id string) []string {
+	return append([]string{"codex", "exec", "resume", id, "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-m", s.Model}, "-")
+}
+func (ClaudeCode) Resume(_ Spec, id string) []string { return []string{"claude", "--resume", id} }
+func (Agy) Resume(_ Spec, id string) []string        { return []string{"agy", "--resume", id} }
+
+func parseLines(raw []byte, fn func(map[string]any)) error {
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc.Buffer(make([]byte, 4096), 4<<20)
+	for sc.Scan() {
+		var m map[string]any
+		if json.Unmarshal(sc.Bytes(), &m) != nil {
+			return fmt.Errorf("invalid engine JSON event")
+		}
+		fn(m)
+	}
+	return sc.Err()
+}
+func textAt(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+func number(v any) int64 { f, _ := v.(float64); return int64(f) }
+func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) {
+	if emit == nil {
+		emit = func(Event) {}
+	}
+	err = parseLines(raw, func(m map[string]any) {
+		switch engine {
+		case "codex":
+			typ := textAt(m["type"])
+			if typ == "item.completed" {
+				item, _ := m["item"].(map[string]any)
+				if item["type"] == "agent_message" {
+					out.Text = textAt(item["text"])
+					emit(Event{"message", out.Text})
+				}
+			}
+			if typ == "turn.completed" {
+				u, _ := m["usage"].(map[string]any)
+				out.InputTokens = number(u["input_tokens"])
+				out.OutputTokens = number(u["output_tokens"])
+				emit(Event{"usage", u})
+			}
+		case "claude_code":
+			typ := textAt(m["type"])
+			if typ == "assistant" {
+				msg, _ := m["message"].(map[string]any)
+				for _, c := range anySlice(msg["content"]) {
+					b, _ := c.(map[string]any)
+					if b["type"] == "text" {
+						out.Text += textAt(b["text"])
+					}
+				}
+				if out.Text != "" {
+					emit(Event{"message", out.Text})
+				}
+			}
+			if typ == "result" {
+				out.Text = textAt(m["result"])
+				out.Structured = m["structured_output"]
+				u, _ := m["usage"].(map[string]any)
+				out.InputTokens = number(u["input_tokens"])
+				out.OutputTokens = number(u["output_tokens"])
+				emit(Event{"usage", u})
+			}
+		case "agy":
+			if textAt(m["type"]) == "result" || m["is_final"] == true {
+				out.Text = textAt(m["result"])
+				if out.Text == "" {
+					out.Text = textAt(m["text"])
+				}
+				out.Structured = m["structured_output"]
+				emit(Event{"message", out.Text})
+				if u, ok := m["usage"].(map[string]any); ok {
+					out.InputTokens = number(u["input_tokens"])
+					out.OutputTokens = number(u["output_tokens"])
+					emit(Event{"usage", u})
+				}
+			}
+		}
+	})
+	if err == nil && strings.TrimSpace(out.Text) == "" {
+		err = fmt.Errorf("%s output contained no final result", engine)
+	}
+	return
+}
+func anySlice(v any) []any                                       { a, _ := v.([]any); return a }
+func (Codex) Parse(b []byte, f func(Event)) (Result, error)      { return parse("codex", b, f) }
+func (ClaudeCode) Parse(b []byte, f func(Event)) (Result, error) { return parse("claude_code", b, f) }
+func (Agy) Parse(b []byte, f func(Event)) (Result, error)        { return parse("agy", b, f) }

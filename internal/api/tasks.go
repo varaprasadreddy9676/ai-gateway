@@ -1,0 +1,208 @@
+package api
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"github.com/go-chi/chi/v5"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Profile string `json:"profile"`
+		Input   struct {
+			Instructions string `json:"instructions"`
+			Files        []struct {
+				Name string `json:"name"`
+				Text string `json:"text"`
+			} `json:"files"`
+		} `json:"input"`
+		OutputSchema json.RawMessage `json:"output_schema"`
+		SessionID    string          `json:"session_id"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Profile == "" || strings.TrimSpace(in.Input.Instructions) == "" {
+		fail(w, r, 400, "invalid_task", "profile and input.instructions are required", nil)
+		return
+	}
+	total := 0
+	for _, f := range in.Input.Files {
+		total += len(f.Text)
+		if f.Name == "" {
+			fail(w, r, 400, "invalid_task", "file name is required", nil)
+			return
+		}
+	}
+	if total > 1<<20 {
+		fail(w, r, 413, "files_too_large", "inline files exceed 1 MB", nil)
+		return
+	}
+	wait := 0
+	if v := r.URL.Query().Get("wait"); v != "" {
+		n, e := strconv.Atoi(v)
+		if e != nil || n < 0 || n > 120 {
+			fail(w, r, 400, "invalid_wait", "wait must be between 0 and 120 seconds", nil)
+			return
+		}
+		wait = n
+	}
+	_ = wait
+	var profileID string
+	if e := s.Store.DB.QueryRow(r.Context(), "SELECT id FROM profiles WHERE name=$1", in.Profile).Scan(&profileID); e != nil {
+		fail(w, r, 400, "invalid_profile", "unknown profile", nil)
+		return
+	}
+	body, _ := json.Marshal(in)
+	hash := sha256.Sum256(body)
+	id := randomID()
+	idem := r.Header.Get("Idempotency-Key")
+	app := appID(r)
+	tx, e := s.Store.DB.Begin(r.Context())
+	if e != nil {
+		fail(w, r, 500, "internal", "database error", nil)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	if idem != "" {
+		var oldID string
+		var oldHash []byte
+		e = tx.QueryRow(r.Context(), "SELECT id,body_hash FROM tasks WHERE application_id=$1 AND idempotency_key=$2", app, idem).Scan(&oldID, &oldHash)
+		if e == nil {
+			if subtle.ConstantTimeCompare(oldHash, hash[:]) != 1 {
+				fail(w, r, 409, "idempotency_conflict", "key was used with a different request", nil)
+				return
+			}
+			_ = tx.Commit(r.Context())
+			s.getTaskID(w, r, oldID, 200)
+			return
+		}
+	}
+	_, e = tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(in.Input), nullableJSON(in.OutputSchema), idem, hash[:])
+	if e != nil {
+		fail(w, r, 500, "internal", "task could not be created", nil)
+		return
+	}
+	if idem != "" {
+		var actual string
+		if e = tx.QueryRow(r.Context(), "SELECT id FROM tasks WHERE application_id=$1 AND idempotency_key=$2", app, idem).Scan(&actual); e != nil {
+			fail(w, r, 500, "internal", "task lookup failed", nil)
+			return
+		}
+		if actual != id {
+			var oldHash []byte
+			_ = tx.QueryRow(r.Context(), "SELECT body_hash FROM tasks WHERE id=$1", actual).Scan(&oldHash)
+			if subtle.ConstantTimeCompare(oldHash, hash[:]) != 1 {
+				fail(w, r, 409, "idempotency_conflict", "key was used with a different request", nil)
+				return
+			}
+			_ = tx.Commit(r.Context())
+			s.getTaskID(w, r, actual, 200)
+			return
+		}
+	}
+	if _, e = tx.Exec(r.Context(), "INSERT INTO task_events(task_id,type,data) VALUES($1,'queued','{}')", id); e != nil {
+		fail(w, r, 500, "internal", "task event could not be created", nil)
+		return
+	}
+	if e = tx.Commit(r.Context()); e != nil {
+		fail(w, r, 500, "internal", "task could not be committed", nil)
+		return
+	}
+	s.getTaskID(w, r, id, 202)
+}
+func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
+	s.getTaskID(w, r, chi.URLParam(r, "id"), 200)
+}
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	var owned bool
+	if s.Store.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND application_id=$2)", chi.URLParam(r, "id"), appID(r)).Scan(&owned) != nil || !owned {
+		fail(w, r, 404, "not_found", "task not found", nil)
+		return
+	}
+	last, _ := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		fail(w, r, 500, "stream_unsupported", "streaming unsupported", nil)
+		return
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		rows, e := s.Store.DB.Query(r.Context(), "SELECT id,type,data FROM task_events WHERE task_id=$1 AND id>$2 ORDER BY id", chi.URLParam(r, "id"), last)
+		if e != nil {
+			return
+		}
+		for rows.Next() {
+			var id int64
+			var typ string
+			var data []byte
+			if rows.Scan(&id, &typ, &data) == nil {
+				_, _ = fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", id, typ, data)
+				last = id
+			}
+		}
+		rows.Close()
+		flusher.Flush()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request) {
+	tag, e := s.Store.DB.Exec(r.Context(), `UPDATE tasks SET status='canceled',finished_at=now() WHERE id=$1 AND application_id=$2 AND status IN ('queued','running')`, chi.URLParam(r, "id"), appID(r))
+	if e != nil || tag.RowsAffected() == 0 {
+		fail(w, r, 404, "not_found", "active task not found", nil)
+		return
+	}
+	_, _ = s.Store.DB.Exec(r.Context(), "INSERT INTO task_events(task_id,type,data) VALUES($1,'canceled','{}')", chi.URLParam(r, "id"))
+	s.getTaskID(w, r, chi.URLParam(r, "id"), 200)
+}
+func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
+	fail(w, r, 501, "not_implemented", "chat execution not configured", nil)
+}
+func (s *Server) models(w http.ResponseWriter, r *http.Request) {
+	rows, e := s.Store.DB.Query(r.Context(), "SELECT name FROM profiles ORDER BY name")
+	if e != nil {
+		fail(w, r, 500, "internal", "database error", nil)
+		return
+	}
+	defer rows.Close()
+	out := []map[string]string{}
+	for rows.Next() {
+		var n string
+		if rows.Scan(&n) == nil {
+			out = append(out, map[string]string{"id": n, "object": "model", "owned_by": "ai-gateway"})
+		}
+	}
+	writeJSON(w, 200, map[string]any{"object": "list", "data": out})
+}
+
+func (s *Server) getTaskID(w http.ResponseWriter, r *http.Request, id string, status int) {
+	var profile, state string
+	var input, result, errData []byte
+	var created time.Time
+	e := s.Store.DB.QueryRow(r.Context(), `SELECT profile,status,input,result,error,created_at FROM tasks WHERE id=$1 AND application_id=$2`, id, appID(r)).Scan(&profile, &state, &input, &result, &errData, &created)
+	if e != nil {
+		fail(w, r, 404, "not_found", "task not found", nil)
+		return
+	}
+	out := map[string]any{"id": id, "profile": profile, "status": state, "input": json.RawMessage(input), "created_at": created}
+	if len(result) > 0 {
+		out["result"] = json.RawMessage(result)
+	}
+	if len(errData) > 0 {
+		out["error"] = json.RawMessage(errData)
+	}
+	writeJSON(w, status, out)
+}
