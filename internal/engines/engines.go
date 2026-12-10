@@ -141,6 +141,31 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 				emit(Event{"usage", u})
 			}
 		case "agy":
+			// Real agy stream-json (v1.5.x): {"event":"step_update","step_update":{"text_delta":...}} while running,
+			// then {"event":"result","result":{"status","response","usage":{...}}}. The older flat shape
+			// ({"type":"result","result":"..."}) is still accepted for the fake CLI used in tests.
+			switch textAt(m["event"]) {
+			case "step_update":
+				if su, ok := m["step_update"].(map[string]any); ok && textAt(su["text_delta"]) != "" {
+					emit(Event{"delta", su["text_delta"]})
+				}
+				return
+			case "result":
+				r, _ := m["result"].(map[string]any)
+				if status := textAt(r["status"]); status != "" && status != "SUCCESS" {
+					emit(Event{"error", r})
+					return
+				}
+				out.Text = strings.TrimRight(textAt(r["response"]), "\n")
+				out.Structured = r["structured_output"]
+				emit(Event{"message", out.Text})
+				if u, ok := r["usage"].(map[string]any); ok {
+					out.InputTokens = number(u["input_tokens"])
+					out.OutputTokens = number(u["output_tokens"]) + number(u["thinking_tokens"])
+					emit(Event{"usage", u})
+				}
+				return
+			}
 			if textAt(m["type"]) == "result" || m["is_final"] == true {
 				out.Text = textAt(m["result"])
 				if out.Text == "" {

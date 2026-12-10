@@ -45,3 +45,25 @@ func TestAdapterCommands(t *testing.T) {
 		}
 	}
 }
+
+// TestRealCLIOutputs parses output captured from the real CLIs (one tiny prompt each, Dec 2026).
+func TestRealCLIOutputs(t *testing.T) {
+	cases := []struct {
+		dir, file string
+		a         Adapter
+	}{
+		{"codex", "real-0.172.0.jsonl", Codex{}},
+		{"claudecode", "real-2.1.263.jsonl", ClaudeCode{}},
+		{"agy", "real-1.5.27.jsonl", Agy{}},
+	}
+	for _, c := range cases {
+		raw, err := os.ReadFile(filepath.Join(c.dir, "testdata", c.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := c.a.Parse(raw, func(Event) {})
+		if err != nil || res.Text != "pong" || res.InputTokens == 0 {
+			t.Fatalf("%s: text=%q in=%d err=%v", c.dir, res.Text, res.InputTokens, err)
+		}
+	}
+}
