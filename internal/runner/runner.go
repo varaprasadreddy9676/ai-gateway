@@ -220,6 +220,10 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	stdout.flushEvent()
 	parsed, parseErr := adapter.Parse(stdout.Bytes(), nil)
 	if waitErr != nil {
+		if parseErr != nil && strings.TrimSpace(stderr.String()) == "" {
+			// Some CLIs (Codex) report the reason only in their JSON output.
+			waitErr = fmt.Errorf("%w%v", waitErr, parseErr)
+		}
 		return result, waitErr
 	}
 	if parseErr != nil {

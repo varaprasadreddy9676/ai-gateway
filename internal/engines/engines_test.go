@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -92,5 +93,19 @@ func TestRealCLIOutputs(t *testing.T) {
 		if err != nil || res.Text != "pong" || res.InputTokens == 0 {
 			t.Fatalf("%s: text=%q in=%d err=%v", c.dir, res.Text, res.InputTokens, err)
 		}
+	}
+}
+
+func TestFailureMessageSurfaced(t *testing.T) {
+	codex := `{"type":"thread.started","thread_id":"t1"}
+{"type":"turn.started"}
+{"type":"error","message":"The 'gpt-x' model is not supported when using Codex with a ChatGPT account."}
+{"type":"turn.failed","error":{"message":"The 'gpt-x' model is not supported when using Codex with a ChatGPT account."}}`
+	if _, err := (Codex{}).Parse([]byte(codex), nil); err == nil || !strings.Contains(err.Error(), "not supported when using Codex") {
+		t.Fatalf("codex failure not surfaced: %v", err)
+	}
+	claude := `{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key"}`
+	if _, err := (ClaudeCode{}).Parse([]byte(claude), nil); err == nil || !strings.Contains(err.Error(), "Invalid API key") {
+		t.Fatalf("claude failure not surfaced: %v", err)
 	}
 }

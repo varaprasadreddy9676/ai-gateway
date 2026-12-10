@@ -117,10 +117,18 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 	if emit == nil {
 		emit = func(Event) {}
 	}
+	var failure string
 	err = parseLines(raw, func(m map[string]any) {
 		switch engine {
 		case "codex":
 			typ := textAt(m["type"])
+			if typ == "turn.failed" {
+				e, _ := m["error"].(map[string]any)
+				failure = textAt(e["message"])
+			}
+			if typ == "error" && failure == "" {
+				failure = textAt(m["message"])
+			}
 			if typ == "thread.started" {
 				out.SessionID = textAt(m["thread_id"])
 			}
@@ -157,6 +165,10 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 				if out.Text != "" {
 					emit(Event{"message", out.Text})
 				}
+			}
+			if typ == "result" && m["is_error"] == true {
+				failure = textAt(m["result"])
+				return
 			}
 			if typ == "result" {
 				out.Text = textAt(m["result"])
@@ -213,6 +225,9 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 			}
 		}
 	})
+	if err == nil && failure != "" && strings.TrimSpace(out.Text) == "" {
+		err = fmt.Errorf("%s reported: %s", engine, failure)
+	}
 	if err == nil && strings.TrimSpace(out.Text) == "" {
 		err = fmt.Errorf("%s output contained no final result", engine)
 	}
