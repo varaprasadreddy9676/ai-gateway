@@ -298,7 +298,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			finalErr = err
 			break
 		}
-		_ = w.event(ctx, id, attempt, "attempt_started", map[string]any{"account_id": accountID, "engine": engine, "model": model})
+		_ = w.event(ctx, id, attempt, "attempt_started", map[string]any{"account_id": accountID, "engine": engine, "model": model, "effort": candidate.Effort, "speed": candidate.Speed})
 		var config map[string]any
 		_ = json.Unmarshal(configRaw, &config)
 		memory := int64From(config["memory_bytes"], taskMemoryLimit())
