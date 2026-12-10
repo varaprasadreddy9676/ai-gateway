@@ -301,7 +301,9 @@ func loginURL(line string) *string {
 		return nil
 	}
 	m = strings.TrimRight(m, ".,)")
-	m = Redact(m)
+	// The sign-in link is meant to be opened, so only strip secret query parameters (code=, token=…);
+	// the full redaction would also hide its long random state value and break the link.
+	m = querySecretRE.ReplaceAllString(m, `${1}[REDACTED]`)
 	return &m
 }
 

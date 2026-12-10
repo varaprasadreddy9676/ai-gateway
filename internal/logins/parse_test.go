@@ -41,3 +41,14 @@ func TestParseClaudeHyperlinkOutput(t *testing.T) {
 		t.Fatalf("url = %q, want %q", got, link)
 	}
 }
+
+func TestLoginURLKeepsLongStateButHidesSecrets(t *testing.T) {
+	link := "https://claude.ai/oauth/authorize?z-26eYpgbcFFA1PHVdBkWrzG9tzBJpvYYfP_tYP2iHXo4"
+	if got := loginURL("visit: " + link); got == nil || *got != link {
+		t.Fatalf("sign-in link changed: %v", got)
+	}
+	got := loginURL("https://example.test/cb?state=abc&code=secret-auth-code")
+	if got == nil || strings.Contains(*got, "secret-auth-code") {
+		t.Fatalf("auth code kept in link: %v", got)
+	}
+}
