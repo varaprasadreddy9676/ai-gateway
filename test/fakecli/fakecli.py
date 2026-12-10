@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Deterministic stand-in for codex, claude and agy command line tools."""
-import json, os, sys, time
+import json
+import os
+import sys
+import time
 
 name=os.path.basename(sys.argv[0])
 args=sys.argv[1:]
@@ -8,19 +11,59 @@ prompt=" ".join(args)
 if name == "codex":
     try: prompt += " " + sys.stdin.read()
     except Exception: pass
-if "FAIL_AUTH" in prompt:
+if "FAIL_AUTH" in prompt and os.environ.get("FAKECLI_AUTH_FAILURE", "1") != "0":
     print("authentication expired", file=sys.stderr); sys.exit(42)
 if "SLEEP_" in prompt:
     try: time.sleep(int(prompt.split("SLEEP_",1)[1].split()[0]))
     except Exception: time.sleep(600)
 answer="FAKE ANSWER: "+prompt[-4000:]
+if "WRITE_OUT" in prompt:
+    os.makedirs("/out", exist_ok=True)
+    with open("/out/generated.txt", "w", encoding="utf-8") as artifact:
+        artifact.write("fake artifact")
+schema_path = None
+for flag in ("--output-schema", "--json-schema"):
+    if flag in args and args.index(flag) + 1 < len(args):
+        schema_path = args[args.index(flag) + 1]
+
+def value_for_schema(schema):
+    if not isinstance(schema, dict):
+        return answer
+    if "enum" in schema and schema["enum"]:
+        return schema["enum"][0]
+    kind = schema.get("type")
+    if kind == "object":
+        return {key: value_for_schema(value) for key, value in schema.get("properties", {}).items()}
+    if kind == "array":
+        return [value_for_schema(schema.get("items", {}))]
+    if kind == "integer":
+        return 1
+    if kind == "number":
+        return 1.0
+    if kind == "boolean":
+        return True
+    if kind == "null":
+        return None
+    if kind == "string" or kind is None:
+        return answer
+    return answer
+
+structured = {"answer": answer}
+if schema_path:
+    try:
+        with open(schema_path, encoding="utf-8") as schema_file:
+            structured = value_for_schema(json.load(schema_file))
+    except (OSError, ValueError):
+        pass
 if name == "codex":
+    if schema_path:
+        answer = json.dumps(structured)
     print(json.dumps({"type":"thread.started","thread_id":"fake-thread"}))
     print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":answer}}))
     print(json.dumps({"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":2}}))
 elif name == "claude":
     print(json.dumps({"type":"system","subtype":"init","session_id":"fake-session"}))
     print(json.dumps({"type":"assistant","message":{"content":[{"type":"text","text":answer}]}}))
-    print(json.dumps({"type":"result","result":answer,"structured_output":{"answer":answer},"usage":{"input_tokens":1,"output_tokens":2}}))
+    print(json.dumps({"type":"result","result":answer,"structured_output":structured,"usage":{"input_tokens":1,"output_tokens":2}}))
 else:
-    print(json.dumps({"type":"result","result":answer,"structured_output":{"answer":answer},"usage":{"input_tokens":1,"output_tokens":2}}))
+    print(json.dumps({"type":"result","result":answer,"structured_output":structured,"usage":{"input_tokens":1,"output_tokens":2}}))

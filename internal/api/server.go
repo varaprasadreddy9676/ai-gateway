@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 	"net/http"
 	"os"
@@ -16,6 +18,7 @@ import (
 type Server struct {
 	Store      *store.Store
 	AdminToken string
+	River      *river.Client[pgx.Tx]
 }
 type envelope struct {
 	Error apiError `json:"error"`

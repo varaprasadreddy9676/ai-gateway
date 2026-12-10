@@ -5,11 +5,15 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
-	"github.com/go-chi/chi/v5"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
 )
 
 func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +57,6 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		}
 		wait = n
 	}
-	_ = wait
 	var profileID string
 	if e := s.Store.DB.QueryRow(r.Context(), "SELECT id FROM profiles WHERE name=$1", in.Profile).Scan(&profileID); e != nil {
 		fail(w, r, 400, "invalid_profile", "unknown profile", nil)
@@ -79,17 +82,24 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 				fail(w, r, 409, "idempotency_conflict", "key was used with a different request", nil)
 				return
 			}
-			_ = tx.Commit(r.Context())
-			s.getTaskID(w, r, oldID, 200)
+			if e = tx.Commit(r.Context()); e != nil {
+				fail(w, r, 500, "internal", "task lookup failed", nil)
+				return
+			}
+			s.respondTask(w, r, oldID, wait, 200)
+			return
+		}
+		if e != pgx.ErrNoRows {
+			fail(w, r, 500, "internal", "idempotency lookup failed", nil)
 			return
 		}
 	}
-	_, e = tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(in.Input), nullableJSON(in.OutputSchema), idem, hash[:])
+	inserted, e := tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(in.Input), nullableJSON(in.OutputSchema), idem, hash[:])
 	if e != nil {
 		fail(w, r, 500, "internal", "task could not be created", nil)
 		return
 	}
-	if idem != "" {
+	if inserted.RowsAffected() == 0 && idem != "" {
 		var actual string
 		if e = tx.QueryRow(r.Context(), "SELECT id FROM tasks WHERE application_id=$1 AND idempotency_key=$2", app, idem).Scan(&actual); e != nil {
 			fail(w, r, 500, "internal", "task lookup failed", nil)
@@ -102,10 +112,26 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 				fail(w, r, 409, "idempotency_conflict", "key was used with a different request", nil)
 				return
 			}
-			_ = tx.Commit(r.Context())
-			s.getTaskID(w, r, actual, 200)
+			if e = tx.Commit(r.Context()); e != nil {
+				fail(w, r, 500, "internal", "task lookup failed", nil)
+				return
+			}
+			s.respondTask(w, r, actual, wait, 200)
 			return
 		}
+	}
+	if s.River == nil {
+		fail(w, r, 503, "queue_unavailable", "task queue is unavailable", nil)
+		return
+	}
+	job, e := s.River.InsertTx(r.Context(), tx, tasks.Args{TaskID: id}, &river.InsertOpts{Queue: "tasks"})
+	if e != nil {
+		fail(w, r, 500, "queue_error", "task could not be queued", nil)
+		return
+	}
+	if _, e = tx.Exec(r.Context(), "UPDATE tasks SET river_job_id=$2 WHERE id=$1", id, job.Job.ID); e != nil {
+		fail(w, r, 500, "internal", "task queue reference could not be saved", nil)
+		return
 	}
 	if _, e = tx.Exec(r.Context(), "INSERT INTO task_events(task_id,type,data) VALUES($1,'queued','{}')", id); e != nil {
 		fail(w, r, 500, "internal", "task event could not be created", nil)
@@ -115,7 +141,34 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 500, "internal", "task could not be committed", nil)
 		return
 	}
-	s.getTaskID(w, r, id, 202)
+	s.respondTask(w, r, id, wait, 202)
+}
+
+func (s *Server) respondTask(w http.ResponseWriter, r *http.Request, id string, wait, defaultStatus int) {
+	responseStatus := defaultStatus
+	if wait > 0 {
+		deadline := time.NewTimer(time.Duration(wait) * time.Second)
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer deadline.Stop()
+		defer ticker.Stop()
+		for {
+			var state string
+			if s.Store.DB.QueryRow(r.Context(), "SELECT status FROM tasks WHERE id=$1 AND application_id=$2", id, appID(r)).Scan(&state) == nil && terminal(state) {
+				responseStatus = 200
+				break
+			}
+			select {
+			case <-r.Context().Done():
+				s.getTaskID(w, r, id, 202)
+				return
+			case <-deadline.C:
+				s.getTaskID(w, r, id, 202)
+				return
+			case <-ticker.C:
+			}
+		}
+	}
+	s.getTaskID(w, r, id, responseStatus)
 }
 func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 	s.getTaskID(w, r, chi.URLParam(r, "id"), 200)
@@ -134,7 +187,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 500, "stream_unsupported", "streaming unsupported", nil)
 		return
 	}
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		rows, e := s.Store.DB.Query(r.Context(), "SELECT id,type,data FROM task_events WHERE task_id=$1 AND id>$2 ORDER BY id", chi.URLParam(r, "id"), last)
@@ -160,13 +213,17 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request) {
-	tag, e := s.Store.DB.Exec(r.Context(), `UPDATE tasks SET status='canceled',finished_at=now() WHERE id=$1 AND application_id=$2 AND status IN ('queued','running')`, chi.URLParam(r, "id"), appID(r))
+	tag, e := s.Store.DB.Exec(r.Context(), `UPDATE tasks SET status='cancelled',finished_at=now() WHERE id=$1 AND application_id=$2 AND status IN ('queued','running')`, chi.URLParam(r, "id"), appID(r))
 	if e != nil || tag.RowsAffected() == 0 {
 		fail(w, r, 404, "not_found", "active task not found", nil)
 		return
 	}
-	_, _ = s.Store.DB.Exec(r.Context(), "INSERT INTO task_events(task_id,type,data) VALUES($1,'canceled','{}')", chi.URLParam(r, "id"))
+	_, _ = s.Store.DB.Exec(r.Context(), "INSERT INTO task_events(task_id,type,data) VALUES($1,'cancelled','{}')", chi.URLParam(r, "id"))
 	s.getTaskID(w, r, chi.URLParam(r, "id"), 200)
+}
+
+func terminal(status string) bool {
+	return status == "succeeded" || status == "failed" || status == "timed_out" || status == "cancelled" || status == "canceled"
 }
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	fail(w, r, 501, "not_implemented", "chat execution not configured", nil)

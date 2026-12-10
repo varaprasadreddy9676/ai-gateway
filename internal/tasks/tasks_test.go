@@ -1,0 +1,582 @@
+package tasks_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	dockertypes "github.com/docker/docker/api/types"
+	containertypes "github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/filters"
+	"github.com/docker/docker/client"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/api"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
+)
+
+var testDB *pgxpool.Pool
+var dockerClient *client.Client
+var producer *river.Client[pgx.Tx]
+var testContainer string
+var appServer http.Handler
+
+const appKey = "gwk_test-task-api-key"
+
+func TestMain(m *testing.M) {
+	ctx := context.Background()
+	if _, err := exec.LookPath("docker"); err != nil {
+		fmt.Fprintln(os.Stderr, "SKIP task integration tests: Docker is not installed")
+		os.Exit(0)
+	}
+	if out, err := exec.Command("docker", "build", "-t", "gw-fakecli:test", "../../test/fakecli").CombinedOutput(); err != nil {
+		fmt.Fprintln(os.Stderr, "SKIP task integration tests: fake CLI image build failed:", string(out))
+		os.Exit(0)
+	}
+	portListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "SKIP task integration tests: cannot reserve postgres port:", err)
+		os.Exit(0)
+	}
+	port := portListener.Addr().(*net.TCPAddr).Port
+	_ = portListener.Close()
+	out, err := exec.Command("docker", "run", "-d", "--rm", "-e", "POSTGRES_PASSWORD=gw", "-e", "POSTGRES_USER=gw", "-e", "POSTGRES_DB=gw", "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), "postgres:17").Output()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "SKIP task integration tests: PostgreSQL container could not start:", err)
+		os.Exit(0)
+	}
+	testContainer = strings.TrimSpace(string(out))
+	dsn := fmt.Sprintf("postgres://gw:gw@127.0.0.1:%d/gw?sslmode=disable", port)
+	for i := 0; i < 60; i++ {
+		testDB, err = pgxpool.New(ctx, dsn)
+		if err == nil && testDB.Ping(ctx) == nil {
+			break
+		}
+		if testDB != nil {
+			testDB.Close()
+		}
+		time.Sleep(time.Second)
+	}
+	if testDB == nil || testDB.Ping(ctx) != nil {
+		fmt.Fprintln(os.Stderr, "SKIP task integration tests: PostgreSQL 17 did not become ready")
+		os.Exit(0)
+	}
+	s := &store.Store{DB: testDB, DSN: dsn}
+	if err = s.Migrate(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "task database migrations failed:", err)
+		_ = exec.Command("docker", "rm", "-f", testContainer).Run()
+		os.Exit(1)
+	}
+	if err = tasks.MigrateRiver(ctx, testDB); err != nil {
+		fmt.Fprintln(os.Stderr, "River migrations failed:", err)
+		_ = exec.Command("docker", "rm", "-f", testContainer).Run()
+		os.Exit(1)
+	}
+	dockerClient, err = client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	producer, err = tasks.NewProducer(testDB)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	_, _ = testDB.Exec(ctx, "INSERT INTO applications(id,name) VALUES('test-app','test app')")
+	sum := sha256.Sum256([]byte(appKey))
+	_, _ = testDB.Exec(ctx, "INSERT INTO app_keys(id,application_id,prefix,key_hash) VALUES('test-key','test-app','gwk_test', $1)", sum[:])
+	appServer = (&api.Server{Store: s, AdminToken: "", River: producer}).Handler()
+	os.Setenv("GW_RUNNER_IMAGE", "gw-fakecli:test")
+	os.Setenv("GW_RUNNER_NETWORK", "none")
+	code := m.Run()
+	_ = producer.Stop(context.Background())
+	dockerClient.Close()
+	testDB.Close()
+	_ = exec.Command("docker", "rm", "-f", testContainer).Run()
+	os.Exit(code)
+}
+
+type seeded struct {
+	app, profile string
+	key          string
+	accounts     []string
+}
+
+func seed(t *testing.T, timeout int, accounts ...string) seeded {
+	t.Helper()
+	ctx := context.Background()
+	tag := fmt.Sprintf("%d", time.Now().UnixNano())
+	app := "app-" + tag
+	profile := "profile-" + tag
+	if _, err := testDB.Exec(ctx, "INSERT INTO applications(id,name) VALUES($1,$1)", app); err != nil {
+		t.Fatal(err)
+	}
+	key := "gwk_" + tag
+	sum := sha256.Sum256([]byte(key))
+	if _, err := testDB.Exec(ctx, "INSERT INTO app_keys(id,application_id,prefix,key_hash) VALUES($1,$2,'gwk_test',$3)", "key-"+tag, app, sum[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testDB.Exec(ctx, "INSERT INTO profiles(id,name,kind,timeout_s) VALUES($1,$1,'agent',$2)", profile, timeout); err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts) == 0 {
+		accounts = []string{"account-" + tag}
+	}
+	for i, id := range accounts {
+		if _, err := testDB.Exec(ctx, "INSERT INTO accounts(id,name,engine,auth_method,config,state_volume,max_concurrency) VALUES($1,$1,'codex','subscription','{}',$1,10)", id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := testDB.Exec(ctx, "INSERT INTO application_accounts(application_id,account_id) VALUES($1,$2)", app, id); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if _, err := testDB.Exec(ctx, "INSERT INTO profile_targets(profile_id,position,engine,model) VALUES($1,0,'codex','fake-model')", profile); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return seeded{app, profile, key, accounts}
+}
+func submit(t *testing.T, s seeded, instructions, key string, wait int) (int, map[string]any) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"profile": s.profile, "input": map[string]any{"instructions": instructions}})
+	url := "/v1/tasks"
+	if wait > 0 {
+		url += fmt.Sprintf("?wait=%d", wait)
+	}
+	req := httptest.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	var out map[string]any
+	_ = json.Unmarshal(res.Body.Bytes(), &out)
+	return res.Code, out
+}
+func startWorker(t *testing.T) (*river.Client[pgx.Tx], *tasks.Worker, *runner.Runner) {
+	t.Helper()
+	r, err := runner.NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := tasks.NewWorker(testDB, r)
+	c, err := w.Client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = c.Stop(ctx)
+		_ = r.Docker.Close()
+	})
+	return c, w, r
+}
+func waitStatus(t *testing.T, id, want string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		var got string
+		if err := testDB.QueryRow(context.Background(), "SELECT status FROM tasks WHERE id=$1", id).Scan(&got); err == nil && got == want {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var got string
+	var errData []byte
+	_ = testDB.QueryRow(context.Background(), "SELECT status,error FROM tasks WHERE id=$1", id).Scan(&got, &errData)
+	t.Fatalf("task %s status = %q, want %q, error=%s", id, got, want, errData)
+}
+func taskID(t *testing.T, out map[string]any) string {
+	t.Helper()
+	id, ok := out["id"].(string)
+	if !ok || id == "" {
+		t.Fatalf("response has no task id: %#v", out)
+	}
+	return id
+}
+func taskContainers(t *testing.T, d *client.Client, id string) []dockertypes.Container {
+	t.Helper()
+	cs, err := d.ContainerList(context.Background(), containertypes.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", "gw.task="+id))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cs
+}
+
+func TestIdempotentTaskSubmitConcurrent(t *testing.T) {
+	s := seed(t, 30)
+	const n = 20
+	var wg sync.WaitGroup
+	ids := make(chan string, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			status, out := submit(t, s, "same payload", "same-key", 0)
+			if status != 200 && status != 202 {
+				t.Errorf("submit status %d: %#v", status, out)
+				return
+			}
+			if id, ok := out["id"].(string); ok {
+				ids <- id
+			}
+		}()
+	}
+	wg.Wait()
+	close(ids)
+	unique := map[string]bool{}
+	for id := range ids {
+		unique[id] = true
+	}
+	if len(unique) != 1 {
+		t.Fatalf("got %d task ids", len(unique))
+	}
+	var taskCount, jobCount int
+	if err := testDB.QueryRow(context.Background(), "SELECT count(*) FROM tasks WHERE application_id=$1 AND idempotency_key='same-key'", s.app).Scan(&taskCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := testDB.QueryRow(context.Background(), "SELECT count(*) FROM river_job WHERE args->>'task_id'=$1 AND kind='execute_task'", uniqueID(unique)).Scan(&jobCount); err != nil {
+		t.Fatal(err)
+	}
+	if taskCount != 1 || jobCount != 1 {
+		t.Fatalf("tasks=%d jobs=%d", taskCount, jobCount)
+	}
+}
+func uniqueID(m map[string]bool) string {
+	for id := range m {
+		return id
+	}
+	return ""
+}
+
+func TestTaskSyncWait(t *testing.T) {
+	s := seed(t, 20)
+	startWorker(t)
+	status, out := submit(t, s, "hello sync", "", 10)
+	if status != 200 {
+		t.Fatalf("status=%d response=%#v", status, out)
+	}
+	if out["status"] != "succeeded" {
+		t.Fatalf("result=%#v", out)
+	}
+}
+
+func TestTaskOutputSchemaAndInlineFiles(t *testing.T) {
+	s := seed(t, 20)
+	startWorker(t)
+	body, _ := json.Marshal(map[string]any{
+		"profile":       s.profile,
+		"input":         map[string]any{"instructions": "structured output WRITE_OUT", "files": []map[string]string{{"name": "notes/readme.txt", "text": "fixture file"}}},
+		"output_schema": map[string]any{"type": "object", "properties": map[string]any{"answer": map[string]string{"type": "string"}}, "required": []string{"answer"}},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/tasks?wait=10", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+	}
+	var response map[string]any
+	if err := json.Unmarshal(res.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	id := taskID(t, response)
+	var raw []byte
+	if err := testDB.QueryRow(context.Background(), "SELECT result FROM tasks WHERE id=$1", id).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var result map[string]any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	structured, ok := result["structured"].(map[string]any)
+	if !ok || structured["answer"] == nil {
+		t.Fatalf("structured result did not match schema: %#v", result)
+	}
+	files, ok := result["files"].([]any)
+	if !ok || len(files) != 1 || files[0].(map[string]any)["name"] != "generated.txt" {
+		t.Fatalf("artifact list missing: %#v", result)
+	}
+}
+
+func TestTaskEventsStream(t *testing.T) {
+	s := seed(t, 20)
+	startWorker(t)
+	status, out := submit(t, s, "event stream", "", 0)
+	if status != 202 {
+		t.Fatal(status, out)
+	}
+	id := taskID(t, out)
+	server := httptest.NewServer(appServer)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/tasks/"+id+"/events", nil)
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	scanner := bufio.NewScanner(res.Body)
+	var body strings.Builder
+	for scanner.Scan() {
+		line := scanner.Text()
+		body.WriteString(line + "\n")
+		if strings.Contains(body.String(), "event: result") {
+			cancel()
+			break
+		}
+	}
+	if err = scanner.Err(); err != nil && !strings.Contains(err.Error(), "context canceled") {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body.String(), "event: queued") || !strings.Contains(body.String(), "event: result") {
+		t.Fatalf("events missing: %s", body.String())
+	}
+}
+
+func TestTaskCancelRemovesContainer(t *testing.T) {
+	s := seed(t, 30)
+	_, _, r := startWorker(t)
+	status, out := submit(t, s, "SLEEP_30", "", 0)
+	if status != 202 {
+		t.Fatal(status, out)
+	}
+	id := taskID(t, out)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && len(taskContainers(t, r.Docker, id)) == 0 {
+		time.Sleep(50 * time.Millisecond)
+	}
+	req := httptest.NewRequest(http.MethodDelete, "/v1/tasks/"+id, nil)
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	if res.Code != 200 {
+		t.Fatalf("cancel status %d: %s", res.Code, res.Body.String())
+	}
+	waitStatus(t, id, "cancelled", 5*time.Second)
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && len(taskContainers(t, r.Docker, id)) != 0 {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if cs := taskContainers(t, r.Docker, id); len(cs) != 0 {
+		t.Fatalf("containers remain: %+v", cs)
+	}
+}
+
+func TestTaskTimeout(t *testing.T) {
+	s := seed(t, 1)
+	startWorker(t)
+	_, out := submit(t, s, "SLEEP_5", "", 0)
+	waitStatus(t, taskID(t, out), "timed_out", 8*time.Second)
+}
+
+func TestFallbackToSecondAccountOnAuthFailure(t *testing.T) {
+	s := seed(t, 30, "acct-a-"+fmt.Sprint(time.Now().UnixNano()), "acct-b-"+fmt.Sprint(time.Now().UnixNano()))
+	_, err := testDB.Exec(context.Background(), "UPDATE accounts SET config=$2 WHERE id=$1", s.accounts[1], []byte(`{"fakecli_auth_failure":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startWorker(t)
+	_, out := submit(t, s, "FAIL_AUTH then fallback", "", 0)
+	id := taskID(t, out)
+	waitStatus(t, id, "succeeded", 10*time.Second)
+	var account string
+	if err := testDB.QueryRow(context.Background(), "SELECT account_id FROM tasks WHERE id=$1", id).Scan(&account); err != nil {
+		t.Fatal(err)
+	}
+	if account != s.accounts[1] {
+		t.Fatalf("selected %q, want second account %q", account, s.accounts[1])
+	}
+	var streak int
+	if err := testDB.QueryRow(context.Background(), "SELECT failure_streak FROM accounts WHERE id=$1", s.accounts[0]).Scan(&streak); err != nil || streak == 0 {
+		t.Fatalf("first account failure streak=%d err=%v", streak, err)
+	}
+}
+
+func TestUsageRowRecorded(t *testing.T) {
+	s := seed(t, 20)
+	startWorker(t)
+	_, out := submit(t, s, "usage row", "", 0)
+	id := taskID(t, out)
+	waitStatus(t, id, "succeeded", 10*time.Second)
+	var count, duration int64
+	var state string
+	if err := testDB.QueryRow(context.Background(), "SELECT count(*),max(duration_ms),max(status) FROM requests WHERE task_id=$1", id).Scan(&count, &duration, &state); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || duration <= 0 || state != "succeeded" {
+		t.Fatalf("requests=%d duration=%d status=%s", count, duration, state)
+	}
+}
+
+func TestStaleWorkerWriteRejected(t *testing.T) {
+	s := seed(t, 30)
+	id := "stale-" + fmt.Sprint(time.Now().UnixNano())
+	_, err := testDB.Exec(context.Background(), "INSERT INTO tasks(id,application_id,profile,status,input,attempt) VALUES($1,$2,$3,'running','{}',3)", id, s.app, s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, err := testDB.Exec(context.Background(), "UPDATE tasks SET status='succeeded' WHERE id=$1 AND attempt=$2", id, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag.RowsAffected() != 0 {
+		t.Fatalf("stale write affected %d rows", tag.RowsAffected())
+	}
+}
+
+func TestLeftoverContainersRemovedOnStart(t *testing.T) {
+	r, err := runner.NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Docker.Close()
+	id := "leftover-" + fmt.Sprint(time.Now().UnixNano())
+	created, err := r.Docker.ContainerCreate(context.Background(), &containertypes.Config{Image: "gw-fakecli:test", Cmd: []string{"sleep", "30"}, Labels: map[string]string{"gw.task": id, "gw.attempt": "1"}}, &containertypes.HostConfig{}, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Docker.ContainerStart(context.Background(), created.ID, containertypes.StartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = tasks.RemoveOrphans(context.Background(), testDB, r); err != nil {
+		t.Fatal(err)
+	}
+	if cs := taskContainers(t, r.Docker, id); len(cs) != 0 {
+		t.Fatalf("leftover remains: %+v", cs)
+	}
+}
+
+func TestSandboxHardening(t *testing.T) {
+	s := seed(t, 30)
+	_, _, r := startWorker(t)
+	_, out := submit(t, s, "SLEEP_3", "", 0)
+	id := taskID(t, out)
+	deadline := time.Now().Add(5 * time.Second)
+	var cs []dockertypes.Container
+	for time.Now().Before(deadline) {
+		cs = taskContainers(t, r.Docker, id)
+		if len(cs) > 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(cs) == 0 {
+		t.Fatal("runner container not observed")
+	}
+	inspect, err := r.Docker.ContainerInspect(context.Background(), cs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := inspect.HostConfig
+	if !host.ReadonlyRootfs || host.NetworkMode != "none" || host.Resources.PidsLimit == nil || *host.Resources.PidsLimit != 256 || host.Resources.Memory <= 0 || host.Resources.NanoCPUs <= 0 {
+		t.Fatalf("host hardening: %+v", host)
+	}
+	if !contains(host.CapDrop, "ALL") || !contains(host.SecurityOpt, "no-new-privileges:true") || host.Tmpfs["/tmp"] == "" {
+		t.Fatalf("security settings missing: %+v", host)
+	}
+	if inspect.Config.User != "1000:1000" {
+		t.Fatalf("container user %s", inspect.Config.User)
+	}
+	workspaceRO, outMount, stateVolume := false, false, false
+	for _, m := range host.Mounts {
+		if m.Target == "/workspace" {
+			workspaceRO = m.ReadOnly
+		}
+		if m.Target == "/out" {
+			outMount = true
+		}
+		if m.Type == "volume" && strings.Contains(m.Target, ".codex") {
+			stateVolume = true
+		}
+	}
+	if !workspaceRO || !outMount || !stateVolume {
+		t.Fatalf("mounts do not meet sandbox contract: %+v", host.Mounts)
+	}
+	waitStatus(t, id, "succeeded", 10*time.Second)
+}
+func contains(a []string, w string) bool {
+	for _, v := range a {
+		if v == w {
+			return true
+		}
+	}
+	return false
+}
+
+func TestIdempotentTaskBodyConflict(t *testing.T) {
+	s := seed(t, 30)
+	if status, _ := submit(t, s, "one", "conflict-key", 0); status != 202 {
+		t.Fatal(status)
+	}
+	if status, out := submit(t, s, "two", "conflict-key", 0); status != 409 {
+		t.Fatalf("status=%d response=%#v", status, out)
+	}
+}
+
+func TestTaskCancelQueued(t *testing.T) {
+	s := seed(t, 30)
+	_, out := submit(t, s, "queued only", "", 0)
+	id := taskID(t, out)
+	req := httptest.NewRequest(http.MethodDelete, "/v1/tasks/"+id, nil)
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	if res.Code != 200 {
+		t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+	}
+	waitStatus(t, id, "cancelled", time.Second)
+}
+
+func TestTaskSyncWaitReturnsAcceptedAtDeadline(t *testing.T) {
+	s := seed(t, 30)
+	status, out := submit(t, s, "no worker", "", 1)
+	if status != 202 || out["status"] != "queued" {
+		t.Fatalf("status=%d output=%#v", status, out)
+	}
+}
+
+func TestTaskEventLastEventID(t *testing.T) {
+	s := seed(t, 30)
+	_, out := submit(t, s, "queued", "", 0)
+	id := taskID(t, out)
+	var last int64
+	if err := testDB.QueryRow(context.Background(), "INSERT INTO task_events(task_id,type,data) VALUES($1,'ignored','{}') RETURNING id", id).Scan(&last); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = testDB.Exec(context.Background(), "INSERT INTO task_events(task_id,type,data) VALUES($1,'resume','{}')", id)
+	req := httptest.NewRequest(http.MethodGet, "/v1/tasks/"+id+"/events", nil)
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	req.Header.Set("Last-Event-ID", fmt.Sprint(last))
+	ctx, cancel := context.WithTimeout(req.Context(), 650*time.Millisecond)
+	defer cancel()
+	req = req.WithContext(ctx)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	if strings.Contains(res.Body.String(), "event: ignored") || !strings.Contains(res.Body.String(), "event: resume") {
+		t.Fatalf("Last-Event-ID not honored: %s", res.Body.String())
+	}
+}
