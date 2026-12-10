@@ -6,6 +6,7 @@ import { MotionConfig } from 'motion/react'
 import { Toaster } from 'sonner'
 import { useTheme } from './lib/useTheme'
 import { router } from './router'
+import './components/designme/designme.css'
 import './styles/tokens.css'
 import './styles/app.css'
 
@@ -31,11 +32,11 @@ function ConsoleApp() {
           theme={resolvedTheme}
           toastOptions={{
             style: {
-              background: 'var(--surface-1)',
-              color: 'var(--text)',
-              border: '1px solid var(--border-strong)',
-              borderRadius: 'var(--radius-md)',
-              boxShadow: 'var(--shadow-lg)',
+              background: 'var(--dm-raised)',
+              color: 'var(--dm-fg)',
+              border: '0',
+              borderRadius: 'var(--dm-r-card)',
+              boxShadow: 'var(--dm-shadow-toast)',
               fontFamily: 'var(--font-sans)',
             },
           }}

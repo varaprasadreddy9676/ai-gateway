@@ -39,8 +39,8 @@
   gap: var(--space-2);
   padding: 4px 10px 4px 8px;
   border-radius: var(--radius-full);
-  border: 1px solid var(--border);
-  background: var(--surface-1);
+  border: 0;
+  background: var(--surface-chip);
 }
 
 .g-live-dot {
@@ -193,11 +193,11 @@
 }
 
 .g-chart-tooltip {
-  background: var(--surface-1);
-  border: 1px solid var(--border-strong);
+  background: var(--surface-raised);
+  border: 0;
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-lg);
   font-size: var(--text-xs);
   color: var(--text);
 }
@@ -283,7 +283,7 @@
 .g-bar-fill {
   height: 100%;
   border-radius: var(--radius-full);
-  background: var(--accent-gradient);
+  background: var(--dm-accent);
   transition: width var(--dur-base) var(--ease-out);
 }
 
@@ -296,7 +296,8 @@
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
   background: var(--surface-1);
-  border: 1px solid var(--border);
+  border: 0;
+  box-shadow: var(--shadow-sm);
 }
 
 .g-trace-meta-item {
@@ -327,11 +328,9 @@
   gap: var(--space-1);
   padding: 4px;
   border-radius: var(--radius-full);
-  background: var(--surface-glass);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface-raised);
+  border: 0;
+  box-shadow: var(--shadow-lg);
   width: fit-content;
   max-width: 100%;
   overflow-x: auto;
@@ -390,7 +389,7 @@
   padding: var(--space-4);
   border-radius: var(--radius-md);
   background: var(--surface-2);
-  border: 1px solid var(--border);
+  border: 0;
   font-size: var(--text-sm);
   line-height: 1.6;
   white-space: pre-wrap;
@@ -412,7 +411,7 @@
   padding: var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
-  border: 1px solid var(--border-subtle);
+  border: 0;
   flex-wrap: wrap;
 }
 
@@ -442,7 +441,7 @@
 
 .g-trace-details {
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
+  border: 0;
   background: var(--surface-2);
   padding: var(--space-2) var(--space-3);
 }

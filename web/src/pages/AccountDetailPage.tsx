@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Cpu,
   Edit3,
-  LoaderCircle,
   RefreshCw,
   RotateCw,
   Trash2,
@@ -23,10 +22,13 @@ import {
   CopyText,
   EmptyState,
   ErrorCard,
+  HealthScore,
   PageHeader,
   ProviderMark,
   SkeletonList,
   StatusPill,
+  ThinkingOrb,
+  type HealthAccount,
 } from '../components'
 import { engineLabel, formatEngineVersion } from '../lib/engines'
 import { EditAccountSheet } from './accounts/EditAccountSheet'
@@ -42,6 +44,106 @@ import {
   useApi,
 } from './system/shared'
 import './home-accounts-system.css'
+
+function buildAccountHealth(
+  account: Account,
+  busySlots: number,
+  modelCount: number,
+  lastHealthCheck: string | null,
+  loginExpiresAt: string | null,
+  hasAction: boolean,
+): HealthAccount {
+  const healthLower = (account.health || 'unknown').toLowerCase()
+  const isUp = ['up', 'healthy', 'connected', 'ok'].includes(healthLower)
+  const isDown = ['down', 'failed', 'error'].includes(healthLower)
+  const connStatus = !account.enabled ? 'warn' : isUp ? 'ok' : isDown ? 'bad' : 'warn'
+  const connPoints = !account.enabled ? 20 : isUp ? 40 : isDown ? 5 : 22
+
+  const slotRatio = account.max_concurrency > 0 ? busySlots / account.max_concurrency : 1
+  const slotStatus = slotRatio < 0.8 ? 'ok' : slotRatio < 1 ? 'warn' : 'bad'
+  const slotPoints = slotRatio < 0.8 ? 25 : slotRatio < 1 ? 15 : 6
+
+  const expiresSoon =
+    loginExpiresAt != null && new Date(loginExpiresAt).getTime() - Date.now() < 48 * 3600 * 1000
+  const authStatus = !account.enabled || isDown ? 'bad' : expiresSoon ? 'warn' : 'ok'
+  const authPoints = !account.enabled || isDown ? 5 : expiresSoon ? 12 : 20
+
+  const catalogStatus = modelCount > 0 ? 'ok' : 'warn'
+  const catalogPoints = modelCount > 0 ? 15 : 8
+
+  const suggestionText = !account.enabled
+    ? 'Account is disabled and excluded from routing.'
+    : isDown
+      ? account.health_detail || 'Connection check failed. Test or reconnect this account.'
+      : isUp
+        ? 'Connection verified and ready to route traffic.'
+        : 'Connection has not been verified recently.'
+
+  return {
+    factors: [
+      {
+        key: 'connection',
+        label: 'Connection',
+        status: connStatus,
+        value: !account.enabled ? 'Disabled' : isUp ? 'Connected' : isDown ? 'Down' : 'Unknown',
+        unit: lastHealthCheck ? formatRelativeTime(lastHealthCheck) : undefined,
+        summary: `Account connection is ${account.health || 'unknown'}`,
+        points: connPoints,
+        max: 40,
+        detail: account.health_detail
+          ? [account.health_detail]
+          : ['Verified via worker connection probe.'],
+      },
+      {
+        key: 'capacity',
+        label: 'Concurrency',
+        status: slotStatus,
+        value: `${busySlots}/${account.max_concurrency}`,
+        unit: 'slots',
+        summary: `Using ${busySlots} of ${account.max_concurrency} slots`,
+        points: slotPoints,
+        max: 25,
+        detail: [`Maximum concurrent tasks configured: ${account.max_concurrency}.`],
+      },
+      {
+        key: 'auth',
+        label: 'Credentials',
+        status: authStatus,
+        value: account.auth_method === 'subscription' ? (expiresSoon ? 'Expiring' : 'Active') : 'API key',
+        summary: `Auth method ${account.auth_method}`,
+        points: authPoints,
+        max: 20,
+        detail: loginExpiresAt
+          ? [`Sign-in expires ${formatDateTime(loginExpiresAt)}.`]
+          : ['No upcoming sign-in expiry reported.'],
+      },
+      {
+        key: 'models',
+        label: 'Model catalog',
+        status: catalogStatus,
+        value: String(modelCount),
+        unit: modelCount === 1 ? 'model' : 'models',
+        summary: `${modelCount} visible models`,
+        points: catalogPoints,
+        max: 15,
+        detail:
+          modelCount > 0
+            ? [`${modelCount} models available for profile targets.`]
+            : ['Refresh models to populate available targets.'],
+      },
+    ],
+    suggestion: hasAction
+      ? {
+          text: suggestionText,
+          action: 'Run test',
+          icon: 'bolt',
+          done: isUp && account.enabled,
+          doneLabel: 'Verified',
+          doneText: suggestionText,
+        }
+      : undefined,
+  }
+}
 
 export function AccountDetailPage() {
   const { accountId } = useParams({ from: '/accounts/$accountId' })
@@ -359,7 +461,7 @@ export function AccountDetailPage() {
           role="status"
         >
           {inlineTest.state === 'running' ? (
-            <LoaderCircle size={16} className="g-spin" style={{ flexShrink: 0 }} aria-hidden="true" />
+            <ThinkingOrb state="connecting" size={20} aria-hidden="true" />
           ) : inlineTest.status ? (
             <StatusPill status={inlineTest.status} />
           ) : (
@@ -380,7 +482,8 @@ export function AccountDetailPage() {
         />
       )}
 
-      <Card title="Overview">
+      <div className="g-two-col">
+        <Card title="Overview">
         <div className="g-detail-grid">
           <div className="g-detail-item">
             <span className="g-detail-label">Engine</span>
@@ -455,6 +558,22 @@ export function AccountDetailPage() {
           )}
         </div>
       </Card>
+
+      <HealthScore
+        label="Operational health"
+        account={buildAccountHealth(
+          account,
+          busySlots,
+          visibleModels.length,
+          lastHealthCheck,
+          loginExpiresAt,
+          true,
+        )}
+        onAction={async () => {
+          await testMutation.mutateAsync()
+        }}
+      />
+      </div>
 
       <Card
         title="Models"

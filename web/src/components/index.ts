@@ -33,3 +33,46 @@ export { StatusPill, type KnownStatus, type StatusPillProps } from './StatusPill
 export { Switch, type SwitchProps } from './Switch'
 export { Tabs, type TabItem, type TabsProps } from './Tabs'
 export { TextInput, type TextInputProps } from './TextInput'
+
+// Designme.dev Soft 2 & Libraries.dev AI primitives
+export {
+  StatusPill as LiveStatusPill,
+  type StatusPillProps as LiveStatusPillProps,
+  type StatusPillState as LiveStatusPillState,
+} from './designme/status-pill/StatusPill'
+export { Thinking, type ThinkingProps, type ThinkingStep } from './designme/thinking/Thinking'
+export {
+  TraceView,
+  type SpanKind,
+  type TraceSpan,
+  type TraceViewProps,
+} from './designme/trace-view/TraceView'
+export {
+  HealthScore,
+  type HealthAccount,
+  type HealthFactor,
+  type HealthScoreProps,
+  type HealthStatus,
+} from './designme/health-score/HealthScore'
+export {
+  TerminalStream,
+  type TerminalCommand,
+  type TerminalEntry,
+  type TerminalLine,
+  type TerminalStatus,
+  type TerminalStreamProps,
+} from './designme/terminal-stream/TerminalStream'
+export {
+  Banner,
+  type BannerAction,
+  type BannerArtName,
+  type BannerProps,
+  type BannerTone,
+} from './designme/banner/Banner'
+export {
+  AnswerActionBar,
+  type AnswerActionBarProps,
+  type AnswerVersion,
+} from './designme/answer-action-bar/AnswerActionBar'
+export { BorderBeam } from 'border-beam'
+export { ThinkingOrb } from 'thinking-orbs'

@@ -17,7 +17,7 @@ import { engineLabel } from '../../lib/engines'
 import { absoluteTime, compactNumber, duration, relativeTime } from '../../lib/format'
 import { setPreselectedPlaygroundApp } from '../playground/storage'
 
-const MarkdownView = lazy(() => import('../../ui/MarkdownView'))
+const MarkdownView = lazy(() => import('../../components/MarkdownView'))
 
 export interface AppActivityTabProps {
   appId: string

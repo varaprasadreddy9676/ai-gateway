@@ -254,7 +254,6 @@ export function UsageSection({ preset, apps, accounts }: UsageSectionProps) {
 
       <div className="g-usage-stats">
         <StatCard
-          hero
           label="Requests"
           value={u?.requests}
           hint={

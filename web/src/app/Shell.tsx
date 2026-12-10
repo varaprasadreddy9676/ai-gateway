@@ -89,6 +89,10 @@ export function Shell() {
   const pageTitle = resolvePageTitle(activePath)
   const api = useMemo(() => createApi(token), [token])
 
+  useEffect(() => {
+    document.title = `${pageTitle} | gateway console`
+  }, [pageTitle])
+
   const system = useQuery({
     queryKey: ['system', token],
     queryFn: ({ signal }) => api.system(signal),
@@ -164,6 +168,9 @@ export function Shell() {
 
   return (
     <div className="g-shell">
+      <a href="#main-content" className="g-skip-link">
+        Skip to content
+      </a>
       <header className="g-topbar">
         <div className="g-topbar-left">
           <div className="g-topbar-crumb">
@@ -242,7 +249,7 @@ export function Shell() {
       <div className="g-shell-body">
         <aside
           className={`g-sidebar${collapsed ? ' is-collapsed' : ''}`}
-          aria-label="Primary navigation"
+          aria-label="Sidebar"
         >
           <div className="g-sidebar-brand">
             <div className="g-brand-lockup">
@@ -261,7 +268,7 @@ export function Shell() {
             </IconButton>
           </div>
 
-          <nav className="g-nav-list">
+          <nav className="g-nav-list" aria-label="Primary">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon
               const active = isNavActive(activePath, item.to)
@@ -309,7 +316,7 @@ export function Shell() {
           </div>
         </aside>
 
-        <main className="g-main">
+        <main id="main-content" tabIndex={-1} className="g-main">
           <motion.div
             key={location.pathname}
             className="g-page"
@@ -322,7 +329,7 @@ export function Shell() {
         </main>
       </div>
 
-      <nav className="g-mobile-nav" aria-label="Mobile navigation">
+      <nav className="g-mobile-nav" aria-label="Mobile">
         {mobilePrimaryItems.map((item) => {
           const Icon = item.icon
           const active = isNavActive(activePath, item.to)

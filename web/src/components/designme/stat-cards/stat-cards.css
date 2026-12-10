@@ -1,0 +1,45 @@
+/* Generated from designme.dev by scripts/sync.mjs. Edit the site, then sync. */
+/* ---------- Stat cards ---------- */
+/* a row of headline numbers, each with its change against the period before and a sparkline in the chart palette. The cards
+   aren't buttons, so a pointer over them changes nothing; the change chip says what it is measured against when you point
+   at it */
+.dm-scx{display:flex;flex-direction:column;gap:10px;width:100%}
+/* the head: what the numbers are about on the left, on one line with the period switch (owner, 27 Nov: the switch alone
+   left a bare bar over the cards) */
+.dm-scx-h{display:flex;align-items:center;justify-content:space-between;gap:var(--dm-s-3)}
+.dm-scx-t{min-width:0;font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* the card is wide in the library, and the four figures take more of its row, so each is bigger and the whole sits balanced */
+.dm-card.dm-wide .dm-stage-in:has(>.dm-scx){max-width:960px}
+.dm-scx-sg button{font-size:12px;height:26px;padding:0 10px}
+.dm-scx-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+@media (max-width:820px){.dm-scx-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* phones keep two columns, two rows, with the cards' 16px insets, and the change chip goes under the number when it can't fit
+   beside it */
+@media (max-width:520px){.dm-scx-grid{gap:var(--dm-s-2)}.dm-scx-v{flex-wrap:wrap;row-gap:var(--dm-s-1)}.dm-scx-sp{height:28px}}
+.dm-scx-c{padding:var(--dm-s-4);display:flex;flex-direction:column;gap:6px;min-width:0}
+.dm-scx-k{display:flex;align-items:center;gap:6px;font-size:12.5px;line-height:18px;color:var(--dm-muted)}
+.dm-scx-k .dm-ic{display:grid;color:var(--dm-fg2)}
+.dm-scx-v{display:flex;align-items:center;gap:var(--dm-s-2)}
+.dm-scx-v b{font-size:14px;line-height:20px;font-weight:500;letter-spacing:-.02em}
+.dm-scx-d{font-size:12px;font-weight:500}
+.dm-scx-d.dm-tag{display:inline-flex;height:20px;padding:0 6px;cursor:default}
+.dm-scx-sr{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.dm-scx-sp{height:34px;margin-top:var(--dm-s-1)}
+.dm-scx-sp svg{width:100%;height:100%;overflow:visible}
+.dm-scx-sp path{fill:none;stroke-width:1.75;vector-effect:non-scaling-stroke;stroke-linejoin:round;transition:d .8s var(--dm-ease)}
+/* the area under a line, which only Studio draws */
+.dm-scx-sp path.dm-ar{display:none;stroke:none}
+/* Studio (owner, 17 and 18 Nov): each card's content 16px in from every edge */
+:root[data-style="studio"] .dm-scx-c.dm-panel,:root [data-style="studio"] .dm-scx-c.dm-panel,:root [data-style="studio"].dm-scx-c.dm-panel{padding:16px}
+/* Studio (owner, 21 Nov: "design something custom because apart from the switcher and the shape of the containers there's no
+   difference between Soft and Studio"): one panel instead of four cards. The period switch sits in its off-white head strip
+   under a hairline; under it the figures are cells of one grid, split by half-strength hairlines (the grid's 1px gaps), each
+   with its label, figure and change chip (a status chip) on the same lines as its neighbours', 16px in. The sparklines keep
+   the chart palette, as Soft's do (the first in the accent, white in dark through its token, then --dm-c2 to --dm-c4): thin lines
+   with straight segments and sharp corners, the area under each fading from its line's colour to nothing */
+:root[data-style="studio"] .dm-scx,:root [data-style="studio"] .dm-scx,:root [data-style="studio"].dm-scx{gap:0;background:var(--dm-surface);border-radius:var(--dm-r-card);box-shadow:var(--dm-shadow);overflow:hidden}
+:root[data-style="studio"] .dm-scx-h,:root [data-style="studio"] .dm-scx-h,:root [data-style="studio"].dm-scx-h{align-items:center;min-height:48px;padding:var(--dm-strip-y) 16px;background:var(--dm-strip);border-bottom:1px solid var(--dm-line)}
+:root[data-style="studio"] .dm-scx>.dm-scx-grid,:root [data-style="studio"] .dm-scx>.dm-scx-grid,:root [data-style="studio"].dm-scx>.dm-scx-grid{gap:1px;background:color-mix(in srgb,var(--dm-line) 50%,var(--dm-surface))}
+:root[data-style="studio"] .dm-scx>.dm-scx-grid>.dm-scx-c.dm-panel,:root [data-style="studio"] .dm-scx>.dm-scx-grid>.dm-scx-c.dm-panel,:root [data-style="studio"].dm-scx>.dm-scx-grid>.dm-scx-c.dm-panel{background:var(--dm-surface);border-radius:0;box-shadow:none}
+:root[data-style="studio"] .dm-scx-sp path.dm-ln,:root [data-style="studio"] .dm-scx-sp path.dm-ln,:root [data-style="studio"].dm-scx-sp path.dm-ln{stroke-width:1.25;stroke-linejoin:miter}
+:root[data-style="studio"] .dm-scx-sp path.dm-ar,:root [data-style="studio"] .dm-scx-sp path.dm-ar,:root [data-style="studio"].dm-scx-sp path.dm-ar{display:inline}

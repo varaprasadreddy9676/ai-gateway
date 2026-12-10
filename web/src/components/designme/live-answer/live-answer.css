@@ -1,0 +1,69 @@
+/* Generated from designme.dev by scripts/sync.mjs. Edit the site, then sync. */
+/* ---------- Live answer ---------- */
+/* it sits on the stage, not on a card, so its hover fill is a quiet step darker than whatever is under it (the surface's own
+   --dm-row matches the stage in light mode and would not show); every hover box reaches out round its glyph or chip, which line
+   up with the answer's words (owner, 18 Nov) */
+.dm-lva{display:flex;flex-direction:column;gap:14px;--dm-row:color-mix(in srgb,var(--dm-fg) 5%,transparent)}
+/* its motion (the core's motion pieces, owner, 26 Nov): a press on an action shows at once, a step deeper than its hover
+   (.mx-press); Copy's icon and its tick crossfade (.mx-ic); the turn grows on the spring as the answer streams in (.mx-grow) */
+.dm-lva{--dm-row-press:color-mix(in srgb,var(--dm-fg) 9%,transparent)}
+:root[data-style="studio"] .dm-lva,:root [data-style="studio"] .dm-lva,:root [data-style="studio"].dm-lva{--dm-row-press:var(--dm-row-on)}
+/* grow() keeps the hover boxes that reach out past the answer's edge */
+.dm-lva.dm-growing{overflow-clip-margin:12px}
+.dm-lva-q{display:flex;justify-content:flex-end}
+/* no room is kept for the answer to come (owner, 18 Nov): the turn grows as the answer streams in (grow()) and stays centred
+   in its stage */
+.dm-lva-a{display:flex;flex-direction:column;gap:14px}
+.dm-lva-turn{display:flex;flex-direction:column;gap:var(--dm-s-3)}
+.dm-lva-th{display:flex;align-items:center;gap:var(--dm-s-2);font-size:13.5px;color:var(--dm-muted)}
+.dm-lva-tb{display:inline-flex;gap:6px;align-self:flex-start;padding:2px var(--dm-s-2);margin-left:-8px;border-radius:var(--dm-r-pill);transition:color var(--dm-t-fast),background var(--dm-t-fast)}
+@media (hover:hover) and (pointer:fine){.dm-lva-tb:hover{color:var(--dm-fg2);background:var(--dm-row)}}
+.dm-lva-tb>.dm-i{transition:transform .2s var(--dm-ease)}
+.dm-lva-tb[aria-expanded="true"]>.dm-i{transform:rotate(180deg)}
+.dm-lva-tlist{list-style:none;margin:0;padding:2px 0 2px var(--dm-s-3);border-left:1px solid color-mix(in srgb,var(--dm-rail) 50%,transparent);display:flex;flex-direction:column;gap:var(--dm-s-1);font-size:13px;color:var(--dm-muted)}
+.dm-lva-p{margin:0;font-size:14px;line-height:1.65}
+.dm-lva-p .dm-w{display:inline;animation:dm-lvw .5s var(--dm-ease) both}
+@keyframes dm-lvw{from{opacity:0;filter:blur(3px)}to{opacity:1;filter:none}}
+.dm-cite{display:inline-grid;place-items:center;min-width:17px;height:17px;padding:0 var(--dm-s-1);margin:0 2px;border-radius:var(--dm-r-tiny,5px);background:var(--dm-hover);font-size:10.5px;font-weight:500;color:var(--dm-fg2);vertical-align:2px;cursor:default;transition:background .2s,color .2s}
+.dm-cite.dm-on{background:var(--dm-accent-bg);color:var(--dm-accent-fg,var(--dm-accent))}
+@media (hover:hover) and (pointer:fine){.dm-cite:hover{background:var(--dm-accent-bg);color:var(--dm-accent-fg,var(--dm-accent))}}
+/* (Blueprint's lime takes its darker mark, so the picked citation's tint shows on white; the harness keeps its own) */
+@media (hover:hover) and (pointer:fine){:root:not([data-style="soft"],[data-style="studio"]) .dm-lva .dm-cite:is(:hover,.dm-on):not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){background:var(--dm-bp-pick)}}
+@media (hover:hover) and (pointer:fine){:root:not([data-style="soft"],[data-style="studio"]) .dm-ahx .dm-lva .dm-cite:is(:hover,.dm-on):not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){background:var(--dm-accent-bg)}}
+.dm-lva-p .dm-cite{animation:dm-lvw .5s var(--dm-ease) both}
+.dm-lva-src{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--dm-muted)}
+.dm-lva-sb{display:inline-flex;align-items:center;gap:var(--dm-s-2);height:28px;padding:0 9px 0 6px;border-radius:var(--dm-r-pill);color:var(--dm-fg2);transition:background .2s,color .2s}
+.dm-lva-sb[aria-expanded="true"]{background:var(--dm-row);color:var(--dm-fg)}
+@media (hover:hover) and (pointer:fine){.dm-lva-sb:hover{background:var(--dm-row);color:var(--dm-fg)}}
+.dm-lva-sb>.dm-i{color:var(--dm-muted);transition:transform .35s var(--dm-ease)}
+.dm-lva-sb[aria-expanded="true"]>.dm-i{transform:rotate(180deg)}
+/* the sources' badges sit side by side, never over each other (owner, 18 Nov) */
+.dm-lva-fav{display:flex;gap:2px}
+/* nothing in it grows or shrinks when it is pressed (owner, 18 Nov) */
+.dm-lva :is(.dm-ib,.dm-pill):active,:root[data-style="studio"] .dm-lva .dm-ib:active,:root [data-style="studio"] .dm-lva .dm-ib:active,:root [data-style="studio"].dm-lva .dm-ib:active{transform:none}
+.dm-lva-fav span{width:18px;height:18px;border-radius:var(--dm-r-tiny,5px);display:grid;place-items:center;font-size:9.5px;font-weight:500;color:#fff;background-image:linear-gradient(rgba(0,0,0,.3),rgba(0,0,0,.3))}
+/* a badge on a vivid fill of its own (the avatar colours, owner, 18 Nov) is drawn as it is, with that fill's ink (white,
+   4.5:1 and APCA Lc 76 or more); any other colour is darkened a little so its white letter keeps its contrast */
+.dm-lva-fav span.dm-vivid{background-image:none;color:var(--dm-fav-ink,#fff)}
+/* the first glyph (Copy) starts on the answer's edge, its hover box reaching out round it */
+.dm-lva-acts{display:flex;gap:2px;margin-left:-10px}
+.dm-lva-acts .dm-ib{width:28px;height:28px}
+/* the sources' number chips line up with the answer's words, each row's hover fill reaching 8px out round them */
+.dm-lva-ll{display:flex;flex-direction:column;gap:2px;margin:0 -8px}
+.dm-lva-s{display:flex;align-items:center;gap:10px;width:100%;padding:7px var(--dm-s-2);border-radius:calc(10px * var(--dm-rk-m,var(--dm-rk)));font-size:13px;text-align:left;color:var(--dm-fg);transition:background .2s}
+.dm-lva-s.dm-on{background:var(--dm-row)}
+@media (hover:hover) and (pointer:fine){.dm-lva-s:hover{background:var(--dm-row)}}
+.dm-lva-s .dm-n{width:17px;height:17px;border-radius:var(--dm-r-tiny,5px);background:var(--dm-hover);display:grid;place-items:center;font-size:10.5px;font-weight:500;color:var(--dm-fg2);flex:none;transition:background .2s,color .2s}
+.dm-lva-s.dm-on .dm-n{background:var(--dm-accent-bg);color:var(--dm-accent-fg,var(--dm-accent))}
+@media (hover:hover) and (pointer:fine){.dm-lva-s:hover .dm-n{background:var(--dm-accent-bg);color:var(--dm-accent-fg,var(--dm-accent))}}
+.dm-lva-s .dm-d{color:var(--dm-muted);font-size:12px;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dm-lva-s>.dm-i{color:var(--dm-muted);opacity:0;transition:opacity .2s}
+@media (hover:hover) and (pointer:fine){.dm-lva-s:hover>.dm-i{opacity:1}}
+.dm-lva-fu{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.dm-lva-fu button{display:inline-flex;align-items:center;gap:var(--dm-s-2);padding:6px var(--dm-s-3) 6px 10px;border-radius:var(--dm-r-pill);background:var(--dm-surface);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dm-line) 50%,transparent);font-size:13px;color:var(--dm-fg2);transition:color .2s,box-shadow .2s,transform .2s var(--dm-ease)}
+@media (hover:hover) and (pointer:fine){.dm-lva-fu button:hover{color:var(--dm-fg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dm-faint) 50%,transparent)}}
+/* Studio (owner, 18 Nov): words fade in without a blur, and the sources' badges are one neutral grey, not a colour each */
+@keyframes dm-lvwc{from{opacity:0}to{opacity:1}}
+:root[data-style="studio"] :is(.dm-lva-p .dm-w,.dm-lva-p .dm-cite),:root [data-style="studio"] :is(.dm-lva-p .dm-w,.dm-lva-p .dm-cite),:root [data-style="studio"]:is(.dm-lva-p .dm-w,.dm-lva-p .dm-cite){animation-name:dm-lvwc}
+:root[data-style="studio"] .dm-lva-fav span,:root [data-style="studio"] .dm-lva-fav span,:root [data-style="studio"].dm-lva-fav span{background:var(--dm-chip)!important;color:var(--dm-fg2);box-shadow:inset 0 0 0 1px var(--dm-hair)}
+:root[data-style="studio"] :is(.dm-lva-tb,.dm-lva-sb,.dm-lva-s,.dm-lva-fu button),:root [data-style="studio"] :is(.dm-lva-tb,.dm-lva-sb,.dm-lva-s,.dm-lva-fu button),:root [data-style="studio"]:is(.dm-lva-tb,.dm-lva-sb,.dm-lva-s,.dm-lva-fu button){transition:background-color var(--dm-t-fast) var(--dm-ease),color var(--dm-t-fast) var(--dm-ease),box-shadow var(--dm-t-fast) var(--dm-ease)}

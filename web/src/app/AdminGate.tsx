@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { KeyRound, ShieldCheck } from 'lucide-react'
 import { ApiError, createApi } from '../api'
-import { Button, Card, Field, TextInput } from '../components'
+import { Banner, Button, Card, Field, TextInput } from '../components'
 import { setAdminToken } from '../lib/auth'
 
 export interface AdminGateProps {
@@ -61,7 +61,7 @@ export function AdminGate({ notice, onAuthenticated }: AdminGateProps) {
 
   return (
     <div className="g-gate">
-      <Card variant="hero-gradient" className="g-gate-card">
+      <Card variant="plain" className="g-gate-card">
         <div className="g-gate-brand">
           <div className="g-brand-mark" aria-hidden="true">
             g
@@ -73,9 +73,13 @@ export function AdminGate({ notice, onAuthenticated }: AdminGateProps) {
         </div>
 
         {notice && !error && (
-          <div className="g-notice-box is-warn" role="status">
-            <span>{notice}</span>
-          </div>
+          <Banner
+            tone="warning"
+            art={null}
+            dismissible={false}
+            title="Session expired"
+            description={notice}
+          />
         )}
 
         <form className="g-gate-form" noValidate onSubmit={(e) => void handleSubmit(e)}>

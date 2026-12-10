@@ -31,11 +31,15 @@ import {
   CopyText,
   EmptyState,
   ErrorCard,
+  LiveStatusPill,
   PageHeader,
   ProviderMark,
   Skeleton,
   SkeletonList,
   StatusPill,
+  ThinkingOrb,
+  TraceView,
+  type TraceSpan,
 } from '../components'
 import { getAdminToken } from '../lib/auth'
 import { engineLabel } from '../lib/engines'
@@ -88,6 +92,90 @@ function timelineTone(type: string): 'info' | 'success' | 'danger' | 'warn' | 'n
     return 'danger'
   if (type === 'requeued') return 'warn'
   return 'neutral'
+}
+
+function buildTaskSpans(
+  timeline: Record<string, unknown>[],
+  accountNameMap: Map<string, string>,
+  totalDurationMs?: number | null,
+  inputTokens?: number,
+  outputTokens?: number,
+): TraceSpan[] {
+  if (!timeline.length) return []
+  const offsets = timeline.map((ev, i) => {
+    const ms = typeof ev.offset_ms === 'number' ? Math.max(0, ev.offset_ms) : i * 250
+    return ms / 1000
+  })
+  const totalSec = Math.max(
+    offsets[offsets.length - 1] ?? 0.5,
+    typeof totalDurationMs === 'number' && totalDurationMs > 0 ? totalDurationMs / 1000 : 0.5,
+  )
+  const spans: TraceSpan[] = []
+  let currentAttempt: TraceSpan | null = null
+
+  timeline.forEach((ev, idx) => {
+    const type = typeof ev.type === 'string' ? ev.type : 'event'
+    const data = asRecord(ev.data)
+    const start = offsets[idx] ?? 0
+    const nextStart = offsets[idx + 1] ?? totalSec
+    const segDur = Math.max(0.08, nextStart - start)
+
+    if (type === 'attempt_started') {
+      if (currentAttempt) {
+        currentAttempt.duration = Math.max(0.1, start - currentAttempt.start)
+      }
+      const attemptNum = typeof ev.attempt === 'number' && ev.attempt > 0 ? ev.attempt : spans.length + 1
+      const eng = typeof data.engine === 'string' ? engineLabel(data.engine) : 'Agent'
+      const mdl = typeof data.model === 'string' && data.model ? data.model : 'default'
+      const accId = typeof data.account_id === 'string' ? data.account_id : ''
+      const accName = (accId ? accountNameMap.get(accId) : undefined) || accId || 'Account'
+      currentAttempt = {
+        id: `attempt-${attemptNum}-${idx}`,
+        name: `Attempt ${attemptNum} · ${eng} (${mdl})`,
+        kind: 'agent',
+        start,
+        duration: Math.max(0.15, totalSec - start),
+        input: `Account: ${accName}`,
+        children: [],
+      }
+      spans.push(currentAttempt)
+      return
+    }
+
+    const tokIn = typeof data.input_tokens === 'number' ? data.input_tokens : 0
+    const tokOut = typeof data.output_tokens === 'number' ? data.output_tokens : 0
+    const spanTokens = tokIn + tokOut > 0 ? tokIn + tokOut : undefined
+    const child: TraceSpan = {
+      id: `ev-${type}-${idx}`,
+      name:
+        type === 'delta'
+          ? 'Stream response'
+          : type === 'usage'
+            ? 'Token accounting'
+            : type === 'result'
+              ? 'Complete task'
+              : humanizeToken(type),
+      kind: type === 'delta' || type === 'message' || type === 'result' ? 'llm' : 'tool',
+      start,
+      duration: segDur,
+      tokens: spanTokens,
+      output: extractErrorMessage(data.error) || (typeof data.text === 'string' ? data.text.slice(0, 120) : undefined),
+    }
+
+    if (currentAttempt?.children) {
+      currentAttempt.children.push(child)
+    } else {
+      spans.push(child)
+    }
+  })
+
+  if (spans.length > 0 && (inputTokens !== undefined || outputTokens !== undefined)) {
+    const lastSpan = spans[spans.length - 1]
+    if (lastSpan && lastSpan.tokens === undefined) {
+      lastSpan.tokens = (inputTokens ?? 0) + (outputTokens ?? 0)
+    }
+  }
+  return spans
 }
 
 export function TaskDetailPage() {
@@ -394,6 +482,7 @@ export function TaskDetailPage() {
       ) : task ? (
         <>
           <div className="g-trace-meta-strip" aria-label="Task summary">
+            {isActive && <ThinkingOrb state="working" size={20} aria-hidden="true" />}
             <StatusPill status={task.status} />
             <span className="g-trace-meta-sep" aria-hidden="true" />
             <span className="g-trace-meta-item">
@@ -622,9 +711,10 @@ export function TaskDetailPage() {
             description="Ordered execution attempts, streamed chunks, usage, and failures."
             action={
               isActive ? (
-                <Badge variant="info" size="sm">
-                  Live updates
-                </Badge>
+                <LiveStatusPill
+                  state={task.status === 'queued' ? 'thinking' : 'working'}
+                  label={task.status === 'queued' ? 'Queued' : 'Live updates'}
+                />
               ) : undefined
             }
           >
@@ -639,7 +729,18 @@ export function TaskDetailPage() {
                 }
               />
             ) : (
-              <ol className="g-trace-timeline">
+              <>
+                <TraceView
+                  title={profileName}
+                  spans={buildTaskSpans(
+                    timeline,
+                    accountNameMap,
+                    task.duration_ms,
+                    inputTokens,
+                    outputTokens,
+                  )}
+                />
+                <ol className="g-trace-timeline">
                 {timeline.map((event, idx) => {
                   const type = typeof event.type === 'string' ? event.type : 'event'
                   const data = asRecord(event.data)
@@ -837,6 +938,7 @@ export function TaskDetailPage() {
                   )
                 })}
               </ol>
+              </>
             )}
 
             {attempts.length > 0 && (

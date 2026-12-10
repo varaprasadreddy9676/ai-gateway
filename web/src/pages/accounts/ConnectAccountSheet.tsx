@@ -24,6 +24,7 @@ import {
   Sheet,
   StatusPill,
   TextInput,
+  ThinkingOrb,
 } from '../../components'
 import { engineLabel } from '../../lib/engines'
 import { authMethodLabel, useApi } from '../system/shared'
@@ -633,7 +634,7 @@ export function ConnectAccountSheet({
               style={{ width: '100%', textAlign: 'left', alignItems: 'center' }}
             >
               {testState === 'testing' || testState === 'queued' ? (
-                <LoaderCircle size={16} className="g-spin" aria-hidden="true" />
+                <ThinkingOrb state="connecting" size={20} aria-hidden="true" />
               ) : (
                 <StatusPill status={createdAccount?.health ?? (testState === 'connected' ? 'connected' : 'down')} />
               )}
@@ -817,7 +818,7 @@ export function ConnectAccountSheet({
         <div className="g-stack">
           <div className="g-waiting-banner" role="status">
             <div className="g-waiting-banner-left">
-              {!loginFailed && <LoaderCircle size={16} className="g-spin" aria-hidden="true" />}
+              {!loginFailed && <ThinkingOrb state="connecting" size={20} aria-hidden="true" />}
               <span>
                 {loginFailed
                   ? session?.status === 'expired'
