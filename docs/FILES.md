@@ -28,18 +28,18 @@ the bytes as an attachment. `DELETE /v1/files/{id}` removes the application's
 metadata reference and returns 204; `files.Cleanup` reclaims the content blob
 after no metadata references it.
 
-The task service can call `(*files.Store).Resolve(ctx, appID, ids)` before
-execution. It checks ownership and input kind, enforces the combined task input
-limit, and returns local paths in ID order. Repeated IDs remain in the result
-and count once toward the size limit.
+Pass uploaded IDs in `input.file_ids` when submitting a task. The gateway checks
+that each file belongs to the calling application and has kind `input`, checks
+the combined configured input size limit, and rejects duplicate workspace names
+across uploaded and inline files. The worker resolves the stored blobs and
+copies them read-only into `/workspace` using their sanitized basenames.
 
 ## Artifacts
 
-`(*files.Store).SaveArtifacts(ctx, appID, taskID, dir)` records regular files
-under a task output directory. Symlinks and special filesystem entries are
-refused. `(*files.Store).ListArtifacts(ctx, appID, taskID)` returns the
-application-scoped artifact metadata; the API package provides
-`TaskArtifacts` as the handler for a future `GET /v1/tasks/{id}/artifacts` route.
+Regular files under `/out` are recorded as task artifacts after a successful
+runner invocation. Symlinks and special filesystem entries are refused.
+`GET /v1/tasks/{id}/artifacts` returns application-scoped artifact metadata;
+download each artifact with `GET /v1/files/{id}/content`.
 
 ## Repository inputs
 

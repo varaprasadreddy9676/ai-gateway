@@ -51,10 +51,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		prompt.WriteString(": ")
 		prompt.WriteString(m.Content)
 	}
-	sessionID := r.Header.Get("X-Session-Id")
-	if sessionID == "" {
-		sessionID = in.User
-	}
+	sessionID := chatSessionID(r, in)
 	if sessionID != "" && s.Store != nil {
 		if err := validateSession(r.Context(), s.Store.DB, appID(r), in.Model, sessionID); errors.Is(err, pgx.ErrNoRows) {
 			fail(w, r, 404, "not_found", "session not found", nil)
@@ -178,7 +175,7 @@ func (s *Server) agentFallback(w http.ResponseWriter, r *http.Request, in chatRe
 		fail(w, r, 503, "task_unavailable", "no eligible model account succeeded and task execution is unavailable", nil)
 		return
 	}
-	taskID, err := s.Tasks.Submit(r.Context(), appID(r), in.Model, ChatInput{Prompt: messagesPrompt(in.Messages)})
+	taskID, err := s.Tasks.Submit(r.Context(), appID(r), in.Model, ChatInput{Prompt: messagesPrompt(in.Messages), SessionID: chatSessionID(r, in)})
 	if err != nil {
 		taskFailure(w, r, err)
 		return
@@ -197,6 +194,13 @@ func (s *Server) agentFallback(w http.ResponseWriter, r *http.Request, in chatRe
 		return
 	}
 	writeJSON(w, 200, chatResponse{ID: completionID(), Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: task.Text}, FinishReason: stringPtr("stop")}}, Usage: reportedUsage(task)})
+}
+
+func chatSessionID(r *http.Request, in chatRequest) string {
+	if id := r.Header.Get("X-Session-Id"); id != "" {
+		return id
+	}
+	return in.User
 }
 
 func writeStreamChunk(w http.ResponseWriter, f http.Flusher, v any) error {

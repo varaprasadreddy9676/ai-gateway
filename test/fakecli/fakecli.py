@@ -11,6 +11,13 @@ prompt=" ".join(args)
 if name == "codex":
     try: prompt += " " + sys.stdin.read()
     except Exception: pass
+if "READ_FILE" in prompt:
+    requested = prompt.split("READ_FILE", 1)[1].strip().split()[0]
+    try:
+        with open(os.path.join("/workspace", requested), encoding="utf-8") as input_file:
+            prompt += " FILE_CONTENT=" + input_file.read()
+    except (OSError, IndexError):
+        prompt += " FILE_CONTENT=<unreadable>"
 if "FAIL_AUTH" in prompt and os.environ.get("FAKECLI_AUTH_FAILURE", "1") != "0":
     print("authentication expired", file=sys.stderr); sys.exit(42)
 if "SLEEP_" in prompt:

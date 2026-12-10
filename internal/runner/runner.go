@@ -24,6 +24,7 @@ import (
 type File struct {
 	Name string `json:"name"`
 	Text string `json:"text"`
+	Path string `json:"-"`
 }
 type Request struct {
 	TaskID                     string
@@ -41,6 +42,7 @@ type Request struct {
 	Network                    string
 	FakeCLIAuthFailureDisabled bool
 	ResumeSessionID            string
+	SaveArtifacts              func(string) error
 }
 type Artifact struct {
 	Name string `json:"name"`
@@ -118,7 +120,27 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		if err = os.Chmod(filepath.Dir(p), 0755); err != nil {
 			return result, err
 		}
-		if err = os.WriteFile(p, []byte(f.Text), 0644); err != nil {
+		if f.Path != "" {
+			src, openErr := os.Open(f.Path)
+			if openErr != nil {
+				return result, openErr
+			}
+			dst, createErr := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0444)
+			if createErr == nil {
+				_, createErr = io.Copy(dst, src)
+			}
+			closeDstErr := dstClose(dst, createErr)
+			closeSrcErr := src.Close()
+			if createErr != nil {
+				return result, createErr
+			}
+			if closeDstErr != nil {
+				return result, closeDstErr
+			}
+			if closeSrcErr != nil {
+				return result, closeSrcErr
+			}
+		} else if err = os.WriteFile(p, []byte(f.Text), 0644); err != nil {
 			return result, err
 		}
 	}
@@ -232,9 +254,13 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		return result, parseErr
 	}
 	result.Result = parsed
+	outHasEntries := false
 	err = filepath.WalkDir(outDir, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if path != outDir {
+			outHasEntries = true
 		}
 		if entry.IsDir() || !entry.Type().IsRegular() {
 			return nil
@@ -253,7 +279,22 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	if err != nil {
 		return result, err
 	}
+	if req.SaveArtifacts != nil && outHasEntries {
+		if err = req.SaveArtifacts(outDir); err != nil {
+			return result, err
+		}
+	}
 	return result, nil
+}
+
+func dstClose(f *os.File, prior error) error {
+	if f == nil {
+		return prior
+	}
+	if err := f.Close(); prior == nil {
+		return err
+	}
+	return prior
 }
 
 // eventStreamWriter stores stdout while parsing complete JSONL records as the CLI emits them.
