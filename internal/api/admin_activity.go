@@ -103,18 +103,15 @@ func (s *Server) adminTaskDetails(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	limit, offset, err := page(r)
-	if err != nil {
-		fail(w, r, 400, "invalid_filter", err.Error(), nil)
-		return
-	}
-	events, err := s.Store.AdminTaskEvents(r.Context(), id, limit, offset)
+	trace, err := s.Store.AdminTaskTrace(r.Context(), id)
 	if err != nil {
 		internalError(w, r)
 		return
 	}
-	for i := range events {
-		events[i].Data = redactEvent(events[i].Data)
+	events, err := s.Store.AdminTaskAllEvents(r.Context(), id)
+	if err != nil {
+		internalError(w, r)
+		return
 	}
 	artifacts, err := s.Store.AdminTaskArtifacts(r.Context(), id)
 	if err != nil {
@@ -126,19 +123,269 @@ func (s *Server) adminTaskDetails(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	var resultSummary any
-	if len(task.Result) > 0 {
-		var result struct {
-			Text         string            `json:"text"`
-			InputTokens  int64             `json:"input_tokens"`
-			OutputTokens int64             `json:"output_tokens"`
-			Files        []json.RawMessage `json:"files"`
-		}
-		if json.Unmarshal(task.Result, &result) == nil {
-			resultSummary = map[string]any{"input_tokens": result.InputTokens, "output_tokens": result.OutputTokens, "artifact_count": len(result.Files), "text_bytes": len(result.Text)}
+	accountIDs := []string{}
+	for i := range events {
+		events[i].Data = redactEvent(events[i].Data)
+		var m map[string]any
+		_ = json.Unmarshal(events[i].Data, &m)
+		if id, ok := m["account_id"].(string); ok && id != "" {
+			accountIDs = append(accountIDs, id)
 		}
 	}
-	writeJSON(w, 200, map[string]any{"task": task.AdminTask, "events": events, "events_limit": limit, "events_offset": offset, "result_summary": resultSummary, "artifacts": artifacts, "attempts": attempts})
+	accountNames, err := s.Store.AdminAccountNames(r.Context(), accountIDs)
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	for i := range events {
+		var m map[string]any
+		if json.Unmarshal(events[i].Data, &m) == nil {
+			if id, ok := m["account_id"].(string); ok && accountNames[id] != "" {
+				m["account_name"] = accountNames[id]
+			}
+			if events[i].Type == "attempt_failed" {
+				for j := i + 1; j < len(events); j++ {
+					if events[j].Type == "attempt_started" {
+						var next map[string]any
+						_ = json.Unmarshal(events[j].Data, &next)
+						if id, ok := next["account_id"].(string); ok {
+							m["retrying_on"] = accountNames[id]
+						}
+						break
+					}
+				}
+			}
+			events[i].Data, _ = json.Marshal(m)
+		}
+	}
+	inlineFiles := []map[string]any{}
+	var input struct {
+		Instructions string `json:"instructions"`
+		Files        []struct {
+			Name string `json:"name"`
+			Text string `json:"text"`
+		} `json:"files"`
+		FileIDs       []string `json:"file_ids"`
+		UploadedFiles []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+			Size int64  `json:"size"`
+		} `json:"uploaded_files"`
+	}
+	_ = json.Unmarshal(trace.Input, &input)
+	for _, file := range input.Files {
+		cleaned, _ := redactValue(file.Text).(string)
+		body, truncated := truncateTraceText(cleaned, 64<<10)
+		inlineFiles = append(inlineFiles, map[string]any{"name": file.Name, "size": len(file.Text), "text": body, "truncated": truncated})
+	}
+	var uploadedFiles []map[string]any
+	if len(input.UploadedFiles) > 0 {
+		for _, file := range input.UploadedFiles {
+			uploadedFiles = append(uploadedFiles, map[string]any{"id": file.ID, "name": file.Name, "size": file.Size, "download_path": "/admin/v1/tasks/" + id + "/files/" + file.ID})
+		}
+	} else {
+		uploadedFiles, err = s.Store.AdminTaskInputFiles(r.Context(), id, valueOrEmpty(trace.ApplicationID), input.FileIDs)
+		if err != nil {
+			internalError(w, r)
+			return
+		}
+	}
+	request := map[string]any{"application": map[string]any{"id": trace.ApplicationID, "name": trace.Application}, "profile": trace.Profile, "session_id": trace.SessionID, "idempotency_key": trace.IdempotencyKey, "instructions": redactValue(input.Instructions), "inline_files": inlineFiles, "uploaded_files": uploadedFiles, "output_schema": redactEvent(trace.OutputSchema), "submitted_at": trace.SubmittedAt, "client_request_id": trace.ClientRequestID}
+	var result struct {
+		Text         string `json:"text"`
+		Structured   any    `json:"structured"`
+		InputTokens  int64  `json:"input_tokens"`
+		OutputTokens int64  `json:"output_tokens"`
+	}
+	_ = json.Unmarshal(trace.Result, &result)
+	result.Text, _ = redactValue(result.Text).(string)
+	result.Structured = redactValue(result.Structured)
+	response := map[string]any{"text": result.Text, "structured": result.Structured, "usage": map[string]int64{"input_tokens": result.InputTokens, "output_tokens": result.OutputTokens}, "error": redactEvent(trace.Error), "artifacts": artifactDownloads(id, artifacts)}
+	timeline := buildAdminTimeline(events, trace.SubmittedAt)
+	attemptTrace := buildAdminAttempts(events, attempts, accountNames)
+	var resultValue any
+	if len(trace.Result) > 0 {
+		_ = json.Unmarshal(trace.Result, &resultValue)
+		resultValue = redactValue(resultValue)
+	}
+	writeJSON(w, 200, map[string]any{"task": task.AdminTask, "request": request, "timeline": timeline, "events": events, "result": resultValue, "response": response, "result_summary": map[string]any{"input_tokens": result.InputTokens, "output_tokens": result.OutputTokens, "artifact_count": len(artifacts), "text_bytes": len(result.Text)}, "artifacts": artifacts, "attempts": attemptTrace})
+}
+
+func (s *Server) adminRequestDetails(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id < 1 {
+		fail(w, r, 400, "invalid_request", "request id must be a positive integer", nil)
+		return
+	}
+	var appID, appName, engine, accountID, accountName, model, taskID *string
+	var profile, kind, status string
+	var started time.Time
+	var duration int64
+	var errorData, requestBody, responseBody []byte
+	var inputTokens, outputTokens *int64
+	err = s.Store.DB.QueryRow(r.Context(), `SELECT q.application_id,a.name,q.profile,q.kind,q.engine,q.account_id,c.name,q.model,q.task_id,q.started_at,q.duration_ms,q.status,q.error,q.input_tokens,q.output_tokens,q.request_body,q.response_body FROM requests q LEFT JOIN applications a ON a.id=q.application_id LEFT JOIN accounts c ON c.id=q.account_id WHERE q.id=$1`, id).Scan(&appID, &appName, &profile, &kind, &engine, &accountID, &accountName, &model, &taskID, &started, &duration, &status, &errorData, &inputTokens, &outputTokens, &requestBody, &responseBody)
+	if err == store.ErrNotFound {
+		fail(w, r, 404, "not_found", "request not found", nil)
+		return
+	}
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	out := map[string]any{"id": id, "application": map[string]any{"id": appID, "name": appName}, "profile": profile, "kind": kind, "engine": engine, "account": map[string]any{"id": accountID, "name": accountName}, "model": model, "task_id": taskID, "started_at": started, "duration_ms": duration, "status": status, "error": redactEvent(errorData), "usage": map[string]any{"input_tokens": inputTokens, "output_tokens": outputTokens}}
+	if gatewayBodiesEnabled() {
+		var request, response any
+		if len(requestBody) > 0 {
+			_ = json.Unmarshal(requestBody, &request)
+			request = redactValue(request)
+		}
+		if len(responseBody) > 0 {
+			_ = json.Unmarshal(responseBody, &response)
+			response = redactValue(response)
+		}
+		out["request_body"] = request
+		out["response_body"] = response
+	}
+	writeJSON(w, 200, out)
+}
+
+func valueOrEmpty(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+func truncateTraceText(s string, limit int) (string, bool) {
+	if len(s) <= limit {
+		return s, false
+	}
+	end := limit
+	for end > 0 && (s[end]&0xc0) == 0x80 {
+		end--
+	}
+	return s[:end], true
+}
+func artifactDownloads(taskID string, artifacts []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(artifacts))
+	for _, a := range artifacts {
+		c := map[string]any{}
+		for k, v := range a {
+			c[k] = v
+		}
+		if id, ok := a["id"].(string); ok && id != "" {
+			c["download_path"] = "/admin/v1/tasks/" + taskID + "/files/" + id
+		}
+		out = append(out, c)
+	}
+	return out
+}
+func buildAdminTimeline(events []store.AdminTaskEvent, submitted time.Time) []map[string]any {
+	out := []map[string]any{}
+	attempt := 0
+	for i := 0; i < len(events); i++ {
+		e := events[i]
+		var data any
+		_ = json.Unmarshal(e.Data, &data)
+		if e.Type == "attempt_started" {
+			attempt++
+		}
+		item := map[string]any{"timestamp": e.CreatedAt, "type": e.Type, "attempt": attempt, "data": data, "offset_ms": e.CreatedAt.Sub(submitted).Milliseconds()}
+		if e.Type == "delta" {
+			txt := traceEventText(data)
+			count := 1
+			end := e.CreatedAt
+			j := i + 1
+			for j < len(events) && events[j].Type == "delta" {
+				var next any
+				_ = json.Unmarshal(events[j].Data, &next)
+				txt += traceEventText(next)
+				count++
+				end = events[j].CreatedAt
+				j++
+			}
+			item["data"] = map[string]any{"text": txt, "count": count, "started_at": e.CreatedAt, "ended_at": end}
+			i = j - 1
+		}
+		out = append(out, item)
+	}
+	return out
+}
+func traceEventText(v any) string {
+	if m, ok := v.(map[string]any); ok {
+		for _, key := range []string{"text", "content", "delta"} {
+			if s, ok := m[key].(string); ok {
+				return s
+			}
+		}
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+
+func buildAdminAttempts(events []store.AdminTaskEvent, raw []json.RawMessage, accountNames map[string]string) []map[string]any {
+	out := []map[string]any{}
+	current := -1
+	for _, event := range events {
+		var d map[string]any
+		_ = json.Unmarshal(event.Data, &d)
+		if event.Type == "attempt_started" {
+			current++
+			attempt := map[string]any{"attempt": current + 1, "engine": d["engine"], "model": d["model"], "effort": d["effort"], "speed": d["speed"], "account_id": d["account_id"], "account": d["account_name"], "started_at": event.CreatedAt, "status": "running"}
+			out = append(out, attempt)
+			continue
+		}
+		if current < 0 || current >= len(out) {
+			continue
+		}
+		a := out[current]
+		for _, key := range []string{"exit_code", "input_tokens", "output_tokens", "tokens", "effort", "speed"} {
+			if value, ok := d[key]; ok {
+				a[key] = value
+			}
+		}
+		if event.Type == "attempt_failed" {
+			a["status"] = "failed"
+			a["error"] = redactValue(d["error"])
+			a["ended_at"] = event.CreatedAt
+		}
+		if event.Type == "result" {
+			a["status"] = "succeeded"
+			a["ended_at"] = event.CreatedAt
+			if v, ok := d["input_tokens"]; ok {
+				a["input_tokens"] = v
+			}
+			if v, ok := d["output_tokens"]; ok {
+				a["output_tokens"] = v
+			}
+		}
+		if event.Type == "failed" || event.Type == "timed_out" || event.Type == "cancelled" {
+			a["status"] = event.Type
+			a["error"] = redactValue(d["message"])
+			a["ended_at"] = event.CreatedAt
+		}
+	}
+	for _, a := range out {
+		if start, ok := a["started_at"].(time.Time); ok {
+			if end, ok := a["ended_at"].(time.Time); ok {
+				a["duration_ms"] = end.Sub(start).Milliseconds()
+			}
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	for _, item := range raw {
+		var a map[string]any
+		if json.Unmarshal(item, &a) == nil {
+			if accountID, ok := a["account_id"].(string); ok && accountNames[accountID] != "" {
+				a["account"] = accountNames[accountID]
+			}
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func (s *Server) adminCancelTask(w http.ResponseWriter, r *http.Request) {
@@ -385,7 +632,7 @@ func redactValue(v any) any {
 		out := make(map[string]any, len(value))
 		for key, item := range value {
 			lower := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "-", "_"), " ", "_"))
-			if strings.Contains(lower, "token") || strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "authorization") || strings.Contains(lower, "api_key") || strings.Contains(lower, "apikey") || strings.Contains(lower, "credential") || strings.Contains(lower, "user_code") || strings.Contains(lower, "verification_url") {
+			if (strings.Contains(lower, "token") && !isUsageTokenCount(lower, item)) || strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "authorization") || strings.Contains(lower, "api_key") || strings.Contains(lower, "apikey") || strings.Contains(lower, "credential") || strings.Contains(lower, "user_code") || strings.Contains(lower, "verification_url") {
 				out[key] = "[REDACTED]"
 			} else {
 				out[key] = redactValue(item)
@@ -404,6 +651,17 @@ func redactValue(v any) any {
 	default:
 		return v
 	}
+}
+
+func isUsageTokenCount(key string, value any) bool {
+	switch key {
+	case "input_tokens", "output_tokens", "total_tokens", "prompt_tokens", "completion_tokens":
+		switch value.(type) {
+		case float64, int, int64, json.Number:
+			return true
+		}
+	}
+	return false
 }
 
 func strconvAtoi(v string) (int, error) { return strconv.Atoi(v) }

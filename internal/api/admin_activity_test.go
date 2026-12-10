@@ -2,12 +2,128 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 )
+
+func TestAdminTaskTraceIncludesRequestTimelineResponse(t *testing.T) {
+	ts, token := testServer(t)
+	ctx := context.Background()
+	app, account, id := "app-"+randomID(), "account-"+randomID(), "task-"+randomID()
+	for _, stmt := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO applications(id,name) VALUES($1,'Trace App')`, []any{app}},
+		{`INSERT INTO accounts(id,name,engine,auth_method,state_volume) VALUES($1,'My Codex','codex','subscription',$1)`, []any{account}},
+		{`INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,client_request_id,result,created_at,started_at,finished_at) VALUES($1,$2,'assistant','session-1','succeeded',$3,'{"type":"object"}','idem-1','client-req-1',$4,now()-interval '2 seconds',now()-interval '1 second',now())`, []any{id, app, `{"instructions":"Explain this","files":[{"name":"notes.txt","text":"hello"}],"file_ids":[]}`, `{"text":"Answer **done**","structured":{"ok":true},"input_tokens":4,"output_tokens":9}`}},
+		{`INSERT INTO task_events(task_id,type,data,created_at) VALUES($1,'attempt_started',$2,now()-interval '1 second'),($1,'delta','{"text":"Answer "}',now()-interval '500 milliseconds'),($1,'delta','{"text":"done"}',now()-interval '400 milliseconds'),($1,'result','{"text":"Answer done","input_tokens":4,"output_tokens":9}',now())`, []any{id, `{"account_id":"` + account + `","engine":"codex","model":"gpt-6.2-sol"}`}},
+		{`INSERT INTO requests(application_id,profile,kind,task_id,started_at,status,attempts) VALUES($1,'assistant','task',$2,now()-interval '1 second','succeeded',$3)`, []any{app, id, json.RawMessage(`[ {"account_id":"` + account + `","engine":"codex","model":"gpt-6.2-sol","status":"succeeded"} ]`)}},
+	} {
+		if _, err := apiTestStore.DB.Exec(ctx, stmt.q, stmt.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out := requestJSON(t, http.MethodGet, ts.URL+"/admin/v1/tasks/"+id, token, nil)
+	if code != 200 {
+		t.Fatalf("status=%d body=%v", code, out)
+	}
+	req := out["request"].(map[string]any)
+	appInfo := req["application"].(map[string]any)
+	if appInfo["name"] != "Trace App" || req["instructions"] != "Explain this" || req["client_request_id"] != "client-req-1" || req["idempotency_key"] != "idem-1" {
+		t.Fatalf("request trace=%v", req)
+	}
+	if req["inline_files"].([]any)[0].(map[string]any)["text"] != "hello" {
+		t.Fatalf("inline file missing: %v", req["inline_files"])
+	}
+	timeline := out["timeline"].([]any)
+	if len(timeline) != 3 {
+		t.Fatalf("timeline=%v", timeline)
+	}
+	start := timeline[0].(map[string]any)
+	data := start["data"].(map[string]any)
+	if data["account_name"] != "My Codex" || start["type"] != "attempt_started" {
+		t.Fatalf("start event=%v", start)
+	}
+	delta := timeline[1].(map[string]any)
+	deltaData := delta["data"].(map[string]any)
+	if deltaData["text"] != "Answer done" || deltaData["count"].(float64) != 2 {
+		t.Fatalf("merged delta=%v", delta)
+	}
+	response := out["response"].(map[string]any)
+	if response["text"] != "Answer **done**" || response["structured"].(map[string]any)["ok"] != true {
+		t.Fatalf("response=%v", response)
+	}
+	attempt := out["attempts"].([]any)[0].(map[string]any)
+	if attempt["account"] != "My Codex" || attempt["model"] != "gpt-6.2-sol" || attempt["status"] != "succeeded" {
+		t.Fatalf("attempt trace=%v", attempt)
+	}
+}
+
+func TestAdminTaskTraceTruncatesLargeFiles(t *testing.T) {
+	ts, token := testServer(t)
+	ctx := context.Background()
+	app, id := "app-"+randomID(), "task-"+randomID()
+	if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO applications(id,name) VALUES($1,$1)`, app); err != nil {
+		t.Fatal(err)
+	}
+	large := strings.Repeat("x", (64<<10)+123)
+	input, _ := json.Marshal(map[string]any{"instructions": "inspect", "files": []any{map[string]any{"name": "large.txt", "text": large}}})
+	if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO tasks(id,application_id,profile,status,input) VALUES($1,$2,'p','queued',$3)`, id, app, input); err != nil {
+		t.Fatal(err)
+	}
+	code, out := requestJSON(t, http.MethodGet, ts.URL+"/admin/v1/tasks/"+id, token, nil)
+	if code != 200 {
+		t.Fatalf("status=%d body=%v", code, out)
+	}
+	file := out["request"].(map[string]any)["inline_files"].([]any)[0].(map[string]any)
+	if file["size"].(float64) != float64(len(large)) || file["truncated"] != true || len(file["text"].(string)) != 64<<10 {
+		t.Fatalf("file trace size=%d truncated=%v text=%d", int(file["size"].(float64)), file["truncated"], len(file["text"].(string)))
+	}
+}
+
+func TestAdminTaskTraceScopedToAdmin(t *testing.T) {
+	ts, _ := testServer(t)
+	code, _ := requestJSON(t, http.MethodGet, ts.URL+"/admin/v1/tasks/task-does-not-matter", "gwk_0123456789", nil)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("application key status=%d, want 401", code)
+	}
+}
+
+func TestAdminRequestDetailsBodyCaptureHonorsSetting(t *testing.T) {
+	ts, token := testServer(t)
+	ctx := context.Background()
+	app := "app-" + randomID()
+	if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO applications(id,name) VALUES($1,'Body App')`, app); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err := apiTestStore.DB.QueryRow(ctx, `INSERT INTO requests(application_id,profile,kind,started_at,status,request_body,response_body) VALUES($1,'p','chat',now(),'succeeded','{"messages":[{"role":"user","content":"hello"}]}','{"text":"world"}') RETURNING id`, app).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GW_TRACE_BODIES", "false")
+	code, out := requestJSON(t, http.MethodGet, ts.URL+"/admin/v1/requests/"+strconv.FormatInt(id, 10), token, nil)
+	if code != 200 {
+		t.Fatalf("status=%d body=%v", code, out)
+	}
+	if _, ok := out["request_body"]; ok {
+		t.Fatalf("body returned while capture disabled: %v", out)
+	}
+	t.Setenv("GW_TRACE_BODIES", "true")
+	code, out = requestJSON(t, http.MethodGet, ts.URL+"/admin/v1/requests/"+strconv.FormatInt(id, 10), token, nil)
+	if code != 200 {
+		t.Fatalf("status=%d body=%v", code, out)
+	}
+	if out["request_body"].(map[string]any)["messages"].([]any)[0].(map[string]any)["content"] != "hello" || out["response_body"].(map[string]any)["text"] != "world" {
+		t.Fatalf("captured bodies=%v", out)
+	}
+}
 
 func TestAdminTasksFilterAndPaging(t *testing.T) {
 	ts, token := testServer(t)

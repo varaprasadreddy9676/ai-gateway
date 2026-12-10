@@ -69,6 +69,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		taskFailure(w, r, err)
 		return
 	}
+	s.saveTaskClientRequestID(r, taskID)
 	if in.Stream {
 		s.streamChat(w, r, taskID, in.Model)
 		return
@@ -113,13 +114,15 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 				return
 			}
 			id, created := completionID(), time.Now().Unix()
+			var streamed strings.Builder
 			result, sent, err := s.ModelGW.ChatStream(r.Context(), candidate.AccountID, candidate.Model, messages, in.MaxTokens, func(part string) error {
+				streamed.WriteString(part)
 				return writeStreamChunk(w, flusher, chatResponse{ID: id, Object: "chat.completion.chunk", Created: created, Model: in.Model, Choices: []chatChoice{{Index: 0, Delta: &chatDelta{Content: part}}}})
 			})
 			if err != nil {
 				if retryableModelError(err) {
 					_ = router.RecordFailure(r.Context(), s.Store.DB, candidate.AccountID, retryAfter(err))
-					s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, result.Usage)
+					s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, result.Usage, map[string]any{"messages": messages}, streamed.String())
 					if !sent && r.Context().Err() == nil {
 						next, _, routeErr := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, tried)
 						if routeErr == nil {
@@ -128,7 +131,7 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 						}
 					}
 				} else {
-					s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, result.Usage)
+					s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, result.Usage, map[string]any{"messages": messages}, streamed.String())
 				}
 				if sent {
 					streamError(w, flusher, r, err)
@@ -144,26 +147,26 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 			_ = writeStreamChunk(w, flusher, chatResponse{ID: id, Object: "chat.completion.chunk", Created: created, Model: in.Model, Choices: []chatChoice{{Index: 0, Delta: &chatDelta{}, FinishReason: stringPtr("stop")}}})
 			_, _ = fmt.Fprintf(w, "data: [DONE]\n\n")
 			flusher.Flush()
-			s.recordModelUsage(r, in.Model, candidate, attemptStarted, "succeeded", nil, result.Usage)
+			s.recordModelUsage(r, in.Model, candidate, attemptStarted, "succeeded", nil, result.Usage, map[string]any{"messages": messages}, streamed.String())
 			return
 		}
 		result, err := s.ModelGW.Chat(r.Context(), candidate.AccountID, candidate.Model, messages, in.MaxTokens)
 		if err != nil {
 			if retryableModelError(err) && r.Context().Err() == nil {
 				_ = router.RecordFailure(r.Context(), s.Store.DB, candidate.AccountID, retryAfter(err))
-				s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, modelgw.Usage{})
+				s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, modelgw.Usage{}, map[string]any{"messages": messages}, "")
 				next, _, routeErr := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, tried)
 				if routeErr == nil {
 					candidate = next
 					continue
 				}
 			} else {
-				s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, modelgw.Usage{})
+				s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, modelgw.Usage{}, map[string]any{"messages": messages}, "")
 			}
 			modelFailure(w, r, err)
 			return
 		}
-		s.recordModelUsage(r, in.Model, candidate, attemptStarted, "succeeded", nil, result.Usage)
+		s.recordModelUsage(r, in.Model, candidate, attemptStarted, "succeeded", nil, result.Usage, map[string]any{"messages": messages}, result.Content)
 		u := reportedModelUsage(result.Usage)
 		writeJSON(w, 200, chatResponse{ID: result.ID, Object: "chat.completion", Created: time.Now().Unix(), Model: in.Model, Choices: []chatChoice{{Index: 0, Message: &chatMessage{Role: "assistant", Content: result.Content}, FinishReason: stringPtr("stop")}}, Usage: u})
 		return
@@ -180,6 +183,7 @@ func (s *Server) agentFallback(w http.ResponseWriter, r *http.Request, in chatRe
 		taskFailure(w, r, err)
 		return
 	}
+	s.saveTaskClientRequestID(r, taskID)
 	if in.Stream {
 		s.streamChat(w, r, taskID, in.Model)
 		return
@@ -274,12 +278,19 @@ func reportedModelUsage(u modelgw.Usage) *chatUsage {
 	out.TotalTokens = out.PromptTokens + out.CompletionTokens
 	return out
 }
-func (s *Server) recordModelUsage(r *http.Request, profile string, c router.Candidate, started time.Time, status string, runErr error, u modelgw.Usage) {
+func (s *Server) recordModelUsage(r *http.Request, profile string, c router.Candidate, started time.Time, status string, runErr error, u modelgw.Usage, requestContent any, responseText string) {
 	var errorJSON any
 	if runErr != nil {
 		errorJSON = mustJSON(map[string]string{"message": runErr.Error()})
 	}
-	_, _ = s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,input_tokens,output_tokens,cost_usd) VALUES($1,$2,'chat',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, appID(r), profile, c.Engine, c.AccountID, c.Model, started, time.Since(started).Milliseconds(), status, errorJSON, u.InputTokens, u.OutputTokens, u.CostUSD)
+	var requestBody, responseBody any
+	if gatewayBodiesEnabled() && requestContent != nil {
+		requestBody = mustJSON(requestContent)
+		if responseText != "" || status == "succeeded" {
+			responseBody = mustJSON(map[string]string{"text": responseText})
+		}
+	}
+	_, _ = s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,input_tokens,output_tokens,cost_usd,request_body,response_body) VALUES($1,$2,'chat',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, appID(r), profile, c.Engine, c.AccountID, c.Model, started, time.Since(started).Milliseconds(), status, errorJSON, u.InputTokens, u.OutputTokens, u.CostUSD, requestBody, responseBody)
 }
 
 func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, taskID, model string) {

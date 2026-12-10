@@ -280,8 +280,10 @@ Local `ollama` and `openai_compatible` accounts require `config.base_url` (valid
 |---|---|---|---|
 | `GET` | `/admin/v1/usage` | Aggregated counts (`application`, `account`, `engine`, `from`, `to`) | `200 OK` |
 | `GET` | `/admin/v1/requests` | Paginated request log (`application`, `account`, `engine`, `from`, `to`, `limit`, `offset`) | `200 OK` |
+| `GET` | `/admin/v1/requests/{id}` | Request metadata and, when `GW_TRACE_BODIES` is enabled, captured request messages and response text | `200 OK` |
 | `GET` | `/admin/v1/tasks` | Paginated task list (`status`, `application`, `account`, `profile`, `from`, `to`, `limit`, `offset`) | `200 OK` |
-| `GET` | `/admin/v1/tasks/{id}` | Task details, paginated redacted `events`, `result_summary`, `artifacts`, `attempts` | `200 OK` |
+| `GET` | `/admin/v1/tasks/{id}` | Complete request, chronological timeline, attempt details, final response, artifacts, and redacted events | `200 OK` |
+| `GET` | `/admin/v1/tasks/{id}/files/{fileID}` | View or download an input file or artifact for this task using administrator access | `200 OK` |
 | `POST` | `/admin/v1/tasks/{id}/cancel` | Cancel a `queued` or `running` task (`{"task": ...}`) | `200 OK` |
 | `GET` | `/admin/v1/activity/series` | Bucketed request/token series (`bucket=hour\|day`, `from`, `to`, `limit`, `offset`) | `200 OK` |
 | `GET` | `/admin/v1/overview` | Summary metrics, worker/Bifrost status, and paginated `issues` (`from`, `to`, `limit`, `offset`) | `200 OK` |

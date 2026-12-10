@@ -61,12 +61,12 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		if callErr == nil {
 			inputTokens := out.Usage.PromptTokens
 			u := modelgw.Usage{InputTokens: &inputTokens, CostUSD: out.Usage.Cost}
-			s.recordModelUsage(r, in.Model, candidate, attemptStarted, "succeeded", nil, u)
+			s.recordModelUsage(r, in.Model, candidate, attemptStarted, "succeeded", nil, u, nil, "")
 			writeJSON(w, 200, out)
 			return
 		}
 		if !retryableModelError(callErr) {
-			s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", callErr, modelgw.Usage{})
+			s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", callErr, modelgw.Usage{}, nil, "")
 			modelFailure(w, r, callErr)
 			return
 		}
@@ -74,7 +74,7 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		failedCandidate := candidate
 		next, _, err := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, tried)
 		if err != nil {
-			s.recordModelUsage(r, in.Model, failedCandidate, attemptStarted, "failed", callErr, modelgw.Usage{})
+			s.recordModelUsage(r, in.Model, failedCandidate, attemptStarted, "failed", callErr, modelgw.Usage{}, nil, "")
 			modelFailure(w, r, callErr)
 			return
 		}

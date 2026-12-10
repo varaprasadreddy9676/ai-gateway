@@ -82,8 +82,10 @@ func (s *Server) Handler() http.Handler {
 		r.Delete("/profiles/{id}", s.deleteProfile)
 		r.Get("/usage", s.usage)
 		r.Get("/requests", s.listRequests)
+		r.Get("/requests/{id}", s.adminRequestDetails)
 		r.Get("/tasks", s.adminTasks)
 		r.Get("/tasks/{id}", s.adminTaskDetails)
+		r.Get("/tasks/{id}/files/{fileID}", s.adminTaskFileContent)
 		r.Post("/tasks/{id}/cancel", s.adminCancelTask)
 		r.Get("/activity/series", s.activitySeries)
 		r.Get("/overview", s.overview)
@@ -184,6 +186,28 @@ func (s *Server) appAuth(next http.Handler) http.Handler {
 	})
 }
 func appID(r *http.Request) string { v, _ := r.Context().Value(appContextKey{}).(string); return v }
+func clientRequestID(r *http.Request) string {
+	id := strings.TrimSpace(r.Header.Get("X-Client-Request-ID"))
+	if id == "" {
+		id = strings.TrimSpace(r.Header.Get("X-Request-ID"))
+	}
+	if len(id) > 255 {
+		id = id[:255]
+	}
+	return id
+}
+func gatewayBodiesEnabled() bool {
+	if value, ok := os.LookupEnv("GW_TRACE_BODIES"); ok {
+		return strings.EqualFold(strings.TrimSpace(value), "1") || strings.EqualFold(strings.TrimSpace(value), "true") || strings.EqualFold(strings.TrimSpace(value), "yes") || strings.EqualFold(strings.TrimSpace(value), "on")
+	}
+	env := strings.ToLower(strings.TrimSpace(os.Getenv("GW_ENV")))
+	return env != "production" && env != "prod"
+}
+func (s *Server) saveTaskClientRequestID(r *http.Request, taskID string) {
+	if id := clientRequestID(r); id != "" && s.Store != nil && s.Store.DB != nil {
+		_, _ = s.Store.DB.Exec(r.Context(), `UPDATE tasks SET client_request_id=$2 WHERE id=$1 AND application_id=$3`, taskID, id, appID(r))
+	}
+}
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 	d := json.NewDecoder(r.Body)

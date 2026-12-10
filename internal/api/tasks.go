@@ -42,6 +42,7 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	}
 	total := 0
 	fileNames := map[string]bool{}
+	uploadedFileSnapshot := []map[string]any{}
 	for _, f := range in.Input.Files {
 		total += len(f.Text)
 		if f.Name == "" {
@@ -82,6 +83,7 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			fileNames[name] = true
+			uploadedFileSnapshot = append(uploadedFileSnapshot, map[string]any{"id": m.ID, "name": name, "size": m.Size})
 			if !seenIDs[fileID] {
 				seenIDs[fileID] = true
 				uploadedTotal += m.Size
@@ -156,7 +158,9 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	if fileIDs == nil {
 		fileIDs = []string{}
 	}
-	inserted, e := tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash,file_ids) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8,$9) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(in.Input), nullableJSON(in.OutputSchema), idem, hash[:], fileIDs)
+	clientRequestID := clientRequestID(r)
+	storedInput := map[string]any{"instructions": in.Input.Instructions, "files": in.Input.Files, "file_ids": fileIDs, "uploaded_files": uploadedFileSnapshot}
+	inserted, e := tx.Exec(r.Context(), `INSERT INTO tasks(id,application_id,profile,session_id,status,input,output_schema,idempotency_key,body_hash,file_ids,client_request_id) VALUES($1,$2,$3,NULLIF($4,''),'queued',$5,$6,NULLIF($7,''),$8,$9,NULLIF($10,'')) ON CONFLICT(application_id,idempotency_key) DO NOTHING`, id, app, in.Profile, in.SessionID, mustJSON(storedInput), nullableJSON(in.OutputSchema), idem, hash[:], fileIDs, clientRequestID)
 	if e != nil {
 		fail(w, r, 500, "internal", "task could not be created", nil)
 		return
