@@ -30,6 +30,11 @@ func Handler() http.Handler {
 		if _, err := fs.Stat(static, name); err != nil {
 			name = "index.html"
 		}
+		if name == "index.html" {
+			// Serve the page directly: http.FileServer redirects /index.html to ./, which loops.
+			http.ServeFileFS(w, r, static, name)
+			return
+		}
 		r.URL.Path = "/" + name
 		files.ServeHTTP(w, r)
 	})
