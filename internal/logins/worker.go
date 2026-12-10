@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"regexp"
 	"strconv"
@@ -90,11 +91,13 @@ func (w *Worker) runHealthSchedule(ctx context.Context, interval time.Duration) 
 }
 
 func (w *Worker) runModelSchedule(ctx context.Context, interval time.Duration) {
-	runSchedule(ctx, interval, func() {
+	refresh := func() {
 		if err := w.refreshAllModels(ctx); err != nil {
 			fmt.Fprintf(os.Stderr, "scheduled account model refresh: %v\n", err)
 		}
-	})
+	}
+	refresh() // at start too, so new installs and upgraded gateways get catalogs without waiting a day
+	runSchedule(ctx, interval, refresh)
 }
 
 func runSchedule(ctx context.Context, interval time.Duration, fn func()) {
@@ -432,6 +435,7 @@ func (w *Worker) processJobs(ctx context.Context) error {
 		if e != nil {
 			status = "failed"
 			detail = "health check failed"
+			log.Printf("account %s %s job failed: %v", j.id, j.kind, Redact(e.Error()))
 		}
 		_, _ = w.Service.Store.DB.Exec(ctx, `UPDATE account_jobs SET status=$2,updated_at=now() WHERE account_id=$1`, j.id, status)
 		if e != nil && j.kind != "models" {
@@ -533,7 +537,7 @@ func (w *Worker) refreshAccountModels(ctx context.Context, id string) (retErr er
 		return err
 	}
 	defer w.Docker.VolumeRemove(context.Background(), clone.Name, true)
-	copy, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: []string{"sh", "-c", "mkdir -p /copy && cp -a /source/. /copy/ && chown -R 1000:1000 /copy"}, User: "0:0"}, &container.HostConfig{CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN", "DAC_READ_SEARCH"}, NetworkMode: "none", LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: "/source", ReadOnly: true}, {Type: mount.TypeVolume, Source: clone.Name, Target: "/copy"}}}, nil, nil, "")
+	copy, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: []string{"sh", "-c", catalogCopyScript(engine)}, User: "0:0"}, &container.HostConfig{CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN", "DAC_READ_SEARCH"}, SecurityOpt: []string{"no-new-privileges:true"}, ReadonlyRootfs: true, NetworkMode: "none", LogConfig: container.LogConfig{Type: "none"}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: "/source", ReadOnly: true}, {Type: mount.TypeVolume, Source: clone.Name, Target: "/copy"}}}, nil, nil, "")
 	if err != nil {
 		return err
 	}
@@ -858,4 +862,14 @@ func (w *Worker) processRefresh(ctx context.Context) error {
 func (s *Service) QueueEngineRefresh(ctx context.Context) error {
 	_, err := s.Store.DB.Exec(ctx, `UPDATE engine_refresh SET requested=true WHERE id=1`)
 	return err
+}
+
+// catalogCopyScript copies only the sign-in files the catalog command needs (regular files, never
+// links) into the throwaway volume and hands them to the agent user.
+func catalogCopyScript(engine string) string {
+	files := "auth.json"
+	if engine == "agy" {
+		files = ".gemini/antigravity-cli/settings.json .local/share/keyrings"
+	}
+	return fmt.Sprintf(`for f in %s; do find "/source/$f" -type f 2>/dev/null | while read -r p; do d="/copy/${p#/source/}"; mkdir -p "$(dirname "$d")"; cp -P "$p" "$d"; done; done; chown -R 1000:1000 /copy`, files)
 }
