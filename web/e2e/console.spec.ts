@@ -13,6 +13,8 @@ const usage = {requests:12,failures:1,input_tokens:340,output_tokens:912,duratio
 const adminTask = {id:'task-admin-1',application:'Console demo',application_id:'app-demo',profile:'chat-fast',engine:'codex',account:'Personal Codex',account_id:'acct-codex',status:'running',attempt:1,created_at:'2026-12-10T09:00:00Z',started_at:'2026-12-10T09:00:01Z',duration_ms:4000}
 const adminTaskDetails = {task:adminTask,events:[{id:1,type:'attempt_started',created_at:'2026-12-10T09:00:01Z',data:{route:'primary'}}],events_limit:100,events_offset:0,result_summary:null,artifacts:[],attempts:[{status:'running',engine:'codex',account_id:'acct-codex'}]}
 
+test.beforeEach(async ({page})=>{ page.on('dialog',dialog=>{ void dialog.dismiss(); throw new Error(`Unexpected native dialog: ${dialog.type()}`) }) })
+
 async function mockApi(page:Page) {
   let loginPoll=0
   const rows=[...accountRows]
@@ -45,14 +47,14 @@ async function mockApi(page:Page) {
   await page.route('**/admin/v1/system',route=>route.fulfill({status:404,json:{error:{type:'not_found',message:'route not found',request_id:'e2e-404'}}}))
   await page.route('**/v1/chat/completions',route=>route.fulfill({status:200,contentType:'text/event-stream',body:'data: {"id":"chatcmpl-test","choices":[{"delta":{"content":"Hello from the mocked stream."}}]}\n\ndata: {"id":"chatcmpl-test","choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'}))
   await page.route('**/v1/tasks',route=>route.fulfill({status:202,json:{id:'task-1',status:'queued',profile:'chat-fast'}}))
-  await page.route('**/v1/tasks/task-1/events',route=>route.fulfill({status:200,contentType:'text/event-stream',body:'event: queued\ndata: {}\n\nevent: succeeded\ndata: {"text":"done"}\n\n'}))
-  await page.route('**/v1/tasks/task-1',route=>route.fulfill({json:{id:'task-1',status:'succeeded',result:{text:'done'}}}))
+  await page.route('**/v1/tasks/task-1/events',route=>route.fulfill({status:200,contentType:'text/event-stream',body:'event: attempt_started\ndata: {"engine":"codex","model":"gpt-5-codex","account_id":"acct-codex"}\n\nevent: usage\ndata: {"input_tokens":4,"output_tokens":61}\n\nevent: succeeded\ndata: {"text":"done"}\n\n'}))
+  await page.route('**/v1/tasks/task-1',route=>route.fulfill({json:{id:'task-1',status:'succeeded',duration_ms:850,result:{text:'done',usage:{input_tokens:4,output_tokens:61}}}}))
   return rows
 }
 async function open(page:Page,route='/console/') { await mockApi(page); await page.goto(route); await expect(page.getByRole('heading',{level:1}).first()).toBeVisible() }
 
 test('Accounts connect follows the official device-code flow',async({page})=>{
-  const rows=await mockApi(page); await page.goto('/console/accounts'); await page.getByRole('button',{name:'Connect account'}).click(); await page.getByLabel('Account name').fill('Work Codex'); await page.getByRole('button',{name:'Continue to sign-in'}).click(); await expect(page.getByRole('heading',{name:'Authenticate account'})).toBeVisible(); await expect(page.getByText('ABCD-EFGH')).toBeVisible(); await expect(page.getByRole('heading',{name:'Connection ready'})).toBeVisible({timeout:5000}); await page.getByRole('button',{name:'Test and finish'}).click(); await expect(page.getByText('Work Codex')).toBeVisible(); expect(rows.some(a=>a.name==='Work Codex')).toBeTruthy()
+  const rows=await mockApi(page); await page.goto('/console/accounts'); await page.getByRole('button',{name:'Connect account'}).click(); await page.getByLabel('Account name').fill('Work Codex'); await page.getByRole('button',{name:'Continue to sign-in'}).click(); await expect(page.getByRole('heading',{name:'Authenticate account'})).toBeVisible(); await expect(page.getByText('ABCD-EFGH')).toBeVisible(); await expect(page.getByRole('heading',{name:'Connection ready'})).toBeVisible({timeout:5000}); await page.getByRole('button',{name:'Test and finish'}).click(); await expect(page.getByRole('row').filter({hasText:'Work Codex'})).toBeVisible(); expect(rows.some(a=>a.name==='Work Codex')).toBeTruthy()
 })
 
 test('Profile editing keeps ordered targets and saves the change',async({page})=>{
@@ -63,6 +65,11 @@ test('Profile editing keeps ordered targets and saves the change',async({page})=
 
 test('Playground streams chat output with the selected profile',async({page})=>{
   await open(page,'/console/playground'); await page.getByLabel('Application identity').click(); await page.getByRole('option',{name:'Console demo'}).click(); await page.getByLabel('Application key').fill('gwk_test_key'); await page.getByLabel('Prompt').fill('Say hello'); await expect(page.getByRole('button',{name:'Run request'})).toBeEnabled(); await page.getByRole('button',{name:'Run request'}).click(); await expect(page.getByText('Hello from the mocked stream.')).toBeVisible()
+})
+
+
+test('Playground inspector reports task engine, account, tokens, and timing',async({page})=>{
+ await open(page,'/console/playground'); await page.getByLabel('Application identity').click(); await page.getByRole('option',{name:'Console demo'}).click(); await page.getByLabel('Application key').fill('gwk_test_key'); await page.getByRole('button',{name:'Agent task'}).click(); await page.getByLabel('Prompt').fill('Inspect this task'); await page.getByRole('button',{name:'Submit task'}).click(); await expect(page.getByText('Attempt started · Codex · gpt-5-codex · Personal Codex')).toBeVisible(); await expect(page.getByText('Usage · 4 in / 61 out')).toBeVisible(); await expect(page.locator('.inspector')).toContainText('Codex'); await expect(page.locator('.inspector')).toContainText('Personal Codex'); await expect(page.locator('.inspector')).toContainText('4'); await expect(page.locator('.inspector')).toContainText('61'); await expect(page.locator('.inspector')).toContainText('850 ms')
 })
 
 test('captures representative screens in light and dark themes',async({page})=>{

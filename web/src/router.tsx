@@ -1,10 +1,11 @@
-import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router'
+import { createRootRoute, createRoute, createRouter, lazyRouteComponent, redirect } from '@tanstack/react-router'
 import { ConsoleLayout } from './ui/Shell'
 
-const root = createRootRoute({ component: ConsoleLayout })
+const root = createRootRoute({ component: ConsoleLayout, notFoundComponent: () => <div className="page-wrap not-found"><h1>Page not found</h1><p>This console route does not exist.</p><a className="button primary" href="/console/">Back to Overview</a></div> })
 const screens = () => import('./ui/Console')
 const extended = () => import('./ui/ConsoleExtended')
 const index = createRoute({ getParentRoute: () => root, path: '/', component: lazyRouteComponent(extended, 'OverviewExtendedPage') })
+const legacyOverview = createRoute({ getParentRoute: () => root, path: '/overview', beforeLoad: () => { throw redirect({ to: '/' }) } })
 const accounts = createRoute({ getParentRoute: () => root, path: '/accounts', component: lazyRouteComponent(screens, 'AccountsPage') })
 const accountDetail = createRoute({ getParentRoute: () => root, path: '/accounts/$accountId', component: lazyRouteComponent(extended, 'AccountDetailPage') })
 const profiles = createRoute({ getParentRoute: () => root, path: '/profiles', component: lazyRouteComponent(screens, 'ProfilesPage') })
@@ -16,5 +17,5 @@ const activity = createRoute({ getParentRoute: () => root, path: '/activity', co
 const settings = createRoute({ getParentRoute: () => root, path: '/settings', component: lazyRouteComponent(extended, 'SettingsExtendedPage') })
 const setup = createRoute({ getParentRoute: () => root, path: '/setup', component: lazyRouteComponent(extended, 'SetupWizardPage') })
 const showcase = createRoute({ getParentRoute: () => root, path: '/showcase', component: lazyRouteComponent(screens, 'ShowcasePage') })
-export const router = createRouter({ routeTree: root.addChildren([index, accounts, accountDetail, profiles, applications, playground, activity, usage, services, settings, setup, showcase]), basepath: '/console' })
+export const router = createRouter({ routeTree: root.addChildren([index, legacyOverview, accounts, accountDetail, profiles, applications, playground, activity, usage, services, settings, setup, showcase]), basepath: '/console' })
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }
