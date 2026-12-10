@@ -1,0 +1,414 @@
+// Package files stores application inputs and task artifacts in a local
+// content-addressed directory. PostgreSQL is the source of ownership metadata.
+package files
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const DefaultFileLimit int64 = 25 << 20
+const DefaultTaskInputLimit int64 = 200 << 20
+const DefaultRetention = 7 * 24 * time.Hour
+
+var (
+	ErrNotFound          = errors.New("file not found")
+	ErrTooLarge          = errors.New("file exceeds configured size limit")
+	ErrTaskInputTooLarge = errors.New("task input files exceed configured size limit")
+)
+
+type Metadata struct {
+	ID            string    `json:"id"`
+	ApplicationID string    `json:"application_id,omitempty"`
+	TaskID        *string   `json:"task_id,omitempty"`
+	Kind          string    `json:"kind,omitempty"`
+	Name          string    `json:"name"`
+	Size          int64     `json:"size"`
+	SHA256        string    `json:"sha256,omitempty"`
+	ContentType   string    `json:"content_type,omitempty"`
+	CreatedAt     time.Time `json:"created_at,omitempty"`
+	ExpiresAt     time.Time `json:"expires_at,omitempty"`
+}
+
+type Config struct {
+	Dir               string
+	MaxFileBytes      int64
+	MaxTaskInputBytes int64
+	Retention         time.Duration
+}
+
+type Store struct {
+	db  *pgxpool.Pool
+	cfg Config
+}
+
+func New(db *pgxpool.Pool, cfg Config) (*Store, error) {
+	if db == nil {
+		return nil, errors.New("files: database is required")
+	}
+	if cfg.Dir == "" {
+		cfg.Dir = "/data/files"
+	}
+	if cfg.MaxFileBytes <= 0 {
+		cfg.MaxFileBytes = DefaultFileLimit
+	}
+	if cfg.MaxTaskInputBytes <= 0 {
+		cfg.MaxTaskInputBytes = DefaultTaskInputLimit
+	}
+	if cfg.Retention <= 0 {
+		cfg.Retention = DefaultRetention
+	}
+	if err := os.MkdirAll(cfg.Dir, 0700); err != nil {
+		return nil, err
+	}
+	return &Store{db: db, cfg: cfg}, nil
+}
+
+func (s *Store) MaxFileBytes() int64      { return s.cfg.MaxFileBytes }
+func (s *Store) MaxTaskInputBytes() int64 { return s.cfg.MaxTaskInputBytes }
+
+func (s *Store) Save(ctx context.Context, appID, taskID, kind, name, contentType string, src io.Reader) (Metadata, error) {
+	if kind != "input" && kind != "artifact" {
+		return Metadata{}, fmt.Errorf("invalid file kind")
+	}
+	if kind == "artifact" && taskID == "" {
+		return Metadata{}, fmt.Errorf("artifact task id is required")
+	}
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	name = SafeName(name)
+	if name == "" {
+		name = "file"
+	}
+	staging, err := os.CreateTemp(s.cfg.Dir, ".upload-*")
+	if err != nil {
+		return Metadata{}, err
+	}
+	stage := staging.Name()
+	defer os.Remove(stage)
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(staging, h), io.LimitReader(src, s.cfg.MaxFileBytes+1))
+	if err != nil {
+		staging.Close()
+		return Metadata{}, err
+	}
+	if n > s.cfg.MaxFileBytes {
+		staging.Close()
+		return Metadata{}, ErrTooLarge
+	}
+	if err = staging.Sync(); err != nil {
+		staging.Close()
+		return Metadata{}, err
+	}
+	if err = staging.Close(); err != nil {
+		return Metadata{}, err
+	}
+	digest := hex.EncodeToString(h.Sum(nil))
+	blob := s.blobPath(digest)
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Metadata{}, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, digest); err != nil {
+		return Metadata{}, err
+	}
+	if err = os.MkdirAll(filepath.Dir(blob), 0700); err != nil {
+		return Metadata{}, err
+	}
+	if _, err = os.Stat(blob); errors.Is(err, os.ErrNotExist) {
+		if err = os.Rename(stage, blob); err != nil {
+			// Another upload can install the same digest between Stat and Rename.
+			if _, statErr := os.Stat(blob); statErr != nil {
+				return Metadata{}, err
+			}
+		}
+	} else if err != nil {
+		return Metadata{}, err
+	}
+	id, err := newID()
+	if err != nil {
+		return Metadata{}, err
+	}
+	var task any
+	if taskID != "" {
+		task = taskID
+	}
+	var m Metadata
+	err = tx.QueryRow(ctx, `INSERT INTO files(id,application_id,task_id,kind,name,size,sha256,content_type,expires_at)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+$9::interval)
+		RETURNING id,application_id,task_id,kind,name,size,sha256,content_type,created_at,expires_at`,
+		id, appID, task, kind, name, n, digest, contentType, fmt.Sprintf("%f seconds", s.cfg.Retention.Seconds())).Scan(
+		&m.ID, &m.ApplicationID, &m.TaskID, &m.Kind, &m.Name, &m.Size, &m.SHA256, &m.ContentType, &m.CreatedAt, &m.ExpiresAt)
+	if err != nil {
+		return Metadata{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return Metadata{}, err
+	}
+	return m, nil
+}
+
+func (s *Store) Get(ctx context.Context, appID, id string) (Metadata, string, error) {
+	var m Metadata
+	err := s.db.QueryRow(ctx, `SELECT id,application_id,task_id,kind,name,size,sha256,content_type,created_at,expires_at FROM files WHERE id=$1 AND application_id=$2`, id, appID).Scan(
+		&m.ID, &m.ApplicationID, &m.TaskID, &m.Kind, &m.Name, &m.Size, &m.SHA256, &m.ContentType, &m.CreatedAt, &m.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Metadata{}, "", ErrNotFound
+	}
+	if err != nil {
+		return Metadata{}, "", err
+	}
+	return m, s.blobPath(m.SHA256), nil
+}
+
+func (s *Store) Delete(ctx context.Context, appID, id string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM files WHERE id=$1 AND application_id=$2`, id, appID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Resolve verifies that every id belongs to appID and returns the corresponding
+// local paths in request order. Duplicate ids are preserved in the result but
+// count only once toward the combined size limit.
+func (s *Store) Resolve(ctx context.Context, appID string, ids []string) ([]string, error) {
+	paths := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	var total int64
+	for _, id := range ids {
+		m, path, err := s.Get(ctx, appID, id)
+		if err != nil {
+			return nil, ErrNotFound
+		}
+		if m.Kind != "input" {
+			return nil, ErrNotFound
+		}
+		if !seen[id] {
+			seen[id] = true
+			total += m.Size
+			if total > s.cfg.MaxTaskInputBytes {
+				return nil, ErrTaskInputTooLarge
+			}
+		}
+		if err := s.EnsureBlobPresent(path); err != nil {
+			return nil, fmt.Errorf("file content is unavailable")
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
+
+// SaveArtifacts stores regular files under dir. Symlinks and other special
+// filesystem entries are rejected; nested paths are flattened to safe names.
+func (s *Store) SaveArtifacts(ctx context.Context, appID, taskID, dir string) ([]Metadata, error) {
+	var owned bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND application_id=$2)`, taskID, appID).Scan(&owned); err != nil {
+		return nil, err
+	}
+	if !owned {
+		return nil, ErrNotFound
+	}
+	var paths []string
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == dir {
+			return nil
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink artifact refused: %s", path)
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("non-regular artifact refused: %s", path)
+		}
+		paths = append(paths, path)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []Metadata
+	for _, path := range paths {
+		before, err := os.Lstat(path)
+		if err != nil {
+			return nil, err
+		}
+		if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() {
+			return nil, fmt.Errorf("non-regular artifact refused: %s", path)
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		after, err := f.Stat()
+		if err != nil || !os.SameFile(before, after) {
+			f.Close()
+			return nil, fmt.Errorf("artifact changed during capture: %s", path)
+		}
+		name := filepath.ToSlash(strings.TrimPrefix(path, dir+string(filepath.Separator)))
+		ct := mime.TypeByExtension(filepath.Ext(name))
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		m, err := s.Save(ctx, appID, taskID, "artifact", name, ct, f)
+		closeErr := f.Close()
+		if err != nil {
+			return nil, err
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+func (s *Store) ListArtifacts(ctx context.Context, appID, taskID string) ([]Metadata, error) {
+	rows, err := s.db.Query(ctx, `SELECT f.id,f.application_id,f.task_id,f.kind,f.name,f.size,f.sha256,f.content_type,f.created_at,f.expires_at
+		FROM files f JOIN tasks t ON t.id=f.task_id WHERE f.application_id=$1 AND t.application_id=$1 AND f.task_id=$2 AND f.kind='artifact' ORDER BY f.created_at,f.id`, appID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Metadata{}
+	for rows.Next() {
+		var m Metadata
+		if err := rows.Scan(&m.ID, &m.ApplicationID, &m.TaskID, &m.Kind, &m.Name, &m.Size, &m.SHA256, &m.ContentType, &m.CreatedAt, &m.ExpiresAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// Cleanup removes expired metadata then blobs with no remaining metadata refs.
+func (s *Store) Cleanup(ctx context.Context, now time.Time) error {
+	if _, err := s.db.Exec(ctx, `DELETE FROM files WHERE expires_at <= $1`, now); err != nil {
+		return err
+	}
+	root := s.cfg.Dir
+	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == root {
+			return nil
+		}
+		if entry.IsDir() {
+			if path != root {
+				_ = os.Remove(path)
+			}
+			return nil
+		}
+		if strings.HasPrefix(entry.Name(), ".upload-") {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if time.Since(info.ModTime()) > time.Hour {
+				return os.Remove(path)
+			}
+			return nil
+		}
+		parent := filepath.Base(filepath.Dir(path))
+		digest := parent + entry.Name()
+		if len(parent) != 2 || len(digest) != 64 {
+			return nil
+		}
+		tx, err := s.db.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, digest); err != nil {
+			return err
+		}
+		var referenced bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM files WHERE sha256=$1)`, digest).Scan(&referenced); err != nil {
+			return err
+		}
+		if !referenced {
+			if err = os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		return tx.Commit(ctx)
+	})
+}
+
+func (s *Store) blobPath(digest string) string {
+	return filepath.Join(s.cfg.Dir, digest[:2], digest[2:])
+}
+func SafeName(name string) string {
+	name = strings.ReplaceAll(name, "\\", "/")
+	name = filepath.Base(name)
+	if name == "." || name == ".." {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range name {
+		if unicode.IsControl(r) || r == '/' || r == '\\' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func newID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// DetectContentType returns a stable MIME type using the bytes rather than the
+// client supplied filename.
+func DetectContentType(prefix []byte) string { return http.DetectContentType(prefix) }
+
+// Open returns a read-only handle for a metadata record.
+func (s *Store) Open(ctx context.Context, appID, id string) (Metadata, *os.File, error) {
+	m, path, err := s.Get(ctx, appID, id)
+	if err != nil {
+		return Metadata{}, nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return Metadata{}, nil, err
+	}
+	return m, f, nil
+}
+
+// EnsureBlobPresent reports missing content as an error rather than returning a
+// path that the worker cannot use.
+func (s *Store) EnsureBlobPresent(path string) error { _, err := os.Stat(path); return err }

@@ -79,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(s.appAuth)
+		r.Mount("/files", s.fileRoutes())
 		r.Post("/tasks", s.submitTask)
 		r.Get("/tasks/{id}", s.getTask)
 		r.Get("/tasks/{id}/events", s.events)
