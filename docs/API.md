@@ -521,3 +521,150 @@ Per [`docs/PLAN.md`](PLAN.md), the following capabilities are planned for upcomi
 - **Planned (Increment 2) — Headless `agy` login flow:** `POST /admin/v1/accounts/{id}/login` currently supports `codex` and `claude_code` subscription accounts only; headless Google sign-in for `agy` is planned.
 - **Planned (Increment 3) — Model engines via Bifrost & additional OpenAI-compatible endpoints:** `openai`, `anthropic`, `gemini`, `ollama`, and `openai_compatible` engines (allowing mixed model and agent targets in profiles), plus embeddings, image generation, and audio transcription endpoints, are planned.
 - **Planned (Increment 4) — Files & artifacts endpoints:** `POST /v1/tasks` currently accepts inline `input.files` (up to 1 MiB) and reports artifact filenames/sizes in `result.files`; dedicated file upload and artifact download endpoints are planned.
+
+---
+
+## Admin activity and detail APIs (`/admin/v1/*`)
+
+All endpoints below require the admin Bearer token described above. List responses use `data`, `limit`, and `offset`; defaults are `limit=100&offset=0`, with `limit` from 1 through 1000. Invalid filters and ranges return `400 invalid_filter`. Timestamps are RFC 3339. `from` is inclusive and `to` is exclusive. When a stored value is unavailable, the API returns `null` rather than inferring one.
+
+### `GET /admin/v1/tasks`
+
+Lists tasks newest first. Filters are applied in PostgreSQL before pagination:
+
+- `status`, `application`, `account`, and `profile` are exact matches.
+- `from` and `to` filter `created_at`.
+
+```json
+{
+  "data": [
+    {
+      "id": "task-id",
+      "application": "app-id",
+      "profile": "assistant",
+      "engine": "codex",
+      "account": "account-id",
+      "status": "succeeded",
+      "attempt": 1,
+      "created_at": "2026-12-10T10:00:00Z",
+      "started_at": "2026-12-10T10:00:01Z",
+      "finished_at": "2026-12-10T10:00:08Z",
+      "duration_ms": 7000
+    }
+  ],
+  "limit": 100,
+  "offset": 0
+}
+```
+
+`duration_ms` is elapsed time from start to finish, or the current elapsed time for a running task; it is `null` if the task has not started.
+
+### `GET /admin/v1/tasks/{id}`
+
+Returns task state with its event page, result summary, persisted artifact list, and recorded attempts chain. Accepts the standard `limit` and `offset` parameters for `events`.
+
+```json
+{
+  "task": {
+    "id": "task-id",
+    "application": "app-id",
+    "profile": "assistant",
+    "engine": "codex",
+    "account": "account-id",
+    "status": "succeeded",
+    "attempt": 1,
+    "created_at": "2026-12-10T10:00:00Z",
+    "started_at": "2026-12-10T10:00:01Z",
+    "finished_at": "2026-12-10T10:00:08Z",
+    "duration_ms": 7000
+  },
+  "events": [{"id":1,"type":"queued","data":{},"created_at":"2026-12-10T10:00:00Z"}],
+  "events_limit": 100,
+  "events_offset": 0,
+  "result_summary": {"input_tokens":12,"output_tokens":8,"artifact_count":1,"text_bytes":42},
+  "artifacts": [{"id":"file-id","name":"result.txt","size":42,"content_type":"text/plain","sha256":"...","created_at":"2026-12-10T10:00:08Z","expires_at":"2026-12-17T10:00:08Z"}],
+  "attempts": [{"account_id":"account-id","engine":"codex","model":"model-name","status":"succeeded"}]
+}
+```
+
+Credential-like fields in event objects and credential strings in event text are redacted. The task result summary reports counts and text length; artifact metadata does not expose file contents. Artifacts recorded in the task result are included even if file storage metadata has not been persisted; their `id`, content type, hash, and timestamps are `null`. Unknown task IDs return `404 not_found`.
+
+### `POST /admin/v1/tasks/{id}/cancel`
+
+Cancels a queued or running task, sets `finished_at`, appends a `cancelled` event, and returns `{"task": ...}`. An unknown ID returns `404 not_found`; a task that has already finished returns `409 task_not_active`.
+
+### `GET /admin/v1/activity/series`
+
+Aggregates persisted `requests` into time buckets. `bucket` is `hour` (default) or `day`. `from` and `to` default to the last seven days and now; ranges may not exceed 366 days. Empty buckets are included. Pagination applies to the bucket series.
+
+```json
+{
+  "data": [{"bucket":"2026-12-10T10:00:00Z","requests":12,"failures":2,"input_tokens":400,"output_tokens":250}],
+  "bucket":"hour",
+  "from":"2026-12-10T00:00:00Z",
+  "to":"2026-12-11T00:00:00Z",
+  "limit":100,
+  "offset":0
+}
+```
+
+Failures are requests whose status is not `succeeded`; unknown token counts contribute zero to the bucket total.
+
+### `GET /admin/v1/accounts/{id}/details`
+
+Returns the account record, assigned applications, its latest 20 requests, active tasks, login expiry, last recorded account check time, and the worker-recorded version for that account's engine.
+
+```json
+{
+  "account": {"id":"account-id","name":"Primary","engine":"codex","health":"healthy","enabled":true},
+  "applications": [{"id":"app-id","name":"Console","disabled":false}],
+  "recent_requests": [{"id":17,"profile":"assistant","kind":"task","task_id":"task-id","started_at":"2026-12-10T10:00:01Z","duration_ms":7000,"status":"succeeded"}],
+  "active_tasks": [],
+  "login_expires_at": null,
+  "last_health_check": null,
+  "engine_version": "0.172.0"
+}
+```
+
+`last_health_check` is `null` until an account check job has been recorded. `engine_version` is `null` until the worker records one.
+
+### `GET /admin/v1/applications/{id}/details`
+
+Returns the application, allowed accounts, key metadata, requests from the last seven days, and last activity time.
+
+```json
+{
+  "application": {"id":"app-id","name":"Console","disabled":false},
+  "allowed_accounts": [{"id":"account-id","name":"Primary","engine":"codex","enabled":true}],
+  "keys": [{"id":"key-id","prefix":"gwk_abc12345","created_at":null,"last_used_at":"2026-12-10T10:00:00Z","revoked_at":null}],
+  "request_volume_7d": {"requests":12,"failures":2,"input_tokens":400,"output_tokens":250,"duration_ms":90000},
+  "last_activity":"2026-12-10T10:00:00Z"
+}
+```
+
+The current database schema does not store key creation timestamps, so `created_at` is `null`; keys are never returned in full and revoked keys remain listed with `revoked_at` set.
+
+### `GET /admin/v1/overview`
+
+Summarizes request outcomes for the selected range (default: last seven days), current queued/running task counts, enabled connected accounts, and issues based on persisted state. Issue types are `login_expired`, `account_cooldown`, `worker_offline`, and `bifrost_unreachable`. Worker heartbeats older than 45 seconds count as offline. Bifrost status is checked only when Bifrost is configured. Pagination applies to the `issues` array.
+
+```json
+{
+  "from":"2026-12-03T10:00:00Z",
+  "to":"2026-12-10T10:00:00Z",
+  "requests":100,
+  "failures":8,
+  "success_rate":0.92,
+  "active_tasks":3,
+  "queued_tasks":4,
+  "connected_accounts":2,
+  "worker_last_heartbeat":"2026-12-10T10:00:00Z",
+  "bifrost_status":null,
+  "issues":[],
+  "issues_total":0,
+  "limit":100,
+  "offset":0
+}
+```
+
+`success_rate` is `null` when the selected range contains no requests. `bifrost_status` is `null` when Bifrost is not configured. Connected accounts are enabled accounts whose persisted health is `healthy` or `up`.
