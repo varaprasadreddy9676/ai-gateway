@@ -30,6 +30,7 @@ import {
   SkeletonList,
   StatCard,
   StatusPill,
+  ThinkingOrb,
 } from '../components'
 import { engineLabel } from '../lib/engines'
 import { RequestDetailSheet } from './activity/RequestDetailSheet'
@@ -422,7 +423,6 @@ export function HomePage() {
           value={todayRequests}
           hint={todayFailures > 0 ? `${todayFailures} failed today` : 'Updated every 10s'}
           sparkline={requestsSparkline}
-          hero
         />
         <StatCard
           label="Success rate"
@@ -434,7 +434,16 @@ export function HomePage() {
           }
           sparkline={successSparkline}
         />
-        <StatCard label="Active now" value={activeNow} hint={activeHint} />
+        <StatCard
+          label="Active now"
+          value={activeNow}
+          hint={activeHint}
+          icon={
+            activeNow > 0 ? (
+              <ThinkingOrb state="working" size={20} aria-hidden="true" />
+            ) : undefined
+          }
+        />
         <StatCard
           label="Accounts connected"
           value={connectedAccountsCount}
@@ -496,9 +505,9 @@ export function HomePage() {
                   type="monotone"
                   dataKey="succeeded"
                   name="Succeeded"
-                  stroke="var(--success)"
-                  fill="var(--success)"
-                  fillOpacity={0.16}
+                  stroke="var(--success-mark)"
+                  fill="var(--success-mark)"
+                  fillOpacity={0.14}
                   strokeWidth={2}
                   isAnimationActive={false}
                 />
@@ -506,9 +515,9 @@ export function HomePage() {
                   type="monotone"
                   dataKey="failed"
                   name="Failed"
-                  stroke="var(--danger)"
-                  fill="var(--danger)"
-                  fillOpacity={0.14}
+                  stroke="var(--danger-mark)"
+                  fill="var(--danger-mark)"
+                  fillOpacity={0.12}
                   strokeWidth={2}
                   isAnimationActive={false}
                 />

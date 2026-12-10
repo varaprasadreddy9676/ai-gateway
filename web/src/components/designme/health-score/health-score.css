@@ -1,0 +1,120 @@
+/* Generated from designme.dev by scripts/sync.mjs. Edit the site, then sync. */
+/* ---------- Health score ---------- */
+/* an account's health: the score in a small ring with its verdict, the four factors as rows under one another (each with its
+   status dot and its figure, opening its detail right under it) and the agent's next move with its button. The rows are split
+   by hairlines, with no fill, shadow or card of their own (owner, 9 Nov). The state shows only in the status dots and the
+   ring, and the weakest factor off track gets an ink label */
+.dm-hsc{display:flex;flex-direction:column;gap:var(--dm-s-3);width:100%;padding:var(--dm-s-4);container-type:inline-size;--dm-vm:var(--dm-ok-mark);--dm-vf:var(--dm-ok);--dm-hsc-w:calc(8px + var(--dm-s-3));--dm-hsc-sw:calc(14px + var(--dm-s-3))}
+.dm-hsc[data-v="warn"]{--dm-vm:var(--dm-warn-mark);--dm-vf:var(--dm-warn)}
+.dm-hsc[data-v="bad"]{--dm-vm:var(--dm-bad-mark);--dm-vf:var(--dm-bad)}
+.dm-hsc-sr{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* the account it is about, when the block stands on its own (a details sheet that names the account leaves it out) */
+.dm-hsc-ac{display:flex;flex-direction:column;align-items:flex-start;padding-bottom:var(--dm-s-3);border-bottom:1px solid color-mix(in srgb,var(--dm-line) 50%,transparent);line-height:1.4}
+.dm-hsc-ac b{font-size:14px;font-weight:500}
+.dm-hsc-ac>span{font-size:12.5px;color:var(--dm-muted)}
+/* the header line: the score in its ring, the verdict and how it moved */
+.dm-hsc-h{display:flex;align-items:center;gap:var(--dm-s-3)}
+.dm-hsc-ring{position:relative;flex:none;width:44px;height:44px;display:grid;place-items:center}
+.dm-hsc-ring svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
+.dm-hsc-ring circle{fill:none;stroke-width:4}
+.dm-hsc-ring .dm-tr{stroke:var(--dm-line)}
+.dm-hsc-ring .dm-fl{stroke:var(--dm-vm);stroke-linecap:round;transition:stroke-dashoffset .9s var(--dm-ease),stroke var(--dm-t) var(--dm-ease)}
+.dm-hsc-ring b{position:relative;font-size:14px;font-weight:500;letter-spacing:-.01em;line-height:1}
+/* the verdict over its line, and the change at the end of the verdict's line, on the verdict's baseline (owner, 23 Nov) */
+.dm-hsc-ht{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;justify-items:start;line-height:1.4}
+.dm-hsc-vd{grid-row:1;grid-column:1;font-size:14px;font-weight:500;color:var(--dm-vf);transition:color var(--dm-t) var(--dm-ease)}
+.dm-hsc-sub{grid-row:2;grid-column:1;font-size:12.5px;color:var(--dm-muted);text-wrap:pretty}
+.dm-hsc-dl{grid-row:1;grid-column:2;margin-left:var(--dm-s-3);font-size:12.5px;color:var(--dm-muted)}
+/* the factors: a row each, a hairline above every row. A row is its status dot and name (and Weakest), its figure and unit,
+   and a chevron; its detail opens right under it */
+.dm-hsc-l{display:flex;flex-direction:column}
+.dm-hsc-t{display:grid;grid-template-columns:minmax(0,1fr) auto 16px;grid-template-areas:"k v cv";align-items:center;column-gap:var(--dm-s-3);width:100%;min-height:44px;padding:10px 0;border-top:1px solid color-mix(in srgb,var(--dm-line) 50%,transparent);text-align:left;--dm-sm:var(--dm-ok-mark)}
+.dm-hsc-t[data-s="warn"]{--dm-sm:var(--dm-warn-mark)}
+.dm-hsc-t[data-s="bad"]{--dm-sm:var(--dm-bad-mark)}
+.dm-hsc-t:focus-visible{outline-offset:-2px;border-radius:var(--dm-r-sm)}
+.dm-hsc-k{grid-area:k;display:flex;align-items:center;gap:6px;min-width:0;font-size:13px;line-height:20px;color:var(--dm-fg2);transition:color var(--dm-t-fast)}
+.dm-hsc-n{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dm-hsc-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--dm-sm);transition:background var(--dm-t) var(--dm-ease)}
+/* under the score's head the status dot sits on the content's left edge, where the title and the ring start (owner, 2 Dec:
+   "the padding on the left for these items is ridiculous", replacing the dot centred under the ring of 18 Nov), and the name
+   and an open row's detail start 12px after it (--dm-hsc-w: the dot, 12px). (Rows on their own, as in a sheet that shows only
+   the factors, keep the dot before the name) */
+.dm-hsc-h~.dm-hsc-l .dm-hsc-k{position:relative;padding-left:var(--dm-hsc-w)}
+.dm-hsc-h~.dm-hsc-l .dm-hsc-dot{position:absolute;left:0;top:6px}
+.dm-hsc-h~.dm-hsc-l .dm-hsc-dc{padding-left:var(--dm-hsc-w)}
+/* (Weakest keeps 8px after the name, and on a narrow block where it wraps under the name it starts on the name's column) */
+.dm-hsc-h~.dm-hsc-l .dm-hsc-k{column-gap:var(--dm-s-2)}
+.dm-hsc-h~.dm-hsc-l .dm-hsc-wk{margin-left:0}
+/* the weakest factor that is off track says so with the library's grey tag (.tag), on the row's centre line */
+.dm-hsc-wk{flex:none;display:none;margin-left:2px}
+.dm-hsc-t[data-weak] .dm-hsc-wk{display:inline-flex}
+.dm-hsc-v{grid-area:v;display:flex;align-items:baseline;justify-content:flex-end;gap:5px;white-space:nowrap;line-height:20px}
+.dm-hsc-v b{font-size:14px;font-weight:500;letter-spacing:-.01em;color:var(--dm-fg)}
+.dm-hsc-v>span{font-size:12px;color:var(--dm-muted)}
+/* a figure with no unit (61%) ends on the same right edge as the others, with no gap kept for the missing unit */
+.dm-hsc-v>span:empty{display:none}
+.dm-hsc-cv{grid-area:cv;justify-self:end;color:var(--dm-muted);transition:transform var(--dm-t) var(--dm-ease),color var(--dm-t-fast)}
+.dm-hsc-t[aria-expanded="true"] .dm-hsc-k{color:var(--dm-fg)}
+.dm-hsc-t[aria-expanded="true"] .dm-hsc-cv{transform:rotate(180deg);color:var(--dm-fg2)}
+@media (hover:hover) and (pointer:fine){
+  .dm-hsc-t:hover .dm-hsc-k{color:var(--dm-fg)}
+  .dm-hsc-t:hover .dm-hsc-cv{color:var(--dm-fg2)}
+}
+/* a row's detail: plain lines under its name, no card */
+.dm-hsc-dc{padding:0 0 var(--dm-s-3) 14px}
+.dm-hsc-dp{margin:0;font-size:12.5px;line-height:1.5;color:var(--dm-fg);text-wrap:pretty}
+.dm-hsc-dp+.dm-hsc-dp{margin-top:2px;color:var(--dm-fg2)}
+.dm-hsc-pt{display:flex;align-items:center;gap:var(--dm-s-2);margin:var(--dm-s-2) 0 0;font-size:12px;color:var(--dm-muted)}
+.dm-hsc-pt i{width:4px;height:4px;border-radius:50%;background:var(--dm-faint)}
+/* the agent's next move: a plain row under a hairline, the spark on the content's left edge on the first line of its words,
+   the words 12px after it (--dm-hsc-sw: the spark, 12px), and its button on the content's right edge, centred on the words
+   (owner, 2 Dec) */
+/* the foot's hairline closes the last factor row, as each row's own hairline opens it, so that row sits evenly between its
+   two lines (11px each way; check-rules R2, 27 Nov), with no extra gap before it */
+.dm-hsc-s{display:flex;align-items:center;gap:var(--dm-s-3);min-height:44px;margin-top:calc(-1 * var(--dm-s-3));padding-top:var(--dm-s-4);border-top:1px solid color-mix(in srgb,var(--dm-line) 50%,transparent);font-size:12.5px;line-height:1.45;color:var(--dm-fg2)}
+.dm-hsc-say{flex:1;min-width:0;display:flex;align-items:flex-start}
+.dm-hsc-say .dm-i{flex:none;margin:2px var(--dm-s-3) 0 0;color:var(--dm-accent-mark,var(--dm-accent))}
+/* its words ease to a new line count rather than jump (grow()), the spark and words staying side by side */
+.dm-hsc-say>.dm-grow{flex:1 1 auto;min-width:0;flex-direction:row;align-items:flex-start}
+.dm-hsc-st{flex:1;min-width:0;text-wrap:pretty}
+.dm-hsc-s .dm-pill{flex:none}
+.dm-hsc-s .dm-pill .dm-spin{width:12px;height:12px}
+.dm-hsc-done{flex:none;outline:0}
+.dm-hsc-done .dm-i{margin-left:-1px}
+/* Blueprint: square marks, labels in small capitals */
+:root:not([data-style="soft"],[data-style="studio"]) :is(.dm-hsc-k,.dm-hsc-pt):not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){font-size:11px;font-weight:500;letter-spacing:.04em;text-transform:uppercase}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-hsc-done:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){font-size:11px}
+/* Studio (owner, 18 Nov): the content 16px in from every edge; a factor row's hover is a quiet fill as wide as the content (the
+   ring's box) with rounded corners, in place of the hairlines round it, reaching 8px out round the row into the padding, so
+   the dot, the figure and the chevron stay on the content's columns (owner, 26 Nov). The spark is the quiet grey of Studio's
+   chrome */
+:root[data-style="studio"] .dm-hsc-h~.dm-hsc-l .dm-hsc-t,:root [data-style="studio"] .dm-hsc-h~.dm-hsc-l .dm-hsc-t,:root [data-style="studio"].dm-hsc-h~.dm-hsc-l .dm-hsc-t{width:calc(100% + 2 * var(--dm-s-2));margin:0 calc(-1 * var(--dm-s-2));padding-inline:var(--dm-s-2);transition:background-color var(--dm-t-fast) var(--dm-ease),border-color var(--dm-t-fast) var(--dm-ease)}
+:root[data-style="studio"] .dm-hsc-say .dm-i,:root [data-style="studio"] .dm-hsc-say .dm-i,:root [data-style="studio"].dm-hsc-say .dm-i{color:var(--dm-fg2)}
+/* (Weakest's grey tag turns white on a row under the pointer, so it still reads on the hover fill, as Parallel agents' tags do) */
+:root[data-style="studio"] .dm-hsc-wk,:root [data-style="studio"] .dm-hsc-wk,:root [data-style="studio"].dm-hsc-wk{transition:background-color var(--dm-t-fast) var(--dm-ease)}
+@media (hover:hover) and (pointer:fine){:root[data-style="studio"] .dm-hsc-t:hover .dm-hsc-wk,:root [data-style="studio"] .dm-hsc-t:hover .dm-hsc-wk,:root [data-style="studio"].dm-hsc-t:hover .dm-hsc-wk{background:var(--dm-surface)}}
+/* Studio (owner, 21 Nov: "clean up the bottom part… make it look more like the Studio component… try not to break the text into
+   three lines… if you have to, make the text span full width and add a button below that… Studio is just Soft with a different
+   corner radius"). The account sits in an off-white head strip and the agent's next move in an off-white foot strip, each
+   under a hairline, edge to edge. In the foot its words run the strip's width (two lines at most) 12px after the
+   spark, which sits on the content's left edge, and its button (or Booked) sits beside them on the content's right edge. The factors are Studio's 10px rows with no
+   hairlines between them, under one gliding hover (hoverGlide); the ring's track is sunk with Studio's inner shadow */
+:root[data-style="studio"] .dm-hsc.dm-panel,:root [data-style="studio"] .dm-hsc.dm-panel,:root [data-style="studio"].dm-hsc.dm-panel{padding:0 16px}
+:root[data-style="studio"] .dm-hsc-ac,:root [data-style="studio"] .dm-hsc-ac,:root [data-style="studio"].dm-hsc-ac{margin:0 -16px;padding:var(--dm-strip-y) 16px;background:var(--dm-strip);border-bottom:1px solid var(--dm-line);border-radius:var(--dm-r-card) var(--dm-r-card) 0 0}
+:root[data-style="studio"] .dm-hsc-h,:root [data-style="studio"] .dm-hsc-h,:root [data-style="studio"].dm-hsc-h{margin-top:4px}
+:root[data-style="studio"] .dm-hsc-ring .dm-tr,:root [data-style="studio"] .dm-hsc-ring .dm-tr,:root [data-style="studio"].dm-hsc-ring .dm-tr{stroke:transparent}
+:root[data-style="studio"] .dm-hsc-ring::before,:root [data-style="studio"] .dm-hsc-ring::before,:root [data-style="studio"].dm-hsc-ring::before{content:"";position:absolute;inset:calc(100% * 2 / 44);border-radius:50%;background:var(--dm-soft);box-shadow:var(--dm-track-ring);-webkit-mask:radial-gradient(circle closest-side,transparent calc(80% - .5px),#000 80%);mask:radial-gradient(circle closest-side,transparent calc(80% - .5px),#000 80%)}
+:root[data-style="studio"] .dm-hsc-h~.dm-hsc-l,:root [data-style="studio"] .dm-hsc-h~.dm-hsc-l,:root [data-style="studio"].dm-hsc-h~.dm-hsc-l{gap:2px}
+:root[data-style="studio"] .dm-hsc-h~.dm-hsc-l .dm-hsc-t,:root [data-style="studio"] .dm-hsc-h~.dm-hsc-l .dm-hsc-t,:root [data-style="studio"].dm-hsc-h~.dm-hsc-l .dm-hsc-t{border-top:0;border-radius:10px}
+:root[data-style="studio"] .dm-hsc-s,:root [data-style="studio"] .dm-hsc-s,:root [data-style="studio"].dm-hsc-s{align-items:center;gap:var(--dm-s-3);margin:4px -16px 0;padding:var(--dm-strip-y) 16px;background:var(--dm-strip);border-top:1px solid var(--dm-line);border-radius:0 0 var(--dm-r-card) var(--dm-r-card)}
+/* the suggestion and its button on one line, as in Soft and Blueprint (owner, 28 Nov) */
+/* (on a narrow block the foot keeps its one column: the words, then the button under them, never a second column) */
+:root[data-style="studio"] .dm-hsc-s,:root [data-style="studio"] .dm-hsc-s,:root [data-style="studio"].dm-hsc-s{flex-wrap:nowrap}
+
+/* a narrow block (a phone, a slim sheet): the button goes under the agent's line */
+@container (max-width:359px){
+  .dm-hsc-h~.dm-hsc-l .dm-hsc-k{flex-wrap:wrap;row-gap:var(--dm-s-1)}
+  .dm-hsc-s{flex-wrap:wrap;row-gap:var(--dm-s-2)}
+  .dm-hsc-say{flex:1 1 100%}
+  .dm-hsc-s :is(.dm-pill,.dm-hsc-done){margin-left:var(--dm-hsc-sw)}
+}

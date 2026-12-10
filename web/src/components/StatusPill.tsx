@@ -89,8 +89,11 @@ export function StatusPill({ status, enabled = true, label, detail, className = 
       className={['g-status-pill', `is-${info.tone}`, className].filter(Boolean).join(' ')}
       title={detail ?? undefined}
     >
-      <span className={`g-status-dot${info.running ? ' is-running' : ''}`} aria-hidden="true" />
-      {iconNode}
+      {info.running ? (
+        <span className="g-status-dot is-running" aria-hidden="true" />
+      ) : (
+        iconNode
+      )}
       <span>{text}</span>
     </span>
   )

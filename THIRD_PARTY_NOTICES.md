@@ -148,6 +148,7 @@ This inventory is generated from `go-licenses report ./...` and all package entr
 | `agent-base` | 7.1.4 | Development | MIT |
 | `assertion-error` | 2.0.1 | Development | MIT |
 | `baseline-browser-mapping` | 2.11.43 | Development | Apache-2.0 |
+| `border-beam` | 1.4.1 | Runtime | MIT |
 | `browserslist` | 4.29.6 | Development | MIT |
 | `caniuse-lite` | 1.0.30001832 | Development | CC-BY-4.0 |
 | `chai` | 6.3.0 | Development | MIT |
@@ -205,6 +206,7 @@ This inventory is generated from `go-licenses report ./...` and all package entr
 | `std-env` | 4.3.0 | Development | MIT |
 | `symbol-tree` | 3.2.4 | Development | MIT |
 | `tinybench` | 6.2.5 | Development | MIT |
+| `thinking-orbs` | 0.3.2 | Runtime | MIT |
 | `tinyexec` | 1.5.1 | Development | MIT |
 | `tinyglobby` | 0.2.17 | Development | MIT |
 | `tldts` | 6.1.86 | Development | MIT |

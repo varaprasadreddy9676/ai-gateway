@@ -1,0 +1,116 @@
+/* Generated from designme.dev by scripts/sync.mjs. Edit the site, then sync. */
+/* ---------- Thinking ---------- */
+/* the steps the agent takes, on a line that turns green as each one finishes; the step in hand turns in the accent with a
+   soft halo, and what each step found writes itself in under it. The header ends as a summary of the work */
+/* neither the trace nor the box it sits in anchors the page's scroll: a centred demo that grows would otherwise pull
+   the page along with it */
+.dm-stage-in:has(>.dm-tk){overflow-anchor:none}
+.dm-tk{font-size:14px;width:100%;max-width:420px;margin-inline:auto;overflow-anchor:none}
+/* on a card the trace keeps the room it will fill, so the header stays put as steps arrive */
+/* the trace grows with its steps in every style (grow(), owner's notes 18 Nov): no room kept for the steps to come. The
+   header's hover fill reaches 8px past its sides, so the growing box lets that much show */
+.dm-tk.dm-growing{overflow-clip-margin:12px}
+.dm-tk-h{display:flex;align-items:center;gap:10px;width:calc(100% + 16px);margin:0 -8px;padding:6px var(--dm-s-2);border-radius:calc(10px * var(--dm-rk-m,var(--dm-rk)));text-align:left;transition:background var(--dm-t-fast)}
+/* the header's hover is a quiet fill round the chevron, never a band wider than the trace (owner, 18 Nov) */
+@media (hover:hover) and (pointer:fine){.dm-tk-h:hover .dm-tk-chev{background:color-mix(in srgb,var(--dm-fg) 5%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--dm-fg) 5%,transparent);color:var(--dm-fg)}}
+.dm-tk-mark{width:18px;height:18px;flex:none;display:grid;place-items:center;color:var(--dm-accent-mark,var(--dm-accent));transition:color .3s}
+.dm-tk-h.dm-tk-fin .dm-tk-mark{color:var(--dm-ok)}
+/* a finished state has no elapsed clock (owner, 18 Nov): the clock goes once the header says what the work came to */
+.dm-tk-h.dm-tk-fin .dm-tk-time{visibility:hidden}
+.dm-tk-h.dm-tk-fin .dm-tk-mark .dm-i{animation:dm-tkpop .5s var(--dm-ease) backwards}
+.dm-tk-title{flex:1;min-width:0;color:var(--dm-fg)}
+.dm-tk-time{color:var(--dm-muted);font-size:13px}
+.dm-tk-chev{color:var(--dm-muted);border-radius:50%;transition:transform .32s var(--dm-ease),background-color var(--dm-t-fast),box-shadow var(--dm-t-fast),color var(--dm-t-fast)}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-tk-chev:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){border-radius:0}
+.dm-tk[data-open="0"] .dm-tk-chev{transform:rotate(-90deg)}
+.dm-tk-list{list-style:none;margin:0;padding:6px 0 0;display:flex;flex-direction:column}
+.dm-tk-st{position:relative;display:flex;gap:10px;padding:6px 0}
+/* the line from each step down to the next: grey, and green once the step above it is done */
+.dm-tk-st:not(:last-child)::before,.dm-tk-st.dm-done:not(:last-child)::after{content:"";position:absolute;left:8.25px;top:29px;bottom:-5px;width:1.5px;border-radius:1px;background:var(--dm-line)}
+.dm-tk-st.dm-done:not(:last-child)::after{background:color-mix(in srgb,var(--dm-ok) 55%,var(--dm-line));transform-origin:top;animation:dm-tkgrow .6s var(--dm-ease) backwards}
+@keyframes dm-tkgrow{from{transform:scaleY(0)}}
+.dm-tk-st .dm-mk{position:relative;width:18px;height:18px;flex:none;margin-top:1px;display:grid;place-items:center;border-radius:50%;color:var(--dm-muted);transition:background .32s,color .32s}
+.dm-tk-st .dm-mk .dm-spin{width:10px;height:10px}
+.dm-tk-st.dm-run .dm-mk{color:var(--dm-accent-mark,var(--dm-accent));background:var(--dm-accent-bg);animation:dm-tkhalo 1.8s var(--dm-ease-io) infinite}
+.dm-tk-st.dm-done .dm-mk{background:var(--dm-ok-bg);color:var(--dm-ok)}
+.dm-tk-st.dm-done .dm-mk .dm-i{animation:dm-tkpop .45s var(--dm-ease) backwards}
+/* its motion (the core's motion pieces, owner, 26 Nov): a press on the header shows at once as a deeper fill round the chevron,
+   the hover's own shape; a mark that changes (a step's ring, clock and tick, the header's dots and finished mark) crossfades in
+   place (.mx-ic, iconSwap(), in place of the tick's own pop); the trace grows on the spring (.mx-grow) */
+.dm-tk-h:active .dm-tk-chev{background:var(--dm-row-press);box-shadow:0 0 0 6px var(--dm-row-press);transition-duration:var(--dm-t-press)}
+.dm-tk.dm-mx-ic .dm-tk-st.dm-done .dm-mk .dm-i,.dm-tk.dm-mx-ic .dm-tk-h.dm-tk-fin .dm-tk-mark .dm-i{animation:none}
+.dm-tk-st.dm-retry .dm-mk{background:var(--dm-warn-bg);color:var(--dm-warn);animation:dm-tkhalow 1.8s var(--dm-ease-io) infinite}
+@keyframes dm-tkhalo{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--dm-fg) 0%,transparent)}50%{box-shadow:0 0 0 4px color-mix(in srgb,var(--dm-fg) 6%,transparent)}}
+@keyframes dm-tkhalow{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--dm-fg) 0%,transparent)}50%{box-shadow:0 0 0 4px color-mix(in srgb,var(--dm-fg) 6%,transparent)}}
+@keyframes dm-tkpop{0%{transform:scale(.4);opacity:0}60%{transform:scale(1.15);opacity:1}100%{transform:none}}
+.dm-tk-st .dm-tx{flex:1;min-width:0;display:flex;flex-direction:column}
+.dm-tk-st .dm-tk-ln{display:flex;align-items:baseline;gap:var(--dm-s-2)}
+.dm-tk-st .dm-lab{flex:1;min-width:0;color:var(--dm-fg);transition:color .32s}
+.dm-tk-st.dm-done .dm-lab{color:var(--dm-fg2)}
+/* how long the step took, once it is done */
+.dm-tk-st .dm-tk-dur{flex:none;font-size:12px;color:var(--dm-muted)}
+/* what a step found opens under it, a word at a time */
+.dm-tk-st .dm-res{display:grid;grid-template-rows:0fr;font-size:13px;color:var(--dm-muted);transition:grid-template-rows .32s var(--dm-ease),color .32s}
+.dm-tk-st .dm-res.dm-on{grid-template-rows:1fr}
+.dm-tk-st .dm-res>span{overflow:hidden;min-height:0}
+.dm-tk-st .dm-res .dm-w{display:inline-block;white-space:pre;animation:dm-tkword .42s var(--dm-ease) backwards}
+@keyframes dm-tkword{from{opacity:0;transform:translateY(3px);filter:blur(2px)}}
+/* a retry's words are amber; the colour changes with the words, so the ones fading out keep theirs */
+.dm-tk-st .dm-res .dm-warn{color:var(--dm-warn)}
+.dm-tk-st .dm-res [data-tip]{text-decoration:underline dotted var(--dm-faint);text-underline-offset:3px;cursor:default}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-tk-st.dm-run .dm-mk:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)),:root:not([data-style="soft"],[data-style="studio"]) .dm-tk-st.dm-retry .dm-mk:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){animation:none}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-tk-st.dm-run .dm-mk:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){box-shadow:inset 0 0 0 1px var(--dm-accent-mark)}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-tk-st.dm-done:not(:last-child):not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *))::after{background:var(--dm-ok);width:1px;left:8.5px}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-tk-st:not(:last-child):not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *))::before{width:1px;left:8.5px;background:repeating-linear-gradient(var(--dm-rail) 0 3px,transparent 3px 6px)}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-tk-st.dm-done .dm-mk .dm-i:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)),:root:not([data-style="soft"],[data-style="studio"]) .dm-tk-h.dm-tk-fin .dm-tk-mark .dm-i:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){animation:none}
+:root:not([data-style="soft"],[data-style="studio"]) .dm-tk-st .dm-res .dm-w:not(:where([data-style="soft"],[data-style="soft"] *,[data-style="studio"],[data-style="studio"] *)){animation:dm-bpin .3s var(--dm-ease) backwards}
+/* Studio (owner, 18 Nov): a card of its own, like Reasoning trail's: a hairline-outlined round card with the header on top
+   and a hairline under it. The card grows with its steps (grow(), never the room it will fill) and folds into its header.
+   Content sits 16px in from every edge, and each step's words start where the header's do. The steps sit on a hairline
+   that darkens down into each step as the one above finishes (grey, never a hue); the step in hand is a turning ring in the accent (white in dark mode),
+   a finished step a green disc whose tick draws in, and a step waiting out a problem an amber clock. The header's dots
+   turn in the accent, and as the last step finishes it becomes what the work came to, with a green disc */
+:root[data-style="studio"] .dm-tk,:root [data-style="studio"] .dm-tk,:root [data-style="studio"].dm-tk{background:var(--dm-surface);box-shadow:var(--dm-shadow);border-radius:var(--dm-r-card);overflow:clip}
+:root[data-style="studio"] .dm-tk.dm-growing,:root [data-style="studio"] .dm-tk.dm-growing,:root [data-style="studio"].dm-tk.dm-growing{overflow-clip-margin:0px}
+:root[data-style="studio"] .dm-tk-h,:root [data-style="studio"] .dm-tk-h,:root [data-style="studio"].dm-tk-h{width:100%;min-height:48px;margin:0;padding:16px;gap:10px;align-items:flex-start;border-radius:0;line-height:20px}
+/* a header that wraps on a phone keeps its mark, time and chevron on the centre line of its first line */
+:root[data-style="studio"] .dm-tk-h>.dm-tk-mark,:root [data-style="studio"] .dm-tk-h>.dm-tk-mark,:root [data-style="studio"].dm-tk-h>.dm-tk-mark{margin-top:2px}
+:root[data-style="studio"] .dm-tk-h>.dm-tk-chev,:root [data-style="studio"] .dm-tk-h>.dm-tk-chev,:root [data-style="studio"].dm-tk-h>.dm-tk-chev{margin-top:3px}
+@media (hover:hover) and (pointer:fine){:root[data-style="studio"] .dm-tk-h:hover,:root [data-style="studio"] .dm-tk-h:hover,:root [data-style="studio"].dm-tk-h:hover{background:none}}
+:root[data-style="studio"] .dm-tk-h:focus-visible,:root [data-style="studio"] .dm-tk-h:focus-visible,:root [data-style="studio"].dm-tk-h:focus-visible{outline-offset:-2px;border-radius:var(--dm-r-card)}
+/* the clock follows the title while it works, as in "Checking the pricing page 7s", and goes once the header says what the
+   work came to (a finished state has no elapsed clock); the chevron keeps the right edge, where the steps' times end too */
+:root[data-style="studio"] .dm-tk-title,:root [data-style="studio"] .dm-tk-title,:root [data-style="studio"].dm-tk-title{flex:0 1 auto;font-weight:500}
+:root[data-style="studio"] .dm-tk-time,:root [data-style="studio"] .dm-tk-time,:root [data-style="studio"].dm-tk-time{margin-right:auto;font-variant-numeric:tabular-nums}
+:root[data-style="studio"] .dm-tk-chev,:root [data-style="studio"] .dm-tk-chev,:root [data-style="studio"].dm-tk-chev{width:14px;height:14px;border-radius:50%;box-shadow:0 0 0 7px transparent;transition:transform var(--dm-t) var(--dm-ease),background-color var(--dm-t-fast) var(--dm-ease),box-shadow var(--dm-t-fast) var(--dm-ease),color var(--dm-t-fast) var(--dm-ease)}
+@media (hover:hover) and (pointer:fine){:root[data-style="studio"] .dm-tk-h:hover .dm-tk-chev,:root [data-style="studio"] .dm-tk-h:hover .dm-tk-chev,:root [data-style="studio"].dm-tk-h:hover .dm-tk-chev{background:var(--dm-row);box-shadow:0 0 0 7px var(--dm-row);color:var(--dm-fg)}}
+:root[data-style="studio"] .dm-tk-h:active .dm-tk-chev,:root [data-style="studio"] .dm-tk-h:active .dm-tk-chev,:root [data-style="studio"].dm-tk-h:active .dm-tk-chev{background:var(--dm-row-press);box-shadow:0 0 0 7px var(--dm-row-press);transition-duration:var(--dm-t-press)}
+:root[data-style="studio"] .dm-tk-mark,:root [data-style="studio"] .dm-tk-mark,:root [data-style="studio"].dm-tk-mark{width:16px;height:16px;margin-right:2px;color:var(--dm-accent-mark)}
+:root[data-style="studio"] .dm-tk-h.dm-tk-fin .dm-tk-mark,:root [data-style="studio"] .dm-tk-h.dm-tk-fin .dm-tk-mark,:root [data-style="studio"].dm-tk-h.dm-tk-fin .dm-tk-mark{width:16px;height:16px;border-radius:50%;background:var(--dm-ok-mark);color:var(--dm-surface);animation:dm-tkdisc var(--dm-t) var(--dm-ease) backwards}
+:root[data-style="studio"] .dm-tk-h.dm-tk-fin .dm-tk-mark .dm-i,:root [data-style="studio"] .dm-tk-h.dm-tk-fin .dm-tk-mark .dm-i,:root [data-style="studio"].dm-tk-h.dm-tk-fin .dm-tk-mark .dm-i{width:10px;height:10px;stroke-width:3.2;stroke-dasharray:21;animation:dm-tkdraw var(--dm-t) var(--dm-ease) .14s backwards}
+/* the first step's words 16px under the header's hairline and the last ones 16px from the card's foot, 5px above and below
+   each step; the card is no taller than Soft's trace, so its stage keeps its height in every style */
+:root[data-style="studio"] .dm-tk-list,:root [data-style="studio"] .dm-tk-list,:root [data-style="studio"].dm-tk-list{padding:10px 16px;border-top:1px solid var(--dm-line)}
+:root[data-style="studio"] .dm-tk-st,:root [data-style="studio"] .dm-tk-st,:root [data-style="studio"].dm-tk-st{padding:5px 0}
+/* a step's time sits on its first line's baseline (owner, 23 Nov: words side by side share one baseline), and ends where the
+   chevron does */
+:root[data-style="studio"] .dm-tk-st .dm-tk-ln,:root [data-style="studio"] .dm-tk-st .dm-tk-ln,:root [data-style="studio"].dm-tk-st .dm-tk-ln{align-items:baseline}
+:root[data-style="studio"] .dm-tk-st .dm-lab,:root [data-style="studio"] .dm-tk-st .dm-lab,:root [data-style="studio"].dm-tk-st .dm-lab,:root[data-style="studio"] .dm-tk-st .dm-tk-dur,:root [data-style="studio"] .dm-tk-st .dm-tk-dur,:root [data-style="studio"].dm-tk-st .dm-tk-dur{line-height:19px}
+:root[data-style="studio"] .dm-tk-st .dm-res,:root [data-style="studio"] .dm-tk-st .dm-res,:root [data-style="studio"].dm-tk-st .dm-res{line-height:17px}
+:root[data-style="studio"] .dm-tk-st .dm-tk-dur,:root [data-style="studio"] .dm-tk-st .dm-tk-dur,:root [data-style="studio"].dm-tk-st .dm-tk-dur{font-variant-numeric:tabular-nums}
+/* the marks: 16px discs 16px in from the card's edge, centred on the step's first line, under the header's mark */
+:root[data-style="studio"] .dm-tk-st .dm-mk,:root [data-style="studio"] .dm-tk-st .dm-mk,:root [data-style="studio"].dm-tk-st .dm-mk{width:16px;height:16px;margin:1.5px 2px 0 0;color:var(--dm-fg);background:none;transition:none}
+:root[data-style="studio"] .dm-tk-st.dm-run .dm-mk,:root [data-style="studio"] .dm-tk-st.dm-run .dm-mk,:root [data-style="studio"].dm-tk-st.dm-run .dm-mk{background:none;animation:none}
+:root[data-style="studio"] .dm-tk-st.dm-run .dm-mk .dm-spin,:root [data-style="studio"] .dm-tk-st.dm-run .dm-mk .dm-spin,:root [data-style="studio"].dm-tk-st.dm-run .dm-mk .dm-spin{box-sizing:border-box;width:16px;height:16px;border:1.5px solid var(--dm-line);border-top-color:var(--dm-accent-mark);animation:dm-rot .9s linear infinite}
+:root[data-style="studio"] .dm-tk-st.dm-done .dm-mk,:root [data-style="studio"] .dm-tk-st.dm-done .dm-mk,:root [data-style="studio"].dm-tk-st.dm-done .dm-mk{background:var(--dm-ok-mark);color:var(--dm-surface);animation:dm-tkdisc var(--dm-t) var(--dm-ease) backwards}
+:root[data-style="studio"] .dm-tk-st.dm-done .dm-mk .dm-i,:root [data-style="studio"] .dm-tk-st.dm-done .dm-mk .dm-i,:root [data-style="studio"].dm-tk-st.dm-done .dm-mk .dm-i{width:10px;height:10px;stroke-width:3.2;stroke-dasharray:21;animation:dm-tkdraw var(--dm-t) var(--dm-ease) .14s backwards}
+:root[data-style="studio"] .dm-tk-st.dm-retry .dm-mk,:root [data-style="studio"] .dm-tk-st.dm-retry .dm-mk,:root [data-style="studio"].dm-tk-st.dm-retry .dm-mk{background:none;color:var(--dm-warn-mark);animation:none}
+:root[data-style="studio"] .dm-tk-st.dm-retry .dm-mk .dm-i,:root [data-style="studio"] .dm-tk-st.dm-retry .dm-mk .dm-i,:root [data-style="studio"].dm-tk-st.dm-retry .dm-mk .dm-i{width:16px;height:16px;stroke-width:1.8}
+@keyframes dm-tkdisc{from{opacity:0;transform:scale(.5)}}
+@keyframes dm-tkdraw{from{stroke-dashoffset:21}}
+/* the hairline from under each mark to just above the next, darkening down into the next step once this one is done */
+:root[data-style="studio"] .dm-tk-st:not(:last-child)::before,:root [data-style="studio"] .dm-tk-st:not(:last-child)::before,:root [data-style="studio"].dm-tk-st:not(:last-child)::before,:root[data-style="studio"] .dm-tk-st.dm-done:not(:last-child)::after,:root [data-style="studio"] .dm-tk-st.dm-done:not(:last-child)::after,:root [data-style="studio"].dm-tk-st.dm-done:not(:last-child)::after{left:7.5px;top:26.5px;bottom:-2.5px;width:1px;border-radius:0;background:var(--dm-line)}
+:root[data-style="studio"] .dm-tk-st.dm-done:not(:last-child)::after,:root [data-style="studio"] .dm-tk-st.dm-done:not(:last-child)::after,:root [data-style="studio"].dm-tk-st.dm-done:not(:last-child)::after{background:var(--dm-line-strong);animation:dm-tkgrow var(--dm-t-slow) var(--dm-ease-io) .2s backwards}
+/* what a step found writes itself in a word at a time: a fade and a 3px rise, no blur */
+@keyframes dm-tkwordc{from{opacity:0;transform:translateY(3px)}}
+:root[data-style="studio"] .dm-tk-st .dm-res .dm-w,:root [data-style="studio"] .dm-tk-st .dm-res .dm-w,:root [data-style="studio"].dm-tk-st .dm-res .dm-w{animation:dm-tkwordc var(--dm-t-slow) var(--dm-ease) backwards}

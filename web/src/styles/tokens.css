@@ -1,98 +1,111 @@
 @import "@fontsource-variable/geist/index.css";
 @import "@fontsource-variable/geist-mono/index.css";
 
+/* ==========================================================================
+   Gateway Console — Unified Designme Soft 2 Tokens
+   ========================================================================== */
+
 :root,
+:root[data-style="soft"],
+:root[data-theme="light"],
 :root[data-theme="dark"] {
-  color-scheme: dark;
+  --dm-sans: "Inter", "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --dm-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Surfaces */
-  --surface-0: #0b1020;
-  --surface-1: #11172a;
-  --surface-2: #171f36;
-  --surface-3: #1e2845;
-  --surface-glass: rgba(17, 23, 42, 0.76);
-  --backdrop: rgba(4, 7, 15, 0.68);
+  --surface-0: var(--dm-page);
+  --surface-1: var(--dm-surface);
+  --surface-2: var(--dm-stage);
+  --surface-3: var(--dm-hover);
+  --surface-chip: var(--dm-chip);
+  --surface-raised: var(--dm-raised);
+  --surface-glass: color-mix(in srgb, var(--dm-surface) 84%, transparent);
+  --backdrop: rgba(15, 17, 21, 0.44);
 
   /* Borders */
-  --border: rgba(148, 163, 184, 0.14);
-  --border-subtle: rgba(148, 163, 184, 0.08);
-  --border-strong: rgba(148, 163, 184, 0.24);
+  --border: var(--dm-line);
+  --border-subtle: color-mix(in srgb, var(--dm-line) 68%, transparent);
+  --border-strong: var(--dm-field-line-strong);
+  --border-field: var(--dm-field-line);
 
-  /* Text (>= 4.5:1 contrast on surface-0/1/2) */
-  --text: #f1f5f9;
-  --text-2: #a3b1c6;
-  --text-3: #8b9bb4;
+  /* Text */
+  --text: var(--dm-fg);
+  --text-2: var(--dm-fg2);
+  --text-3: var(--dm-muted);
 
-  /* Accent: electric indigo -> violet */
-  --accent: #6366f1;
-  --accent-2: #8b5cf6;
-  --accent-text: #818cf8;
-  --accent-soft: rgba(99, 102, 241, 0.15);
-  --accent-border: rgba(129, 140, 248, 0.34);
-  --accent-gradient: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
-  --accent-gradient-hover: linear-gradient(135deg, #5b52f0 0%, #8b4cf6 100%);
-  --accent-on: #ffffff;
+  /* Accent: native Soft 2 blue (#116ff8) */
+  --accent: var(--dm-accent);
+  --accent-2: var(--dm-accent-2);
+  --accent-text: var(--dm-accent-fg);
+  --accent-soft: var(--dm-accent-bg);
+  --accent-border: color-mix(in srgb, var(--dm-accent-mark) 30%, transparent);
+  --accent-gradient: var(--dm-accent);
+  --accent-gradient-hover: var(--dm-accent-2);
+  --accent-on: var(--dm-on-accent);
 
   /* Semantic status */
-  --success: #34d399;
-  --success-bg: rgba(16, 185, 129, 0.14);
-  --success-border: rgba(52, 211, 153, 0.28);
+  --success: var(--dm-ok);
+  --success-bg: var(--dm-ok-bg);
+  --success-mark: var(--dm-ok-mark);
+  --success-border: color-mix(in srgb, var(--dm-ok-mark) 28%, transparent);
 
-  --warn: #fbbf24;
-  --warn-bg: rgba(245, 158, 11, 0.14);
-  --warn-border: rgba(251, 191, 36, 0.28);
+  --warn: var(--dm-warn);
+  --warn-bg: var(--dm-warn-bg);
+  --warn-mark: var(--dm-warn-mark);
+  --warn-border: color-mix(in srgb, var(--dm-warn-mark) 28%, transparent);
 
-  --danger: #fb7185;
-  --danger-bg: rgba(244, 63, 94, 0.14);
-  --danger-border: rgba(251, 113, 133, 0.28);
+  --danger: var(--dm-bad);
+  --danger-bg: var(--dm-bad-bg);
+  --danger-mark: var(--dm-bad-mark);
+  --danger-border: color-mix(in srgb, var(--dm-bad-mark) 28%, transparent);
 
-  --info: #60a5fa;
-  --info-bg: rgba(59, 130, 246, 0.14);
-  --info-border: rgba(96, 165, 250, 0.28);
+  --info: var(--dm-accent-fg);
+  --info-bg: var(--dm-accent-bg);
+  --info-mark: var(--dm-accent-mark);
+  --info-border: color-mix(in srgb, var(--dm-accent-mark) 28%, transparent);
 
-  /* Focus ring & glows */
-  --ring: #818cf8;
-  --ring-glow: 0 0 0 3px rgba(99, 102, 241, 0.25);
-  --glow-accent: 0 8px 24px -6px rgba(99, 102, 241, 0.5);
-  --header-glow: radial-gradient(680px 220px at 18% 0%, rgba(99, 102, 241, 0.12), transparent 72%),
-    radial-gradient(540px 200px at 78% 0%, rgba(139, 92, 246, 0.08), transparent 72%);
+  /* Focus ring (Soft 2 neutral grey) & quiet elevation */
+  --ring: var(--dm-focus);
+  --ring-glow: 0 0 0 2px color-mix(in srgb, var(--dm-field-line-strong) 24%, transparent);
+  --glow-accent: none;
+  --header-glow: none;
 
   /* Shadows */
-  --shadow-sm: 0 1px 2px rgba(2, 6, 23, 0.36);
-  --shadow-md: 0 10px 28px -8px rgba(2, 6, 23, 0.55);
-  --shadow-lg: 0 24px 56px -12px rgba(2, 6, 23, 0.72);
+  --shadow-sm: var(--dm-shadow);
+  --shadow-md: var(--dm-shadow-lift);
+  --shadow-lg: var(--dm-shadow-pop);
 
   /* Typography */
-  --font-sans: "Inter", "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: var(--dm-sans);
+  --font-mono: var(--dm-mono);
 
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
   --text-md: 16px;
   --text-lg: 20px;
-  --text-xl: 28px;
+  --text-xl: 26px;
 
-  /* Spacing */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-8: 32px;
+  /* Spacing (4px scale) */
+  --space-1: var(--dm-s-1);
+  --space-2: var(--dm-s-2);
+  --space-3: var(--dm-s-3);
+  --space-4: var(--dm-s-4);
+  --space-5: var(--dm-s-5);
+  --space-6: var(--dm-s-6);
+  --space-8: var(--dm-s-8);
 
   /* Radii */
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-full: 9999px;
+  --radius-sm: var(--dm-r-field);
+  --radius-md: var(--dm-r-box);
+  --radius-lg: var(--dm-r-card);
+  --radius-full: var(--dm-r-pill);
 
   /* Motion */
   --dur-fast: 150ms;
-  --dur-base: 180ms;
-  --dur-slow: 260ms;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-base: 220ms;
+  --dur-slow: 320ms;
+  --ease-out: var(--dm-ease);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
 
   /* Layout */
@@ -101,58 +114,18 @@
   --sidebar-collapsed-w: 64px;
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --backdrop: rgba(0, 0, 0, 0.56);
+}
+
 :root[data-theme="light"] {
   color-scheme: light;
+  --backdrop: rgba(15, 23, 42, 0.28);
+}
 
-  --surface-0: #f8fafc;
-  --surface-1: #ffffff;
-  --surface-2: #f1f5f9;
-  --surface-3: #e2e8f0;
-  --surface-glass: rgba(255, 255, 255, 0.82);
-  --backdrop: rgba(15, 23, 42, 0.36);
-
-  --border: rgba(15, 23, 42, 0.1);
-  --border-subtle: rgba(15, 23, 42, 0.06);
-  --border-strong: rgba(15, 23, 42, 0.2);
-
-  --text: #0f172a;
-  --text-2: #475569;
-  --text-3: #526075;
-
-  --accent: #4f46e5;
-  --accent-2: #7c3aed;
-  --accent-text: #4338ca;
-  --accent-soft: rgba(79, 70, 229, 0.1);
-  --accent-border: rgba(79, 70, 229, 0.28);
-  --accent-gradient: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
-  --accent-gradient-hover: linear-gradient(135deg, #4338ca 0%, #6d28d9 100%);
-  --accent-on: #ffffff;
-
-  --success: #047857;
-  --success-bg: rgba(16, 185, 129, 0.12);
-  --success-border: rgba(4, 120, 87, 0.26);
-
-  --warn: #b45309;
-  --warn-bg: rgba(245, 158, 11, 0.13);
-  --warn-border: rgba(180, 83, 9, 0.26);
-
-  --danger: #be123c;
-  --danger-bg: rgba(225, 29, 72, 0.1);
-  --danger-border: rgba(190, 18, 60, 0.25);
-
-  --info: #1d4ed8;
-  --info-bg: rgba(37, 99, 235, 0.1);
-  --info-border: rgba(29, 78, 216, 0.25);
-
-  --ring: #4f46e5;
-  --ring-glow: 0 0 0 3px rgba(79, 70, 229, 0.2);
-  --glow-accent: 0 8px 22px -6px rgba(79, 70, 229, 0.36);
-  --header-glow: radial-gradient(680px 220px at 18% 0%, rgba(79, 70, 229, 0.08), transparent 72%),
-    radial-gradient(540px 200px at 78% 0%, rgba(124, 58, 237, 0.05), transparent 72%);
-
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
-  --shadow-md: 0 10px 28px -8px rgba(15, 23, 42, 0.12);
-  --shadow-lg: 0 24px 56px -12px rgba(15, 23, 42, 0.2);
+:root:not([data-theme]) {
+  color-scheme: light dark;
 }
 
 /* Base reset */
@@ -165,6 +138,7 @@
 html {
   font-family: var(--font-sans);
   font-size: var(--text-base);
+  accent-color: var(--dm-accent);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -215,34 +189,62 @@ kbd {
   font-family: var(--font-mono);
 }
 
-/* Focus-visible ring */
-:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+/* Focus-visible ring (never on text inputs which step up their own border) */
+:where(button, a, [role="tab"], [role="radio"], [role="switch"], [tabindex]):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
+/* Squircle geometry alignment with designme.dev Soft 2 */
+@supports (corner-shape: squircle) {
+  .g-card,
+  .g-btn,
+  .g-icon-btn,
+  .g-input,
+  .g-textarea,
+  .g-select-trigger,
+  .g-select-popup,
+  .g-dialog-panel,
+  .g-sheet-panel,
+  .g-badge,
+  .g-status-pill,
+  .g-segmented,
+  .g-segmented-pill,
+  .g-nav-item,
+  .g-brand-mark,
+  .g-code-block {
+    corner-shape: squircle;
+  }
+}
+
 /* Scrollbar styling */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+:root {
+  --scrollbar-thumb: color-mix(in srgb, var(--dm-muted) 42%, transparent);
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
 
-::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: var(--radius-full);
-}
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
 
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-3);
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: var(--radius-full);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--dm-muted);
+  }
 }
 
 /* Reduced motion */
