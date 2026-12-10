@@ -8,6 +8,24 @@ What has been tested against the real thing: Codex and Claude Code accounts sign
 
 **Use only accounts you own or are authorised to use.** The gateway signs in through each vendor's official CLI and never asks for or stores your account password. Subscription sign-in state stays in the CLI's own files inside a per-account volume, and each run receives a temporary copy inside its sandbox; model-engine API keys are stored encrypted with the master key. See [docs/SECURITY.md](docs/SECURITY.md). Check your plan's terms before running automated or shared workloads on a subscription, and do not pool one subscription across unrelated users.
 
+## Scope
+
+The gateway owns one layer: take a request, choose a model or CLI agent, run it in isolation, and return the result — with account routing, fallback, per-app permissions, quotas and usage. Everything else belongs to the calling application.
+
+**Not a RAG platform.** There is no vector store, chunking, retrieval or reranking. A knowledge-base application owns that pipeline and calls the gateway for embeddings and generation.
+
+**Not an orchestrator.** Multi-step workflows, escalation and tool execution live in the application. The gateway runs one call at a time (agentic retrieval uses the model's tool calls, which the application executes).
+
+**Not a model host.** Model engines go through the optional Bifrost sidecar; CLI agents run the vendor's own unmodified binary in a sandbox.
+
+**Not a knowledge base.** Uploaded files are per-task inputs with a retention window, not an index. Sessions hold CLI conversation state, not application memory.
+
+**Not a cache, guardrail or evaluation layer.** Prompt caching, answer caching, compression, moderation and evals are application concerns.
+
+**Not a multi-tenant SaaS.** One admin token, applications created by the operator, and subscriptions for the account owner's own use. It does not pool one subscription across unrelated users.
+
+**Any application the operator runs or authorises** can use it: a Slack bot, a CI job, an IDE plugin, a RAG chatbot, a backend service. Each gets its own key, account allowlist, limits and priority. Serving unrelated third-party users from a consumer subscription is the vendor-terms line the gateway does not cross; use API-key accounts or local models for that.
+
 Report security problems privately through GitHub's "Report a vulnerability" on this repository.
 
 ## Quick start
