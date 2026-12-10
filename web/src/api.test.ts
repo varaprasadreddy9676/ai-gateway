@@ -33,4 +33,26 @@ describe('admin API client', () => {
     await expect(createApi('admin').applicationAccounts('app/1')).resolves.toEqual(['acct-1'])
     expect(globalThis.fetch).toHaveBeenCalledWith('/admin/v1/applications/app%2F1/accounts', expect.anything())
   })
+
+  it('uses the admin activity endpoints with encoded ids and query filters', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }))
+    const api = createApi('admin')
+    await api.overview('?from=2026-12-01&to=2026-12-10')
+    await api.activitySeries('?bucket=day')
+    await api.tasks('?status=running&limit=50')
+    await api.taskDetails('task/one')
+    await api.cancelAdminTask('task/one')
+    await api.accountDetails('account/one')
+    await api.applicationDetails('app/one')
+
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, (init as RequestInit).method || 'GET'])).toEqual([
+      ['/admin/v1/overview?from=2026-12-01&to=2026-12-10', 'GET'],
+      ['/admin/v1/activity/series?bucket=day', 'GET'],
+      ['/admin/v1/tasks?status=running&limit=50', 'GET'],
+      ['/admin/v1/tasks/task%2Fone', 'GET'],
+      ['/admin/v1/tasks/task%2Fone/cancel', 'POST'],
+      ['/admin/v1/accounts/account%2Fone/details', 'GET'],
+      ['/admin/v1/applications/app%2Fone/details', 'GET'],
+    ])
+  })
 })

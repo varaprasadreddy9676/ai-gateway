@@ -61,6 +61,16 @@ Compose small primitives rather than creating highly configurable all-in-one com
 
 Use 120–200 ms transitions for menus, drawers, dialogs, sidebar, and status changes; respect reduced motion. Toasts are for short confirmations only. Important failures remain inline. Long operations show named stages; percentages appear only when the backend reports them. Loading uses skeletons, background refreshes do not blank a populated view, and every empty state offers a next action. Degraded states distinguish database, worker, provider, authentication, network, rate-limit, and partial outage conditions. Unsupported operations are clearly unavailable and have no fake action button.
 
+### Round 2 screen patterns
+
+- Use Base UI Select controls at a consistent 36 px height for theme, filters, and form choices. Keep helper text below its field label.
+- The desktop sidebar remains pinned from the 52 px header to the bottom of the viewport, including on long pages. Mobile uses the navigation drawer.
+- Display provider engines as Codex, Claude Code, and Antigravity. Account connection labels are Connected, Authentication required, Rate-limited, Cooling down, Unreachable, Disabled, and Unknown. A missing system endpoint means health is Unknown in amber; red is reserved for a confirmed unhealthy result.
+- Applications use detail tabs for General, Allowed accounts, API keys, Integration, and Activity. Full API key material appears only in the create response and is never reloaded from the API.
+- Activity task inspection is a drawer with backend-reported events and attempts. Usage time series and dimensional bars use only returned records; an absent endpoint or dimension is labeled Unavailable.
+- The first-run wizard stores its current step in browser storage, offers a skip action at each step, and links to the real account, profile, playground, and application workflows.
+- The overview and account detail pages prefer the admin detail endpoints. A 404 is an explicit unavailable state, not a zero-valued metric.
+
 ## Accessibility
 
 Target WCAG 2.2 AA. Provide keyboard navigation, visible focus, managed dialog focus, live status announcements, sufficient contrast in both themes, and reduced-motion behavior. Drag reorder must also have Move up / Move down controls. Every icon-only button has an accessible name and tooltip. Tables, status, errors, and progress remain understandable without color.

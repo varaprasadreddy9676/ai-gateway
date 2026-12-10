@@ -4,6 +4,10 @@ export type Target = { engine: string; model: string; account_id?: string }
 export type Profile = { id: string; name: string; kind: string; capability?: string | null; defaults: unknown; timeout_s: number; targets: Target[] }
 export type Usage = { requests: number; failures: number; input_tokens: number; output_tokens: number; duration_ms: number }
 export type RequestRow = { id: number; application_id?: string | null; profile: string; kind: string; engine?: string; account_id?: string; model?: string; task_id?: string; started_at: string; duration_ms: number; status: string; error?: unknown; input_tokens?: number; output_tokens?: number }
+export type AdminTask = { id: string; application?: string; application_id?: string; profile: string; engine?: string; account?: string; account_id?: string; status: string; attempt?: number; created_at?: string; started_at?: string; finished_at?: string; duration_ms?: number | null; events?: { type?: string; name?: string; timestamp?: string; created_at?: string; detail?: unknown; data?: unknown }[]; result?: unknown; result_summary?: unknown; artifacts?: unknown[]; attempts?: AdminTask[] }
+export type AdminTaskDetails = { task: AdminTask; events: NonNullable<AdminTask['events']>; events_limit?: number; events_offset?: number; result_summary?: unknown; artifacts?: unknown[]; attempts?: AdminTask[] }
+export type AdminOverview = { requests?: number | null; failures?: number | null; success_rate?: number | null; active_tasks?: number | null; queued_tasks?: number | null; connected_accounts?: number | null; issues?: { type?: string; severity?: string; message?: string; account_id?: string; account_name?: string; service?: string }[]; from?: string; to?: string }
+export type ActivityBucket = { bucket?: string; timestamp?: string; requests?: number | null; failures?: number | null; tokens?: number | null; input_tokens?: number | null; output_tokens?: number | null }
 export type TaskResult = { id: string; profile: string; status: string; input?: unknown; result?: unknown; error?: unknown }
 export type LoginSession = { id: string; account_id: string; status: string; verification_url?: string | null; user_code?: string | null; output?: string; created_at: string; finished_at?: string | null }
 export type SystemInfo = { services: { name: string; status: 'up' | 'down' | 'unknown'; version?: string; uptime_s?: number; last_check?: string; detail?: string; managed: boolean; actions: string[] }[]; engines: { engine: string; installed: boolean; version?: string; auth_methods: string[]; capabilities: string[] }[]; worker: { online: boolean; last_heartbeat?: string } }
@@ -55,6 +59,13 @@ export function createApi(token: string, base = '') {
     usage: (query = '', signal?: AbortSignal) => request<Usage>(admin(`/usage${query}`), { signal }),
     requests: (query = '', signal?: AbortSignal) => request<{ data: RequestRow[]; limit: number; offset: number }>(admin(`/requests${query}`), { signal }),
     system: (signal?: AbortSignal) => request<SystemInfo>(admin('/system'), { signal }),
+    overview: (query = '', signal?: AbortSignal) => request<AdminOverview>(admin(`/overview${query}`), { signal }),
+    activitySeries: (query = '', signal?: AbortSignal) => request<{ data?: ActivityBucket[]; buckets?: ActivityBucket[] } | ActivityBucket[]>(admin(`/activity/series${query}`), { signal }),
+    tasks: (query = '', signal?: AbortSignal) => request<{ data?: AdminTask[]; tasks?: AdminTask[]; limit?: number; offset?: number } | AdminTask[]>(admin(`/tasks${query}`), { signal }),
+    taskDetails: (id: string, signal?: AbortSignal) => request<AdminTaskDetails | AdminTask>(admin(`/tasks/${encodeURIComponent(id)}`), { signal }),
+    cancelAdminTask: (id: string) => request<void>(admin(`/tasks/${encodeURIComponent(id)}/cancel`), json('POST', {})),
+    accountDetails: (id: string, signal?: AbortSignal) => request<Record<string, unknown>>(admin(`/accounts/${encodeURIComponent(id)}/details`), { signal }),
+    applicationDetails: (id: string, signal?: AbortSignal) => request<Record<string, unknown>>(admin(`/applications/${encodeURIComponent(id)}/details`), { signal }),
     chat: (key: string, data: unknown, signal?: AbortSignal) => fetch(`${base}/v1/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal }),
     task: (key: string, profile: string, instructions: string, signal?: AbortSignal, files: { name: string; text: string }[] = []) => fetch(`${base}/v1/tasks`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ profile, input: { instructions, files } }), signal }),
     taskEvents: (key: string, id: string, signal: AbortSignal) => fetch(`${base}/v1/tasks/${encodeURIComponent(id)}/events`, { headers: { Authorization: `Bearer ${key}`, Accept: 'text/event-stream' }, signal }),
