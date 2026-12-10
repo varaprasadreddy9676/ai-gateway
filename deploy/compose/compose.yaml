@@ -1,4 +1,9 @@
 services:
+  gw-init:
+    image: alpine:3.21
+    entrypoint: ["/bin/sh", "-c", "test -s /run/secrets/admin_token"]
+    secrets: [admin_token]
+    restart: "no"
   postgres:
     image: postgres:17-alpine
     environment:
@@ -11,6 +16,11 @@ services:
       timeout: 2s
       retries: 30
     volumes: [pgdata:/var/lib/postgresql/data]
+  fakecli-image:
+    build: ../../test/fakecli
+    image: ai-gateway-fakecli:local
+    command: ["python3", "-c", "pass"]
+    restart: "no"
   gw:
     build: ../..
     command: ["serve"]
@@ -21,6 +31,7 @@ services:
     secrets: [admin_token]
     ports: ["8080:8080"]
     depends_on:
+      gw-init: {condition: service_completed_successfully}
       postgres: {condition: service_healthy}
   gw-worker:
     build: ../..
@@ -28,11 +39,13 @@ services:
     environment:
       GW_DATABASE_URL: postgres://gw:gw@postgres:5432/gw?sslmode=disable
       DOCKER_HOST: unix:///var/run/docker.sock
+      GW_RUNNER_IMAGE: ai-gateway-fakecli:local
     volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
     depends_on:
       postgres: {condition: service_healthy}
+      fakecli-image: {condition: service_completed_successfully}
 secrets:
   admin_token:
-    file: ${GW_ADMIN_TOKEN_FILE:-./admin-token}
+    file: ./admin-token
 volumes:
   pgdata:

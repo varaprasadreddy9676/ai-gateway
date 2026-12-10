@@ -3,12 +3,16 @@ package store
 import (
 	"context"
 	"embed"
+	"encoding/json"
 
 	"database/sql"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 )
+
+var ErrNotFound = pgx.ErrNoRows
 
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
@@ -41,4 +45,234 @@ func (s *Store) Migrate(ctx context.Context) error {
 		return err
 	}
 	return goose.UpContext(ctx, db, "migrations")
+}
+
+// Account is the admin-facing representation of an execution account.
+type Account struct {
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	Engine         string          `json:"engine"`
+	AuthMethod     string          `json:"auth_method"`
+	StateVolume    string          `json:"state_volume"`
+	Health         string          `json:"health"`
+	Config         json.RawMessage `json:"config"`
+	Enabled        bool            `json:"enabled"`
+	MaxConcurrency int             `json:"max_concurrency"`
+	HealthDetail   *string         `json:"health_detail"`
+	GroupName      *string         `json:"group_name"`
+	CooldownUntil  any             `json:"cooldown_until"`
+	CreatedAt      any             `json:"created_at"`
+}
+
+type Application struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	GroupName *string `json:"group_name"`
+	Disabled  bool    `json:"disabled"`
+}
+type Target struct {
+	Engine    string  `json:"engine"`
+	Model     string  `json:"model"`
+	AccountID *string `json:"account_id,omitempty"`
+}
+type Profile struct {
+	ID         string          `json:"id"`
+	Name       string          `json:"name"`
+	Kind       string          `json:"kind"`
+	Capability *string         `json:"capability,omitempty"`
+	Defaults   json.RawMessage `json:"defaults"`
+	TimeoutS   int             `json:"timeout_s"`
+	Targets    []Target        `json:"targets"`
+}
+type UsageFilter struct{ Application, Account, Engine, From, To string }
+type UsageSummary struct {
+	Requests     int64 `json:"requests"`
+	Failures     int64 `json:"failures"`
+	InputTokens  int64 `json:"input_tokens"`
+	OutputTokens int64 `json:"output_tokens"`
+	DurationMS   int64 `json:"duration_ms"`
+}
+type RequestRow struct {
+	ID            int64           `json:"id"`
+	ApplicationID *string         `json:"application_id"`
+	Profile       string          `json:"profile"`
+	Kind          string          `json:"kind"`
+	Engine        *string         `json:"engine,omitempty"`
+	AccountID     *string         `json:"account_id,omitempty"`
+	Model         *string         `json:"model,omitempty"`
+	TaskID        *string         `json:"task_id,omitempty"`
+	StartedAt     any             `json:"started_at"`
+	DurationMS    int64           `json:"duration_ms"`
+	Status        string          `json:"status"`
+	Error         json.RawMessage `json:"error,omitempty"`
+	InputTokens   *int64          `json:"input_tokens,omitempty"`
+	OutputTokens  *int64          `json:"output_tokens,omitempty"`
+}
+
+func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
+	rows, err := s.DB.Query(ctx, `SELECT id,name,engine,auth_method,config,state_volume,enabled,max_concurrency,health,health_detail,cooldown_until,group_name,created_at FROM accounts ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Account{}
+	for rows.Next() {
+		var a Account
+		if err := rows.Scan(&a.ID, &a.Name, &a.Engine, &a.AuthMethod, &a.Config, &a.StateVolume, &a.Enabled, &a.MaxConcurrency, &a.Health, &a.HealthDetail, &a.CooldownUntil, &a.GroupName, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+func (s *Store) CreateAccount(ctx context.Context, a Account) error {
+	_, err := s.DB.Exec(ctx, `INSERT INTO accounts(id,name,engine,auth_method,config,state_volume,enabled,max_concurrency,group_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''))`, a.ID, a.Name, a.Engine, a.AuthMethod, a.Config, a.StateVolume, a.Enabled, a.MaxConcurrency, value(a.GroupName))
+	return err
+}
+func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
+	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled FROM applications ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Application{}
+	for rows.Next() {
+		var a Application
+		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+func (s *Store) CreateApplication(ctx context.Context, a Application) error {
+	_, err := s.DB.Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled) VALUES($1,$2,NULLIF($3,''),$4)`, a.ID, a.Name, value(a.GroupName), a.Disabled)
+	return err
+}
+func (s *Store) ApplicationExists(ctx context.Context, id string) (bool, error) {
+	var ok bool
+	err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM applications WHERE id=$1)`, id).Scan(&ok)
+	return ok, err
+}
+func (s *Store) CreateAppKey(ctx context.Context, id, app, prefix string, hash []byte) error {
+	_, err := s.DB.Exec(ctx, `INSERT INTO app_keys(id,application_id,prefix,key_hash) VALUES($1,$2,$3,$4)`, id, app, prefix, hash)
+	return err
+}
+func (s *Store) RevokeAppKey(ctx context.Context, id string) (bool, error) {
+	tag, err := s.DB.Exec(ctx, `UPDATE app_keys SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL`, id)
+	return tag.RowsAffected() > 0, err
+}
+func (s *Store) SetApplicationAccounts(ctx context.Context, app string, ids []string) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `DELETE FROM application_accounts WHERE application_id=$1`, app); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err = tx.Exec(ctx, `INSERT INTO application_accounts(application_id,account_id) VALUES($1,$2)`, app, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+func (s *Store) SaveProfile(ctx context.Context, p Profile, create bool) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if create {
+		_, err = tx.Exec(ctx, `INSERT INTO profiles(id,name,kind,capability,defaults,timeout_s) VALUES($1,$2,$3,$4,$5,$6)`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS)
+	} else {
+		tag, e := tx.Exec(ctx, `UPDATE profiles SET name=$2,kind=$3,capability=$4,defaults=$5,timeout_s=$6 WHERE id=$1`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS)
+		err = e
+		if err == nil && tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		if err == nil {
+			_, err = tx.Exec(ctx, `DELETE FROM profile_targets WHERE profile_id=$1`, p.ID)
+		}
+	}
+	for i, t := range p.Targets {
+		if err != nil {
+			break
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO profile_targets(profile_id,position,engine,model,account_id) VALUES($1,$2,$3,$4,$5)`, p.ID, i, t.Engine, t.Model, t.AccountID)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+func (s *Store) ListUsableProfiles(ctx context.Context, app string) ([]string, error) {
+	rows, err := s.DB.Query(ctx, `SELECT DISTINCT p.name FROM profiles p JOIN profile_targets t ON t.profile_id=p.id JOIN application_accounts aa ON aa.application_id=$1 JOIN accounts a ON a.id=aa.account_id AND a.engine=t.engine WHERE t.account_id IS NULL OR t.account_id=a.id ORDER BY p.name`, app)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+func (s *Store) AppKeyHashes(ctx context.Context, prefix string) ([]AppKeyHash, error) {
+	rows, err := s.DB.Query(ctx, `SELECT k.application_id,k.key_hash FROM app_keys k JOIN applications a ON a.id=k.application_id WHERE k.prefix=$1 AND k.revoked_at IS NULL AND NOT a.disabled`, prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AppKeyHash{}
+	for rows.Next() {
+		var k AppKeyHash
+		if err := rows.Scan(&k.ApplicationID, &k.Hash); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+type AppKeyHash struct {
+	ApplicationID string
+	Hash          []byte
+}
+
+func (s *Store) MarkAppKeyUsed(ctx context.Context, app string, hash []byte) error {
+	_, err := s.DB.Exec(ctx, `UPDATE app_keys SET last_used_at=now() WHERE application_id=$1 AND key_hash=$2 AND revoked_at IS NULL`, app, hash)
+	return err
+}
+func (s *Store) UsageSummary(ctx context.Context, f UsageFilter) (UsageSummary, error) {
+	var u UsageSummary
+	err := s.DB.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE status<>'succeeded'),coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0),coalesce(sum(duration_ms),0) FROM requests WHERE ($1='' OR application_id=$1) AND ($2='' OR account_id=$2) AND ($3='' OR engine=$3) AND ($4='' OR started_at >= NULLIF($4,'')::timestamptz) AND ($5='' OR started_at < NULLIF($5,'')::timestamptz)`, f.Application, f.Account, f.Engine, f.From, f.To).Scan(&u.Requests, &u.Failures, &u.InputTokens, &u.OutputTokens, &u.DurationMS)
+	return u, err
+}
+func (s *Store) ListRequests(ctx context.Context, f UsageFilter, limit, offset int) ([]RequestRow, error) {
+	rows, err := s.DB.Query(ctx, `SELECT id,application_id,profile,kind,engine,account_id,model,task_id,started_at,duration_ms,status,error,input_tokens,output_tokens FROM requests WHERE ($1='' OR application_id=$1) AND ($2='' OR account_id=$2) AND ($3='' OR engine=$3) AND ($4='' OR started_at >= NULLIF($4,'')::timestamptz) AND ($5='' OR started_at < NULLIF($5,'')::timestamptz) ORDER BY started_at DESC,id DESC LIMIT $6 OFFSET $7`, f.Application, f.Account, f.Engine, f.From, f.To, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RequestRow{}
+	for rows.Next() {
+		var r RequestRow
+		if err := rows.Scan(&r.ID, &r.ApplicationID, &r.Profile, &r.Kind, &r.Engine, &r.AccountID, &r.Model, &r.TaskID, &r.StartedAt, &r.DurationMS, &r.Status, &r.Error, &r.InputTokens, &r.OutputTokens); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+func value(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }

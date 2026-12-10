@@ -1,0 +1,119 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/accounts"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/apps"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
+)
+
+type accountRequest struct {
+	Name           string         `json:"name"`
+	Engine         string         `json:"engine"`
+	AuthMethod     string         `json:"auth_method"`
+	Config         map[string]any `json:"config"`
+	Enabled        *bool          `json:"enabled"`
+	MaxConcurrency int            `json:"max_concurrency"`
+	GroupName      string         `json:"group_name"`
+}
+
+func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
+	var in accountRequest
+	if !decode(w, r, &in) {
+		return
+	}
+	enabled := true
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	if in.MaxConcurrency == 0 {
+		in.MaxConcurrency = 1
+	}
+	input := accounts.Input{ID: chi.URLParam(r, "id"), Name: strings.TrimSpace(in.Name), Engine: in.Engine, AuthMethod: in.AuthMethod, Config: in.Config, Enabled: enabled, MaxConcurrency: in.MaxConcurrency, GroupName: in.GroupName}
+	a, err := accounts.Validate(input)
+	if err != nil {
+		fail(w, r, 400, "invalid_account", "invalid account fields", nil)
+		return
+	}
+	ok, err := s.Store.UpdateAccount(r.Context(), a)
+	if err != nil {
+		fail(w, r, 409, "account_update_conflict", "account could not be updated", nil)
+		return
+	}
+	if !ok {
+		fail(w, r, 404, "not_found", "account not found", nil)
+		return
+	}
+	writeJSON(w, 200, a)
+}
+func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
+	ok, err := s.Store.DeleteAccount(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		fail(w, r, 409, "account_in_use", "account is referenced and cannot be deleted", nil)
+		return
+	}
+	if !ok {
+		fail(w, r, 404, "not_found", "account not found", nil)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name      string `json:"name"`
+		GroupName string `json:"group_name"`
+		Disabled  bool   `json:"disabled"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Name) == "" {
+		fail(w, r, 400, "invalid_application", "name is required", nil)
+		return
+	}
+	a := store.Application{ID: chi.URLParam(r, "id"), Name: strings.TrimSpace(in.Name), Disabled: in.Disabled}
+	if in.GroupName != "" {
+		a.GroupName = &in.GroupName
+	}
+	ok, err := apps.Update(r.Context(), s.Store, a)
+	if err != nil {
+		if err == apps.ErrInvalid {
+			fail(w, r, 400, "invalid_application", "name is required", nil)
+			return
+		}
+		fail(w, r, 409, "application_update_conflict", "application could not be updated", nil)
+		return
+	}
+	if !ok {
+		fail(w, r, 404, "not_found", "application not found", nil)
+		return
+	}
+	writeJSON(w, 200, a)
+}
+func (s *Server) deleteApp(w http.ResponseWriter, r *http.Request) {
+	ok, err := s.Store.DeleteApplication(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		fail(w, r, 409, "application_in_use", "application is referenced and cannot be deleted", nil)
+		return
+	}
+	if !ok {
+		fail(w, r, 404, "not_found", "application not found", nil)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
+	ok, err := s.Store.DeleteProfile(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	if !ok {
+		fail(w, r, 404, "not_found", "profile not found", nil)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
