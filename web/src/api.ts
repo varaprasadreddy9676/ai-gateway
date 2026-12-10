@@ -18,7 +18,26 @@ export type ModelOption = { model: string; label: string; description: string; e
 export type AccountModels = { models: {model:string;label:string;description:string;efforts:string[];default_effort:string;speeds:{id:string;name:string;description:string}[];visible:boolean}[]; last_refreshed_at?: string|null; last_error?: string }
 export type Profile = { id: string; name: string; kind: string; capability?: string | null; defaults: unknown; timeout_s: number; targets: Target[] }
 export type Usage = { requests: number; failures: number; input_tokens: number; output_tokens: number; duration_ms: number }
-export type RequestRow = { id: number; application_id?: string | null; profile: string; kind: string; engine?: string; account_id?: string; model?: string; task_id?: string; started_at: string; duration_ms: number; status: string; error?: unknown; input_tokens?: number; output_tokens?: number }
+export type ProfileUsage = {
+  profile: string
+  requests: number
+  failures: number
+  success_rate: number
+  avg_duration_ms: number
+  p50_duration_ms: number
+  p95_duration_ms: number
+  input_tokens: number
+  output_tokens: number
+  cached_read_tokens: number
+  cached_write_tokens: number
+  cost_usd: number
+}
+export type ProfileUsageResponse = {
+  from: string
+  to: string
+  profiles: ProfileUsage[]
+}
+export type RequestRow = { id: number; application_id?: string | null; profile: string; kind: string; engine?: string; account_id?: string; model?: string; task_id?: string; started_at: string; duration_ms: number; status: string; error?: unknown; input_tokens?: number; output_tokens?: number; cached_read_tokens?: number; cached_write_tokens?: number; cost_usd?: number }
 export type AdminTask = { id: string; application?: string; application_id?: string; profile: string; engine?: string; account?: string; account_id?: string; status: string; attempt?: number; created_at?: string; started_at?: string; finished_at?: string; duration_ms?: number | null; events?: { type?: string; name?: string; timestamp?: string; created_at?: string; detail?: unknown; data?: unknown }[]; result?: unknown; result_summary?: unknown; artifacts?: unknown[]; attempts?: AdminTask[]; request?: any; response?: any; timeline?: any[] }
 export type AdminTaskDetails = { task: AdminTask; events: NonNullable<AdminTask['events']>; events_limit?: number; events_offset?: number; result_summary?: unknown; artifacts?: unknown[]; attempts?: AdminTask[] }
 export type AdminOverview = { requests?: number | null; failures?: number | null; success_rate?: number | null; active_tasks?: number | null; queued_tasks?: number | null; connected_accounts?: number | null; issues?: { type?: string; severity?: string; message?: string; account_id?: string; account_name?: string; service?: string }[]; from?: string; to?: string }
@@ -97,6 +116,8 @@ export function createApi(token: string, base = '') {
     updateProfile: (id: string, data: Omit<Profile, 'id'>) => request<Profile>(admin(`/profiles/${encodeURIComponent(id)}`), json('PUT', data)),
     deleteProfile: (id: string) => request<void>(admin(`/profiles/${encodeURIComponent(id)}`), json('DELETE')),
     usage: (query = '', signal?: AbortSignal) => request<Usage>(admin(`/usage${query}`), { signal }),
+    profileUsage: (query = '', signal?: AbortSignal) =>
+      request<ProfileUsageResponse>(admin(`/usage/profiles${query}`), { signal }),
     requests: (query = '', signal?: AbortSignal) => request<{ data: RequestRow[]; limit: number; offset: number }>(admin(`/requests${query}`), { signal }),
     system: (signal?: AbortSignal) => request<SystemInfo>(admin('/system'), { signal }),
     adminSessions: (query = '', signal?: AbortSignal) => request<{ data: AdminSession[]; limit: number; offset: number }>(admin(`/sessions${query}`), { signal }),

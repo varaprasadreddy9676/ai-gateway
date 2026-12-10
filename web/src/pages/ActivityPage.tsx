@@ -33,6 +33,7 @@ import {
   asRecord,
   computeRangeBounds,
   DATE_RANGE_OPTIONS,
+  formatCachedTokens,
   formatDuration,
   formatExactTime,
   formatRelativeTime,
@@ -95,9 +96,9 @@ function writeFiltersToUrl(tab: ActivityTab, filters: ActivityFilters): void {
   if (typeof window === 'undefined') return
   const params = new URLSearchParams()
   if (tab !== 'requests') params.set('tab', tab)
+  if (filters.application !== 'all') params.set('application', filters.application)
   if (tab !== 'usage') {
     if (filters.status !== 'all') params.set('status', filters.status)
-    if (filters.application !== 'all') params.set('application', filters.application)
     if (filters.account !== 'all') params.set('account', filters.account)
     if (filters.profile !== 'all') params.set('profile', filters.profile)
   }
@@ -197,6 +198,7 @@ export function ActivityPage() {
       'activity',
       filters.application,
       filters.account,
+      filters.profile,
       filters.range,
     ],
     initialPageParam: 0,
@@ -210,6 +212,7 @@ export function ActivityPage() {
       })
       if (filters.application !== 'all') qs.set('application', filters.application)
       if (filters.account !== 'all') qs.set('account', filters.account)
+      if (filters.profile !== 'all') qs.set('profile', filters.profile)
       return api.requests(`?${qs.toString()}`, signal)
     },
     getNextPageParam: (lastPage, allPages) =>
@@ -306,9 +309,9 @@ export function ActivityPage() {
 
   const hasActiveFilters =
     filters.range !== '7d' ||
+    filters.application !== 'all' ||
     (tab !== 'usage' &&
       (filters.status !== 'all' ||
-        filters.application !== 'all' ||
         filters.account !== 'all' ||
         filters.profile !== 'all'))
 
@@ -384,21 +387,25 @@ export function ActivityPage() {
       <div className="g-activity-toolbar" role="region" aria-label="Activity filters">
         <div className="g-activity-filters">
           {tab !== 'usage' && (
+            <Select
+              label="Status filter"
+              className="g-filter-chip"
+              value={filters.status}
+              onChange={(value) => updateFilters({ status: value })}
+              options={STATUS_OPTIONS}
+            />
+          )}
+
+          <Select
+            label="Application filter"
+            className="g-filter-chip"
+            value={filters.application}
+            onChange={(value) => updateFilters({ application: value })}
+            options={appOptions}
+          />
+
+          {tab !== 'usage' && (
             <>
-              <Select
-                label="Status filter"
-                className="g-filter-chip"
-                value={filters.status}
-                onChange={(value) => updateFilters({ status: value })}
-                options={STATUS_OPTIONS}
-              />
-              <Select
-                label="Application filter"
-                className="g-filter-chip"
-                value={filters.application}
-                onChange={(value) => updateFilters({ application: value })}
-                options={appOptions}
-              />
               <Select
                 label="Account filter"
                 className="g-filter-chip"
@@ -534,6 +541,21 @@ export function ActivityPage() {
                           </div>
 
                           <div className="g-activity-metrics">
+                            {((row.cached_read_tokens ?? 0) > 0 ||
+                              (row.cached_write_tokens ?? 0) > 0) && (
+                              <span
+                                className="g-activity-metric"
+                                title="Cached read / write tokens"
+                              >
+                                <Badge size="sm" variant="info">
+                                  Cache{' '}
+                                  {formatCachedTokens(
+                                    row.cached_read_tokens,
+                                    row.cached_write_tokens,
+                                  )}
+                                </Badge>
+                              </span>
+                            )}
                             <span
                               className="g-activity-metric"
                               title="Input / Output tokens"
@@ -751,7 +773,19 @@ export function ActivityPage() {
       )}
 
       {tab === 'usage' && (
-        <UsageSection preset={filters.range} apps={apps} accounts={accounts} />
+        <UsageSection
+          preset={filters.range}
+          application={filters.application !== 'all' ? filters.application : undefined}
+          apps={apps}
+          accounts={accounts}
+          onViewProfileRequests={(profileName) => {
+            const next = { ...filters, profile: profileName }
+            setFilters(next)
+            void navigate({ to: '/activity', search: { tab: 'requests' } }).then(() => {
+              writeFiltersToUrl('requests', next)
+            })
+          }}
+        />
       )}
     </>
   )

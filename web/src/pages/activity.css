@@ -287,6 +287,78 @@
   transition: width var(--dur-base) var(--ease-out);
 }
 
+/* Per-profile usage table */
+.g-table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.g-profile-usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-xs);
+  min-width: 780px;
+}
+
+.g-profile-usage-table th {
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-3);
+  padding: 0 var(--space-3) var(--space-2);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.g-profile-usage-table th.is-num,
+.g-profile-usage-table td.is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.g-profile-usage-table th.is-action,
+.g-profile-usage-table td.is-action {
+  text-align: right;
+  white-space: nowrap;
+  padding-right: 0;
+}
+
+.g-profile-usage-table th:first-child,
+.g-profile-usage-table td:first-child {
+  padding-left: 0;
+}
+
+.g-profile-usage-table td {
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text);
+  vertical-align: middle;
+}
+
+.g-profile-usage-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.g-profile-usage-table tbody tr:hover td {
+  background: var(--surface-2);
+}
+
+.g-profile-usage-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.g-profile-usage-sub {
+  display: block;
+  font-size: 11px;
+  color: var(--text-3);
+  font-weight: 400;
+}
+
 /* Request detail drawer & Task trace */
 .g-trace-meta-strip {
   display: flex;

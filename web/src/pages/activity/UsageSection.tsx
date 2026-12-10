@@ -1,12 +1,13 @@
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Activity, BarChart3, CheckCircle2, Clock, Coins, Play } from 'lucide-react'
+import { Activity, ArrowRight, BarChart3, CheckCircle2, Clock, Coins, Play, Route as RouteIcon } from 'lucide-react'
 import {
   createApi,
   type Account,
   type ActivityBucket,
   type Application,
+  type ProfileUsage,
   type RequestRow,
 } from '../../api'
 import {
@@ -26,8 +27,11 @@ import {
   asArray,
   asRecord,
   computeRangeBounds,
+  formatCachedTokens,
   formatCompactNumber,
+  formatCostUsd,
   formatDuration,
+  formatSuccessRate,
   formatTokenPair,
   type DateRangePreset,
 } from './format'
@@ -37,8 +41,11 @@ const UsageAreaChart = lazy(() => import('./UsageAreaChart'))
 
 export interface UsageSectionProps {
   preset: DateRangePreset
+  application?: string
+  engine?: string
   apps: Application[]
   accounts: Account[]
+  onViewProfileRequests?: (profile: string) => void
 }
 
 interface TopItem {
@@ -130,43 +137,56 @@ function TopBarListCard({
   )
 }
 
-export function UsageSection({ preset, apps, accounts }: UsageSectionProps) {
+export function UsageSection({
+  preset,
+  application,
+  engine,
+  apps,
+  accounts,
+  onViewProfileRequests,
+}: UsageSectionProps) {
   const token = getAdminToken()
   const api = useMemo(() => createApi(token), [token])
   const [chartMode, setChartMode] = useState<ChartMetricMode>('requests')
 
+  const { from, to, bucket } = useMemo(() => computeRangeBounds(preset), [preset])
+
+  const filterParams = useMemo(() => {
+    const qs = new URLSearchParams({ from, to })
+    if (application) qs.set('application', application)
+    if (engine) qs.set('engine', engine)
+    return qs.toString()
+  }, [from, to, application, engine])
+
   const usageQuery = useQuery({
-    queryKey: ['usage', preset],
-    queryFn: ({ signal }) => {
-      const { from, to } = computeRangeBounds(preset)
-      return api.usage(
-        `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-        signal,
-      )
-    },
+    queryKey: ['usage', preset, application ?? 'all', engine ?? 'all'],
+    queryFn: ({ signal }) => api.usage(`?${filterParams}`, signal),
   })
 
   const seriesQuery = useQuery({
-    queryKey: ['activity-series', preset],
+    queryKey: ['activity-series', preset, application ?? 'all', engine ?? 'all'],
     queryFn: ({ signal }) => {
-      const { from, to, bucket } = computeRangeBounds(preset)
-      return api.activitySeries(
-        `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&bucket=${bucket}`,
-        signal,
-      )
+      const qs = new URLSearchParams(filterParams)
+      qs.set('bucket', bucket)
+      return api.activitySeries(`?${qs.toString()}`, signal)
     },
   })
 
+  const profileUsageQuery = useQuery({
+    queryKey: ['profile-usage', from, to, application ?? '', engine ?? ''],
+    queryFn: ({ signal }) => api.profileUsage(`?${filterParams}`, signal),
+  })
+
   const requestsQuery = useQuery({
-    queryKey: ['usage-requests', preset],
+    queryKey: ['usage-requests', preset, application ?? 'all', engine ?? 'all'],
     queryFn: ({ signal }) => {
-      const { from, to } = computeRangeBounds(preset)
-      return api.requests(
-        `?limit=200&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-        signal,
-      )
+      const qs = new URLSearchParams(filterParams)
+      qs.set('limit', '200')
+      return api.requests(`?${qs.toString()}`, signal)
     },
   })
+
+  const profileRows: ProfileUsage[] = profileUsageQuery.data?.profiles ?? []
 
   const buckets: ActivityBucket[] = useMemo(() => {
     const raw = seriesQuery.data
@@ -355,6 +375,84 @@ export function UsageSection({ preset, apps, accounts }: UsageSectionProps) {
               mode={chartMode}
             />
           </Suspense>
+        )}
+      </Card>
+
+      <Card
+        title="By profile"
+        description="Requests, success rate, p50/p95 latency, tokens, prompt cache, and provider cost per routing profile."
+      >
+        {profileUsageQuery.error ? (
+          <ErrorCard
+            error={profileUsageQuery.error}
+            title="Could not load profile usage"
+            onRetry={() => void profileUsageQuery.refetch()}
+          />
+        ) : profileUsageQuery.isLoading ? (
+          <SkeletonList rows={4} rowHeight={40} />
+        ) : profileRows.length === 0 ? (
+          <EmptyState
+            icon={<RouteIcon size={20} />}
+            title="No profile usage in range"
+            description="No requests matched the selected time range or filters."
+          />
+        ) : (
+          <div className="g-table-scroll">
+            <table className="g-profile-usage-table">
+              <thead>
+                <tr>
+                  <th>Profile</th>
+                  <th className="is-num">Requests</th>
+                  <th className="is-num">Success</th>
+                  <th className="is-num">p50</th>
+                  <th className="is-num">p95</th>
+                  <th className="is-num">Tokens in/out</th>
+                  <th className="is-num">Cached read/write</th>
+                  <th className="is-num">Cost</th>
+                  <th className="is-action">
+                    <span className="g-sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {profileRows.map((row) => (
+                  <tr key={row.profile}>
+                    <td>
+                      <span className="g-profile-usage-name">{row.profile}</span>
+                    </td>
+                    <td className="is-num g-mono">
+                      {row.requests.toLocaleString()}
+                      {row.failures > 0 && (
+                        <span className="g-profile-usage-sub">
+                          {row.failures.toLocaleString()} failed
+                        </span>
+                      )}
+                    </td>
+                    <td className="is-num g-mono">{formatSuccessRate(row.success_rate)}</td>
+                    <td className="is-num g-mono">{formatDuration(row.p50_duration_ms)}</td>
+                    <td className="is-num g-mono">{formatDuration(row.p95_duration_ms)}</td>
+                    <td className="is-num g-mono">
+                      {formatTokenPair(row.input_tokens, row.output_tokens)}
+                    </td>
+                    <td className="is-num g-mono">
+                      {formatCachedTokens(row.cached_read_tokens, row.cached_write_tokens)}
+                    </td>
+                    <td className="is-num g-mono">{formatCostUsd(row.cost_usd)}</td>
+                    <td className="is-action">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconRight={<ArrowRight size={13} />}
+                        onClick={() => onViewProfileRequests?.(row.profile)}
+                      >
+                        View requests
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </Card>
 

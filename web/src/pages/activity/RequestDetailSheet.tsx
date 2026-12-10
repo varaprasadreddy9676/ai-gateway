@@ -22,6 +22,8 @@ import {
   copyToClipboard,
   extractErrorMessage,
   extractErrorType,
+  formatCachedTokens,
+  formatCostUsd,
   formatDuration,
   formatExactTime,
   formatRelativeTime,
@@ -97,6 +99,18 @@ export function RequestDetailSheet({
     typeof usageRec.output_tokens === 'number'
       ? usageRec.output_tokens
       : request?.output_tokens
+  const cachedReadTokens =
+    typeof usageRec.cached_read_tokens === 'number'
+      ? usageRec.cached_read_tokens
+      : request?.cached_read_tokens
+  const cachedWriteTokens =
+    typeof usageRec.cached_write_tokens === 'number'
+      ? usageRec.cached_write_tokens
+      : request?.cached_write_tokens
+  const costUsd =
+    typeof usageRec.cost_usd === 'number'
+      ? usageRec.cost_usd
+      : request?.cost_usd
 
   const errorVal = detail.error ?? request?.error
   const errorMsg = extractErrorMessage(errorVal)
@@ -183,6 +197,20 @@ export function RequestDetailSheet({
               <dt>Tokens (in / out)</dt>
               <dd className="g-mono">{formatTokenPair(inTokens, outTokens)}</dd>
             </div>
+            {(cachedReadTokens !== undefined || cachedWriteTokens !== undefined) && (
+              <div className="g-kv-item">
+                <dt>Cached (read / write)</dt>
+                <dd className="g-mono">
+                  {formatCachedTokens(cachedReadTokens, cachedWriteTokens)}
+                </dd>
+              </div>
+            )}
+            {costUsd !== undefined && (
+              <div className="g-kv-item">
+                <dt>Cost</dt>
+                <dd className="g-mono">{formatCostUsd(costUsd)}</dd>
+              </div>
+            )}
             <div className="g-kv-item">
               <dt>Request ID</dt>
               <dd>
@@ -316,7 +344,13 @@ export function RequestDetailSheet({
                         status,
                         started_at: startedAt ?? null,
                         duration_ms: durationMs ?? null,
-                        usage: { input_tokens: inTokens ?? null, output_tokens: outTokens ?? null },
+                        usage: {
+                          input_tokens: inTokens ?? null,
+                          output_tokens: outTokens ?? null,
+                          cached_read_tokens: cachedReadTokens ?? null,
+                          cached_write_tokens: cachedWriteTokens ?? null,
+                          ...(costUsd !== undefined ? { cost_usd: costUsd } : {}),
+                        },
                       },
                       null,
                       2,

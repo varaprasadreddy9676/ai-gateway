@@ -93,6 +93,24 @@ export function formatTokenPair(input?: number | null, output?: number | null): 
   return `${hasIn ? formatCompactNumber(input) : '0'} / ${hasOut ? formatCompactNumber(output) : '0'}`
 }
 
+export function formatSuccessRate(rate?: number | null): string {
+  if (rate === null || rate === undefined || !Number.isFinite(rate)) return '—'
+  return `${(rate * 100).toFixed(1)}%`
+}
+
+export function formatCachedTokens(read?: number | null, write?: number | null): string {
+  const readNum = typeof read === 'number' && Number.isFinite(read) ? read : 0
+  const writeNum = typeof write === 'number' && Number.isFinite(write) ? write : 0
+  if (readNum === 0 && writeNum === 0) return '—'
+  return `${formatCompactNumber(readNum)} / ${formatCompactNumber(writeNum)}`
+}
+
+export function formatCostUsd(usd?: number | null): string {
+  if (usd === null || usd === undefined || !Number.isFinite(usd)) return '—'
+  if (usd !== 0 && Math.abs(usd) < 0.01) return `$${usd.toFixed(4)}`
+  return `$${usd.toFixed(2)}`
+}
+
 export function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
