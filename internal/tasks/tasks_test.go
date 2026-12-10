@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -985,5 +986,192 @@ func TestTaskEventLastEventID(t *testing.T) {
 	appServer.ServeHTTP(res, req)
 	if strings.Contains(res.Body.String(), "event: ignored") || !strings.Contains(res.Body.String(), "event: resume") {
 		t.Fatalf("Last-Event-ID not honored: %s", res.Body.String())
+	}
+}
+
+func submitWorkspaceTask(t *testing.T, s seeded, instructions, workspace, idempotencyKey, sessionID string, wait int, extra map[string]any) (int, map[string]any) {
+	t.Helper()
+	input := map[string]any{"instructions": instructions}
+	if workspace != "" {
+		input["workspace"] = workspace
+	}
+	for k, v := range extra {
+		input[k] = v
+	}
+	payload := map[string]any{"profile": s.profile, "input": input}
+	if sessionID != "" {
+		payload["session_id"] = sessionID
+	}
+	body, _ := json.Marshal(payload)
+	url := "/v1/tasks"
+	if wait > 0 {
+		url += fmt.Sprintf("?wait=%d", wait)
+	}
+	req := httptest.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	if idempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", idempotencyKey)
+	}
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	var out map[string]any
+	_ = json.Unmarshal(res.Body.Bytes(), &out)
+	return res.Code, out
+}
+
+func TestWorkspaceMustBeInsideRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	t.Setenv("GW_WORKSPACE_ROOT", root)
+	repo := filepath.Join(root, "repo")
+	if err := os.MkdirAll(repo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "file.txt"), []byte("not a dir"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	escape := filepath.Join(root, "escape")
+	if err := os.Symlink(outside, escape); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	s := seed(t, 20)
+	if _, err := testDB.Exec(context.Background(), `UPDATE applications SET allow_workspaces=true WHERE id=$1`, s.app); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"..", "../outside", "a/../repo", repo, "/etc", "escape", "file.txt", "."} {
+		code, out := submitWorkspaceTask(t, s, "check", bad, "", "", 0, nil)
+		errObj, _ := out["error"].(map[string]any)
+		if code != http.StatusBadRequest || errObj["type"] != "invalid_workspace" {
+			t.Fatalf("workspace %q: status=%d body=%v", bad, code, out)
+		}
+	}
+	// Worker/runner also re-validates right before starting the container.
+	r, err := runner.NewFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Docker.Close()
+	if _, err = r.Run(context.Background(), runner.Request{Engine: "codex", Model: "fake", Instructions: "hi", Workspace: "escape"}, nil); !errors.Is(err, runner.ErrInvalidWorkspace) {
+		t.Fatalf("runner re-validation err=%v, want ErrInvalidWorkspace", err)
+	}
+}
+
+func TestWorkspaceRequiresAppPermission(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	otherRepo := filepath.Join(root, "repo2")
+	if err := os.MkdirAll(repo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(otherRepo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	s := seed(t, 20)
+
+	// Feature disabled when GW_WORKSPACE_ROOT is empty, even if app allows workspaces.
+	t.Setenv("GW_WORKSPACE_ROOT", "")
+	if _, err := testDB.Exec(context.Background(), `UPDATE applications SET allow_workspaces=true WHERE id=$1`, s.app); err != nil {
+		t.Fatal(err)
+	}
+	code, out := submitWorkspaceTask(t, s, "read", "repo", "", "", 0, nil)
+	errObj, _ := out["error"].(map[string]any)
+	if code != http.StatusForbidden || errObj["type"] != "workspace_not_allowed" {
+		t.Fatalf("feature off status=%d body=%v", code, out)
+	}
+
+	// Feature enabled, but application permission is false.
+	t.Setenv("GW_WORKSPACE_ROOT", root)
+	if _, err := testDB.Exec(context.Background(), `UPDATE applications SET allow_workspaces=false WHERE id=$1`, s.app); err != nil {
+		t.Fatal(err)
+	}
+	code, out = submitWorkspaceTask(t, s, "read", "repo", "", "", 0, nil)
+	errObj, _ = out["error"].(map[string]any)
+	if code != http.StatusForbidden || errObj["type"] != "workspace_not_allowed" {
+		t.Fatalf("unpermitted app status=%d body=%v", code, out)
+	}
+
+	// Enable permission and verify idempotency includes input.workspace.
+	if _, err := testDB.Exec(context.Background(), `UPDATE applications SET allow_workspaces=true WHERE id=$1`, s.app); err != nil {
+		t.Fatal(err)
+	}
+	code, first := submitWorkspaceTask(t, s, "read", "repo", "ws-idem-key", "", 0, nil)
+	if code != http.StatusAccepted {
+		t.Fatalf("permitted submit status=%d body=%v", code, first)
+	}
+	code, replay := submitWorkspaceTask(t, s, "read", "repo", "ws-idem-key", "", 0, nil)
+	if code != http.StatusOK || replay["id"] != first["id"] {
+		t.Fatalf("idempotent replay status=%d body=%v", code, replay)
+	}
+	code, conflict := submitWorkspaceTask(t, s, "read", "repo2", "ws-idem-key", "", 0, nil)
+	errObj, _ = conflict["error"].(map[string]any)
+	if code != http.StatusConflict || errObj["type"] != "idempotency_conflict" {
+		t.Fatalf("idempotency conflict status=%d body=%v", code, conflict)
+	}
+}
+
+func TestTaskReadsMountedWorkspace(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("GW_WORKSPACE_ROOT", root)
+	t.Setenv("GW_FILES_DIR", t.TempDir())
+	repo := filepath.Join(root, "checkout")
+	if err := os.MkdirAll(repo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(repo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("checkout-secret-marker"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := seed(t, 20)
+	if _, err := testDB.Exec(context.Background(), `UPDATE applications SET allow_workspaces=true WHERE id=$1`, s.app); err != nil {
+		t.Fatal(err)
+	}
+	startWorker(t)
+
+	// One-off task: reads checkout file, fails to write to /workspace, uses inline file & output_schema in /inputs, writes /out.
+	schema := map[string]any{"type": "object", "properties": map[string]any{"answer": map[string]string{"type": "string"}}, "required": []string{"answer"}}
+	body, _ := json.Marshal(map[string]any{
+		"profile":       s.profile,
+		"input":         map[string]any{"instructions": "READ_FILE README.md WRITE_WORKSPACE WRITE_OUT", "workspace": "checkout", "files": []map[string]string{{"name": "note.txt", "text": "inline"}}},
+		"output_schema": schema,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/tasks?wait=20", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	result, _ := out["result"].(map[string]any)
+	text, _ := result["text"].(string)
+	if !strings.Contains(text, "FILE_CONTENT=checkout-secret-marker") {
+		t.Fatalf("did not read mounted workspace file: %s", text)
+	}
+	if !strings.Contains(text, "WORKSPACE_WRITE=err:") || strings.Contains(text, "WORKSPACE_WRITE=ok") {
+		t.Fatalf("container was able to write to mounted workspace: %s", text)
+	}
+	if result["structured"] == nil {
+		t.Fatalf("structured output missing when workspace mounted: %v", result)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".gw-write-probe")); !os.IsNotExist(err) {
+		t.Fatalf("probe file created on host checkout: err=%v", err)
+	}
+
+	// Session turn also supports input.workspace.
+	sid, _ := createTestSession(t, s)
+	code, turnOut := submitWorkspaceTask(t, s, "READ_FILE README.md", "checkout", "", sid, 20, nil)
+	if code != http.StatusOK {
+		t.Fatalf("session turn status=%d body=%v", code, turnOut)
+	}
+	turnResult, _ := turnOut["result"].(map[string]any)
+	turnText, _ := turnResult["text"].(string)
+	if !strings.Contains(turnText, "FILE_CONTENT=checkout-secret-marker") {
+		t.Fatalf("session turn did not read mounted workspace: %s", turnText)
 	}
 }

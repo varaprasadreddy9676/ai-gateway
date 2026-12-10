@@ -112,9 +112,10 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name      string `json:"name"`
-		GroupName string `json:"group_name"`
-		Disabled  bool   `json:"disabled"`
+		Name            string `json:"name"`
+		GroupName       string `json:"group_name"`
+		Disabled        bool   `json:"disabled"`
+		AllowWorkspaces bool   `json:"allow_workspaces"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -123,7 +124,7 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_application", "name is required", nil)
 		return
 	}
-	a := store.Application{ID: chi.URLParam(r, "id"), Name: strings.TrimSpace(in.Name), Disabled: in.Disabled}
+	a := store.Application{ID: chi.URLParam(r, "id"), Name: strings.TrimSpace(in.Name), Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces}
 	if in.GroupName != "" {
 		a.GroupName = &in.GroupName
 	}

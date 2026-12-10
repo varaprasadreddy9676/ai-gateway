@@ -35,6 +35,7 @@ type Request struct {
 	Effort                     string
 	Speed                      string
 	Instructions               string
+	Workspace                  string
 	Files                      []File
 	OutputSchema               json.RawMessage
 	StateVolume                string
@@ -115,14 +116,25 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 			runErr = e
 		}
 	}()
-	workspace, outDir := filepath.Join(base, "workspace"), filepath.Join(base, "out")
-	if err = os.MkdirAll(workspace, 0755); err != nil {
+	filesDir, outDir := filepath.Join(base, "workspace"), filepath.Join(base, "out")
+	filesMountTarget := "/workspace"
+	workspaceMountSource := filesDir
+	if req.Workspace != "" {
+		resolvedWorkspace, wsErr := ResolveWorkspace(env("GW_WORKSPACE_ROOT", ""), req.Workspace)
+		if wsErr != nil {
+			return result, wsErr
+		}
+		workspaceMountSource = resolvedWorkspace
+		filesDir = filepath.Join(base, "inputs")
+		filesMountTarget = "/inputs"
+	}
+	if err = os.MkdirAll(filesDir, 0755); err != nil {
 		return result, err
 	}
 	if err = os.MkdirAll(outDir, 0777); err != nil {
 		return result, err
 	}
-	if err = os.Chmod(workspace, 0755); err != nil {
+	if err = os.Chmod(filesDir, 0755); err != nil {
 		return result, err
 	}
 	if err = os.Chmod(outDir, 0777); err != nil {
@@ -133,7 +145,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		if name == "." || filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
 			return result, fmt.Errorf("invalid workspace filename %q", f.Name)
 		}
-		p := filepath.Join(workspace, name)
+		p := filepath.Join(filesDir, name)
 		if err = os.MkdirAll(filepath.Dir(p), 0755); err != nil {
 			return result, err
 		}
@@ -170,11 +182,11 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	}
 	spec := engines.Spec{Model: req.Model, Effort: req.Effort, Speed: req.Speed, Instructions: req.Instructions}
 	if len(req.OutputSchema) > 0 {
-		schemaPath := filepath.Join(workspace, ".gw-output-schema.json")
+		schemaPath := filepath.Join(filesDir, ".gw-output-schema.json")
 		if err = os.WriteFile(schemaPath, req.OutputSchema, 0644); err != nil {
 			return result, err
 		}
-		spec.OutputSchema = "/workspace/.gw-output-schema.json"
+		spec.OutputSchema = filesMountTarget + "/.gw-output-schema.json"
 	}
 	account := engines.Account{StateVolume: req.ConfigDir}
 	config, env := engineHome(req.Engine)
@@ -193,12 +205,18 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		containerConfig.OpenStdin = true
 		containerConfig.StdinOnce = true
 	}
-	hostConfig := &containertypes.HostConfig{ReadonlyRootfs: true, NetworkMode: containertypes.NetworkMode(req.Network), CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, Resources: containertypes.Resources{PidsLimit: ptrInt64(256), Memory: req.Memory, NanoCPUs: req.NanoCPUs}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=536870912"}, Mounts: []mount.Mount{
-		{Type: mount.TypeBind, Source: workspace, Target: "/workspace", ReadOnly: true},
-		// A bind mount, not tmpfs: Docker discards tmpfs contents when the container stops, before they can be collected.
-		{Type: mount.TypeBind, Source: outDir, Target: "/out"},
-		{Type: mount.TypeVolume, Source: req.StateVolume, Target: config},
-	}}
+	mounts := []mount.Mount{
+		{Type: mount.TypeBind, Source: workspaceMountSource, Target: "/workspace", ReadOnly: true},
+	}
+	if req.Workspace != "" {
+		mounts = append(mounts, mount.Mount{Type: mount.TypeBind, Source: filesDir, Target: "/inputs", ReadOnly: true})
+	}
+	// A bind mount, not tmpfs: Docker discards tmpfs contents when the container stops, before they can be collected.
+	mounts = append(mounts,
+		mount.Mount{Type: mount.TypeBind, Source: outDir, Target: "/out"},
+		mount.Mount{Type: mount.TypeVolume, Source: req.StateVolume, Target: config},
+	)
+	hostConfig := &containertypes.HostConfig{ReadonlyRootfs: true, NetworkMode: containertypes.NetworkMode(req.Network), CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, Resources: containertypes.Resources{PidsLimit: ptrInt64(256), Memory: req.Memory, NanoCPUs: req.NanoCPUs}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=536870912"}, Mounts: mounts}
 	created, err := r.Docker.ContainerCreate(runCtx, containerConfig, hostConfig, nil, nil, "")
 	if err != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {

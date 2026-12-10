@@ -18,6 +18,13 @@ if "READ_FILE" in prompt:
             prompt += " FILE_CONTENT=" + input_file.read()
     except (OSError, IndexError):
         prompt += " FILE_CONTENT=<unreadable>"
+if "WRITE_WORKSPACE" in prompt:
+    try:
+        with open("/workspace/.gw-write-probe", "w", encoding="utf-8") as probe:
+            probe.write("x")
+        prompt += " WORKSPACE_WRITE=ok"
+    except OSError as exc:
+        prompt += f" WORKSPACE_WRITE=err:{exc.errno}"
 if "FAIL_AUTH" in prompt and os.environ.get("FAKECLI_AUTH_FAILURE", "1") != "0":
     print("authentication expired", file=sys.stderr); sys.exit(42)
 if "SLEEP_" in prompt:

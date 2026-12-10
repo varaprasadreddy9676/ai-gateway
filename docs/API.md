@@ -61,6 +61,7 @@ Tasks run instructions against a named routing profile, either asynchronously or
 |---|---|---|---|
 | `profile` | `string` | Yes | Must match an existing profile name (`400 invalid_profile`). |
 | `input.instructions` | `string` | Yes | Non-whitespace prompt (`400 invalid_task` if blank). |
+| `input.workspace` | `string` | No | Relative path under `GW_WORKSPACE_ROOT` to mount read-only at `/workspace`. Requires `GW_WORKSPACE_ROOT` to be configured and `allow_workspaces: true` on the application (`403 workspace_not_allowed`); must be a relative path with no `..` that resolves via symlinks to an existing directory inside `GW_WORKSPACE_ROOT` (`400 invalid_workspace`). |
 | `input.files` | `array` | No | Inline UTF-8 files `{"name": "path/file.txt", "text": "..."}` mounted read-only under `/workspace`. Total `text` size across all files in a task must not exceed 1 MiB (`413 files_too_large`). |
 | `input.file_ids` | `array` | No | IDs returned by `POST /v1/files`; files must belong to the calling application and be input files. They are mounted read-only under `/workspace`; duplicate workspace names return `400 duplicate_file_name`. |
 | `output_schema` | `any JSON` | No | Written to `/workspace/.gw-output-schema.json` for structured output. |
@@ -268,6 +269,8 @@ Local `ollama` and `openai_compatible` accounts require `config.base_url` (valid
 | `GET` | `/admin/v1/applications/{id}/accounts` | List allowed account IDs (`{"account_ids": [...]}`) | `200 OK` |
 | `PUT` | `/admin/v1/applications/{id}/accounts` | Replace allowed account IDs (body: `["acct1", ...]` or `{"account_ids": ["acct1", ...]}`) | `200 OK` |
 
+Application payloads accept and return `allow_workspaces` (`boolean`, default `false`) on create (`POST /admin/v1/applications`) and update (`PUT /admin/v1/applications/{id}`).
+
 ### Profiles
 
 | Method | Path | Description | Success Status |
@@ -327,8 +330,9 @@ Every HTTP response includes an `X-Request-ID` header (32 hex characters). JSON 
 
 Common error statuses and types:
 
-- `400`: `invalid_request` (malformed JSON or unknown fields via `DisallowUnknownFields`), `invalid_task`, `invalid_wait`, `invalid_profile`, `invalid_session`, `invalid_account`, `invalid_application`, `invalid_credentials`, `invalid_accounts`, `invalid_filter`, `invalid_multipart`, `invalid_file`, `duplicate_file_name`, `missing_files`, `unsupported_capability`.
+- `400`: `invalid_request` (malformed JSON or unknown fields via `DisallowUnknownFields`), `invalid_task`, `invalid_wait`, `invalid_profile`, `invalid_session`, `invalid_account`, `invalid_application`, `invalid_credentials`, `invalid_accounts`, `invalid_filter`, `invalid_multipart`, `invalid_file`, `duplicate_file_name`, `missing_files`, `invalid_workspace`, `unsupported_capability`.
 - `401`: `unauthorized`.
+- `403`: `workspace_not_allowed`.
 - `404`: `not_found` (missing resource, wrong owning application, or router 404).
 - `405`: `method_not_allowed`.
 - `409`: `idempotency_conflict`, `account_in_use`, `account_update_conflict`, `application_in_use`, `application_update_conflict`, `login_failed`, `login_input_failed`, `logout_failed`, `health_check_failed`, `task_not_active`.

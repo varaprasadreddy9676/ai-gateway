@@ -191,6 +191,9 @@ func (s *Server) adminTaskDetails(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	request := map[string]any{"application": map[string]any{"id": trace.ApplicationID, "name": trace.Application}, "profile": trace.Profile, "session_id": trace.SessionID, "idempotency_key": trace.IdempotencyKey, "instructions": redactValue(input.Instructions), "inline_files": inlineFiles, "uploaded_files": uploadedFiles, "output_schema": redactEvent(trace.OutputSchema), "submitted_at": trace.SubmittedAt, "client_request_id": trace.ClientRequestID}
+	if trace.Workspace != nil && *trace.Workspace != "" {
+		request["workspace"] = *trace.Workspace
+	}
 	var result struct {
 		Text         string `json:"text"`
 		Structured   any    `json:"structured"`

@@ -382,6 +382,9 @@ components:
         instructions:
           type: string
           minLength: 1
+        workspace:
+          type: string
+          description: "Optional relative path under `GW_WORKSPACE_ROOT` to mount read-only at `/workspace`."
         files:
           type:
             - array
@@ -1030,6 +1033,9 @@ components:
         disabled:
           type: boolean
           default: false
+        allow_workspaces:
+          type: boolean
+          default: false
 
     Application:
       type: object
@@ -1038,6 +1044,7 @@ components:
         - name
         - group_name
         - disabled
+        - allow_workspaces
       properties:
         id:
           type: string
@@ -1048,6 +1055,8 @@ components:
             - string
             - "null"
         disabled:
+          type: boolean
+        allow_workspaces:
           type: boolean
 
     CreatedAppKey:
@@ -1891,6 +1900,8 @@ paths:
                 $ref: '#/components/schemas/FileMetadata'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '500':
@@ -1910,6 +1921,8 @@ paths:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -1949,6 +1962,8 @@ paths:
                 type: string
                 format: binary
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2009,6 +2024,8 @@ paths:
                 $ref: '#/components/schemas/Session'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '500':
@@ -2044,6 +2061,8 @@ paths:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2109,6 +2128,8 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '409':
@@ -2141,6 +2162,8 @@ paths:
                 $ref: '#/components/schemas/Task'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
     delete:
@@ -2163,6 +2186,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Task'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2190,6 +2215,8 @@ paths:
                 items:
                   $ref: '#/components/schemas/FileMetadata'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2225,6 +2252,8 @@ paths:
               schema:
                 type: string
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2272,6 +2301,8 @@ paths:
         '400':
           $ref: '#/components/responses/ErrorResponse'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2429,6 +2460,8 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '409':
@@ -2450,6 +2483,8 @@ paths:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2539,6 +2574,8 @@ paths:
                 $ref: '#/components/schemas/AccountDetailsResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '500':
@@ -2565,6 +2602,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/StartLoginResponse'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2593,6 +2632,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/StatusResponse'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2631,6 +2672,8 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '503':
@@ -2650,6 +2693,8 @@ paths:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2679,6 +2724,8 @@ paths:
                 $ref: '#/components/schemas/LoginSession'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '500':
@@ -2700,6 +2747,8 @@ paths:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2817,6 +2866,8 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '409':
@@ -2836,6 +2887,8 @@ paths:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2863,6 +2916,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplicationDetailsResponse'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2892,6 +2947,8 @@ paths:
                   $ref: '#/components/schemas/AppKeySummary'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '500':
@@ -2917,6 +2974,8 @@ paths:
                 $ref: '#/components/schemas/CreatedAppKey'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '500':
@@ -2938,6 +2997,8 @@ paths:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -2964,6 +3025,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApplicationAccountsResponse'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -3008,6 +3071,8 @@ paths:
         '400':
           $ref: '#/components/responses/ErrorResponse'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -3093,6 +3158,8 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
     delete:
@@ -3110,6 +3177,8 @@ paths:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
@@ -3199,6 +3268,8 @@ paths:
                 additionalProperties: true
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
 
@@ -3270,6 +3341,8 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
         '500':
@@ -3299,6 +3372,8 @@ paths:
                 format: binary
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
 
@@ -3323,6 +3398,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdminCancelTaskResponse'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
