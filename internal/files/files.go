@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -140,6 +141,9 @@ func (s *Store) Save(ctx context.Context, appID, taskID, kind, name, contentType
 			}
 		}
 	} else if err != nil {
+		return Metadata{}, err
+	}
+	if err = s.matchRootOwner(filepath.Dir(blob), blob); err != nil {
 		return Metadata{}, err
 	}
 	id, err := newID()
@@ -412,3 +416,26 @@ func (s *Store) Open(ctx context.Context, appID, id string) (Metadata, *os.File,
 // EnsureBlobPresent reports missing content as an error rather than returning a
 // path that the worker cannot use.
 func (s *Store) EnsureBlobPresent(path string) error { _, err := os.Stat(path); return err }
+
+// matchRootOwner gives paths the owner of the storage root. The worker runs as root and the API
+// server as uid 1000; both share this directory, so blobs written by either must stay readable
+// by the other.
+func (s *Store) matchRootOwner(paths ...string) error {
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	info, err := os.Stat(s.cfg.Dir)
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil
+	}
+	for _, p := range paths {
+		if err := os.Lchown(p, int(st.Uid), int(st.Gid)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

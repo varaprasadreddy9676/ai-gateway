@@ -1,8 +1,10 @@
 services:
   gw-init:
     image: alpine:3.21
-    entrypoint: ["/bin/sh", "-c", "test -s /run/secrets/admin_token && test -s /run/secrets/master_key"]
+    # Checks the secrets exist and hands the shared files volume to the gateway user (uid 1000).
+    entrypoint: ["/bin/sh", "-c", "test -s /run/secrets/admin_token && test -s /run/secrets/master_key && chown 1000:1000 /data/files && chmod 750 /data/files"]
     secrets: [admin_token, master_key]
+    volumes: [gwfiles:/data/files]
     restart: "no"
   postgres:
     image: postgres:17-alpine
@@ -42,7 +44,10 @@ services:
       GW_ADMIN_TOKEN_FILE: /run/secrets/admin_token
       GW_MASTER_KEY_FILE: /run/secrets/master_key
       GW_LISTEN: :8080
+      GW_FILES_DIR: /data/files
     secrets: [admin_token, master_key]
+    # Uploaded files and task artifacts; shared with the worker.
+    volumes: [gwfiles:/data/files]
     ports: ["127.0.0.1:8080:8080"]
     depends_on:
       gw-init: {condition: service_completed_successfully}
@@ -56,6 +61,7 @@ services:
       GW_RUNNER_IMAGE: ${GW_RUNNER_IMAGE:-gw-runner:dev}
       GW_RUNNER_TMP_DIR: /tmp/ai-gateway-tasks
       GW_MASTER_KEY_FILE: /run/secrets/master_key
+      GW_FILES_DIR: /data/files
     secrets: [master_key]
     # The worker is the only service with Docker access. It runs as root inside its container so it can
     # use the Docker socket; agent sandboxes it starts run as uid 1000 with no Docker access.
@@ -65,6 +71,7 @@ services:
       # Task folders are bind-mounted into sandboxes by the Docker daemon, so the same path must exist
       # on the host and inside the worker.
       - "/tmp/ai-gateway-tasks:/tmp/ai-gateway-tasks"
+      - "gwfiles:/data/files"
     networks: [default, gw-agents]
     depends_on:
       gw-init: {condition: service_completed_successfully}
@@ -78,6 +85,7 @@ secrets:
     file: ./secrets/master-key
 volumes:
   pgdata:
+  gwfiles:
 networks:
   gw-agents:
     name: gw-agents

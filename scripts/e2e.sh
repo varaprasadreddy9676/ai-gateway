@@ -24,4 +24,15 @@ task=$(curl --fail-with-body -sS -H "Authorization: Bearer $key" -H 'Content-Typ
 printf '%s' "$task" | jq -e '(.status == "succeeded") or (.result != null)' >/dev/null
 chat=$(curl --fail-with-body -sS -H "Authorization: Bearer $key" -H 'Content-Type: application/json' -d '{"model":"e2e-chat","messages":[{"role":"user","content":"say e2e-ok"}]}' "$base/v1/chat/completions")
 printf '%s' "$chat" | jq -e '.choices[0].message.content | length > 0' >/dev/null
+# Uploaded file used as task input (needs the shared files volume in Compose).
+upload_dir=$(mktemp -d)
+printf 'e2e-file-ok' > "$upload_dir/note.txt"
+file_id=$(curl --fail-with-body -sS -H "Authorization: Bearer $key" -F "file=@$upload_dir/note.txt" "$base/v1/files" | jq -r 'if type=="array" then .[0].id else (.data // .files // [.])[0].id end')
+rm -rf "$upload_dir"
+file_task=$(curl --fail-with-body -sS -H "Authorization: Bearer $key" -H 'Content-Type: application/json' -d "{\"profile\":\"e2e-chat\",\"input\":{\"instructions\":\"READ_FILE note.txt WRITE_OUT\",\"file_ids\":[\"$file_id\"]}}" "$base/v1/tasks?wait=120")
+printf '%s' "$file_task" | jq -e '.result.text | contains("e2e-file-ok")' >/dev/null
+# The artifact the task wrote (worker stores it, API server serves it).
+file_task_id=$(printf '%s' "$file_task" | jq -r .id)
+artifact_id=$(curl --fail-with-body -sS -H "Authorization: Bearer $key" "$base/v1/tasks/$file_task_id/artifacts" | jq -r 'if type=="array" then .[0].id else (.data // .artifacts)[0].id end')
+curl --fail-with-body -sS -H "Authorization: Bearer $key" "$base/v1/files/$artifact_id/content" | grep -q 'fake artifact'
 printf 'e2e passed\n'
