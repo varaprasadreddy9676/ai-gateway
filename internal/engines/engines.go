@@ -196,15 +196,25 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 			if typ == "thread.started" {
 				out.SessionID = textAt(m["thread_id"])
 			}
-			if typ == "item.completed" {
+			if typ == "item.started" || typ == "item.completed" {
 				item, _ := m["item"].(map[string]any)
-				if item["type"] == "agent_message" {
+				completed := typ == "item.completed"
+				if completed && item["type"] == "agent_message" {
 					out.Text = textAt(item["text"])
 					var structured any
 					if json.Unmarshal([]byte(out.Text), &structured) == nil {
 						out.Structured = structured
 					}
 					emit(Event{"message", out.Text})
+				}
+				if completed && item["type"] == "reasoning" {
+					emit(Event{"reasoning", map[string]any{"text": clipText(textAt(item["text"]))}})
+				}
+				if event, ok := codexItemEvent(item, completed); ok {
+					emit(event)
+				}
+				if completed && item["type"] == "error" {
+					emit(Event{"error", map[string]any{"message": clipText(textAt(item["message"]))}})
 				}
 			}
 			if typ == "turn.completed" {
@@ -220,15 +230,26 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 			}
 			if typ == "assistant" {
 				msg, _ := m["message"].(map[string]any)
+				textThis := ""
 				for _, c := range anySlice(msg["content"]) {
 					b, _ := c.(map[string]any)
-					if b["type"] == "text" {
-						out.Text += textAt(b["text"])
+					switch textAt(b["type"]) {
+					case "text":
+						textThis += textAt(b["text"])
+					case "thinking":
+						emit(Event{"reasoning", map[string]any{"text": clipText(textAt(b["thinking"]))}})
+					case "tool_use":
+						emit(Event{"tool_call", map[string]any{"id": textAt(b["id"]), "name": textAt(b["name"]), "input": clipAny(b["input"])}})
 					}
 				}
-				if out.Text != "" {
-					emit(Event{"message", out.Text})
+				out.Text += textThis
+				if textThis != "" {
+					emit(Event{"message", textThis})
 				}
+			}
+			if typ == "user" {
+				msg, _ := m["message"].(map[string]any)
+				claudeToolResult(anySlice(msg["content"]), emit)
 			}
 			if typ == "result" && m["is_error"] == true {
 				failure = textAt(m["result"])

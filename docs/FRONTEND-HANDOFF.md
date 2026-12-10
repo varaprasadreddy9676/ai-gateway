@@ -153,6 +153,22 @@ In `web/src/pages/profiles/ProfileEditorSheet.tsx`, add a **Policy** section to 
 workspace path or "none", plus `read-only` / `write` / `copy`. Session creation itself is an
 application API (`POST /v1/sessions`), not a console action, so no create form is needed.
 
+## Third handoff: render tool and reasoning events
+
+The task timeline now receives three additional SSE/event types. In `web/src/pages/TaskDetailPage.tsx`
+(the timeline renderer), add cases:
+
+- `tool_call`: show the tool name and a compact summary of `input` — `input.command` for Codex
+  commands, `input.query` for web search, `input.file_path`/`input.tool` otherwise; a collapsible
+  monospace JSON view for the full input.
+- `tool_result`: show `output` in a monospace block; if `is_error` is true use the error style and
+  show `exit_code` when present. `output` may be a string, array or object.
+- `reasoning`: subdued/collapsed by default, with the `text` body.
+
+Each payload is already capped at 4 KiB with a `(truncated)` suffix — render it as-is, don't assume
+the full command output. Optionally group `tool_call`/`tool_result` sharing an `id` into one
+expandable step. Keep the existing fallback for unknown event types.
+
 ## Notes
 
 - The console already has sessions, runtime configuration, budgets/alerts, webhooks, workspace

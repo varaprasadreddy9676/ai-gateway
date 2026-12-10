@@ -68,6 +68,14 @@ isolation boundary:
   `never`. The policy cannot escape the container, mount additional host paths, or widen the
   network; workspace mounts remain governed by `allow_workspaces`/`allow_workspace_writes`.
 
+## Task event payloads
+
+`tool_call`, `tool_result`, and `reasoning` events carry agent commands, tool arguments and output.
+They are bounded to 4 KiB per string and credential-redacted before being stored, so an API key
+echoed by a command does not end up in the trace. The final task result remains unredacted by
+design; enable `GW_TRACE_BODIES` only when you need captured prompts and responses, and treat the
+trace database as sensitive.
+
 ## Webhooks
 
 Webhook targets are administrator-configured, so the operator is trusted; the gateway still

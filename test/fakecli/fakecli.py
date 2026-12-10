@@ -77,10 +77,17 @@ if name == "codex":
     if schema_path:
         answer = json.dumps(structured)
     print(json.dumps({"type":"thread.started","thread_id":"fake-thread"}))
+    if "TOOL_EVENT" in prompt:
+        print(json.dumps({"type":"item.started","item":{"id":"cmd-1","type":"command_execution","command":"echo tool"}}))
+        print(json.dumps({"type":"item.completed","item":{"id":"cmd-1","type":"command_execution","command":"echo tool","aggregated_output":"tool-output","exit_code":0}}))
+        print(json.dumps({"type":"item.completed","item":{"id":"reason-1","type":"reasoning","text":"tool reasoning"}}))
     print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":answer}}))
     print(json.dumps({"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":2}}))
 elif name == "claude":
     print(json.dumps({"type":"system","subtype":"init","session_id":"fake-session"}))
+    if "TOOL_EVENT" in prompt:
+        print(json.dumps({"type":"assistant","message":{"content":[{"type":"thinking","thinking":"tool reasoning"},{"type":"tool_use","id":"tool-1","name":"Read","input":{"file_path":"notes.txt"}},{"type":"text","text":"using a tool"}]}}))
+        print(json.dumps({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-1","content":"tool-output"}]}}))
     print(json.dumps({"type":"assistant","message":{"content":[{"type":"text","text":answer}]}}))
     print(json.dumps({"type":"result","result":answer,"structured_output":structured,"usage":{"input_tokens":1,"output_tokens":2}}))
 else:
