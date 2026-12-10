@@ -94,6 +94,8 @@ services:
       GW_FILES_DIR: /data/files
       # Concurrent tasks per worker process (default 4).
       # GW_TASK_WORKERS: "4"
+      # Largest workspace that copy mode will duplicate (default 2 GiB).
+      # GW_WORKSPACE_COPY_MAX_BYTES: "2147483648"
       # To enable read-only workspace mounts (off by default), set GW_WORKSPACE_ROOT to an absolute
       # host path (empty = feature off) and uncomment the matching read-only bind mount below.
       # GW_WORKSPACE_ROOT: /tmp/ai-gateway-workspaces

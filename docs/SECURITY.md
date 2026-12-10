@@ -41,8 +41,14 @@ read-only.
 Writable mounts are a real risk: a prompt-injected agent can modify or delete anything the
 container user can reach under that directory, including files that other processes trust. Use
 a dedicated writable root containing disposable working copies, not your only checkout and not
-a directory holding secrets or credentials. Ensure UID 1000 can write it. Prefer having the
-agent return changes as `/out` artifacts and applying them in the application. The rest of the
+a directory holding secrets or credentials. Ensure UID 1000 can write it.
+
+Copy mode (`input.workspace_copy`) avoids that risk entirely: the worker duplicates the source
+into its task temp directory, mounts only the copy writable, and writes `changes.diff` and
+`changes.txt` into `/out`. The host directory is never writable. The copy is world-writable
+inside the worker's temp directory so the sandbox user can edit it, and it is removed with the
+task directory; a crashed worker can leave it under `GW_RUNNER_TMP_DIR` until cleanup. Prefer
+copy mode over writable mounts for any application you do not fully trust. The rest of the
 container remains read-only, capability-free and non-root.
 
 ## Webhooks
