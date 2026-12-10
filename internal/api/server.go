@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/go-chi/chi/v5"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ type Server struct {
 	Store      *store.Store
 	AdminToken string
 	Tasks      TaskSubmitter
+	Logins     *logins.Service
 }
 type envelope struct {
 	Error apiError `json:"error"`
@@ -44,6 +46,13 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/accounts", s.createAccount)
 		r.Put("/accounts/{id}", s.updateAccount)
 		r.Delete("/accounts/{id}", s.deleteAccount)
+		r.Post("/accounts/{id}/login", s.startLogin)
+		r.Post("/accounts/{id}/test", s.testAccount)
+		r.Post("/accounts/{id}/credentials", s.setCredentials)
+		r.Delete("/accounts/{id}/credentials", s.deleteCredentials)
+		r.Get("/logins/{sid}", s.getLogin)
+		r.Post("/logins/{sid}/input", s.loginInput)
+		r.Delete("/logins/{sid}", s.cancelLogin)
 		r.Get("/applications", s.listApps)
 		r.Post("/applications", s.createApp)
 		r.Put("/applications/{id}", s.updateApp)

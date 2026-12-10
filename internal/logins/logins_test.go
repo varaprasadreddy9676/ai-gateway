@@ -1,0 +1,309 @@
+package logins
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/docker/docker/client"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
+)
+
+var testStore *store.Store
+var dockerClient *client.Client
+var dockerAvailable bool
+
+func TestMain(m *testing.M) {
+	ctx := context.Background()
+	if _, err := exec.LookPath("docker"); err != nil {
+		os.Exit(m.Run())
+	}
+	if out, err := exec.Command("docker", "info", "--format", "{{.ServerVersion}}").Output(); err != nil || len(out) == 0 {
+		os.Exit(m.Run())
+	}
+	dockerAvailable = true
+	build := exec.Command("docker", "build", "-t", "gw-fakelogin:test", "../../test/fakelogin")
+	build.Env = append(os.Environ(), "DOCKER_BUILDKIT=0")
+	if err := build.Run(); err != nil {
+		dockerAvailable = false
+		os.Exit(m.Run())
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		dockerAvailable = false
+		os.Exit(m.Run())
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	out, err := exec.Command("docker", "run", "-d", "--rm", "-e", "POSTGRES_PASSWORD=gw", "-e", "POSTGRES_USER=gw", "-e", "POSTGRES_DB=gw", "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), "postgres:17").Output()
+	if err != nil {
+		dockerAvailable = false
+		os.Exit(m.Run())
+	}
+	pg := strings.TrimSpace(string(out))
+	dsn := fmt.Sprintf("postgres://gw:gw@127.0.0.1:%d/gw?sslmode=disable", port)
+	for i := 0; i < 60; i++ {
+		testStore, err = store.Open(ctx, dsn)
+		if err == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if testStore == nil {
+		_ = exec.Command("docker", "rm", "-f", pg).Run()
+		dockerAvailable = false
+		os.Exit(m.Run())
+	}
+	if err = testStore.Migrate(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "migrate:", err)
+		os.Exit(1)
+	}
+	dockerClient, err = client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		os.Exit(1)
+	}
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	keyPath := filepath.Join(os.TempDir(), fmt.Sprintf("gw-key-%d", os.Getpid()))
+	_ = os.WriteFile(keyPath, []byte(key), 0600)
+	_ = os.Setenv("GW_MASTER_KEY_FILE", keyPath)
+	code := m.Run()
+	dockerClient.Close()
+	testStore.Close()
+	_ = exec.Command("docker", "rm", "-f", pg).Run()
+	_ = os.Remove(keyPath)
+	os.Exit(code)
+}
+
+func service(t *testing.T) *Service {
+	t.Helper()
+	if !dockerAvailable || testStore == nil {
+		t.Skip("Docker daemon or PostgreSQL unavailable")
+	}
+	s, err := New(testStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Image = "gw-fakelogin:test"
+	s.SessionTimeout = 5 * time.Second
+	t.Cleanup(func() { s.Docker.Close() })
+	return s
+}
+func seedAccount(t *testing.T, engine, method string) string {
+	t.Helper()
+	id := "login-" + randomID()
+	vol := "gw-test-" + id
+	_, err := testStore.DB.Exec(context.Background(), `INSERT INTO accounts(id,name,engine,auth_method,state_volume) VALUES($1,$1,$2,$3,$4)`, id, engine, method, vol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = testStore.DB.Exec(context.Background(), `DELETE FROM accounts WHERE id=$1`, id)
+		_ = exec.Command("docker", "volume", "rm", "-f", vol).Run()
+	})
+	return id
+}
+func waitStatus(t *testing.T, s *Service, sid, want string) Session {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		v, err := s.Get(context.Background(), sid)
+		if err == nil && (v.Status == want || v.Status == "failed") {
+			if v.Status != want {
+				t.Fatalf("session status=%s output=%s", v.Status, v.Output)
+			}
+			return v
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	v, _ := s.Get(context.Background(), sid)
+	t.Fatalf("timed out waiting for %s: %+v", want, v)
+	return Session{}
+}
+
+func TestCodexDeviceLoginFlow(t *testing.T) {
+	s := service(t)
+	id := seedAccount(t, "codex", "subscription")
+	v, err := s.Start(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = waitStatus(t, s, v.ID, "waiting_for_user")
+	if v.VerificationURL == nil || v.UserCode == nil {
+		t.Fatalf("missing challenge: %+v", v)
+	}
+	if err = s.Input(context.Background(), v.ID, "approve-codex"); err != nil {
+		t.Fatal(err)
+	}
+	v = waitStatus(t, s, v.ID, "succeeded")
+	if strings.Contains(v.Output, "sk-abcdefghijklmnopqrstuvwxyz123456") || !strings.Contains(v.Output, "[REDACTED]") {
+		t.Fatalf("login output was not redacted: %s", v.Output)
+	}
+}
+func TestClaudePasteCodeFlow(t *testing.T) {
+	s := service(t)
+	id := seedAccount(t, "claude_code", "subscription")
+	v, err := s.Start(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = waitStatus(t, s, v.ID, "waiting_for_user")
+	if v.VerificationURL == nil {
+		t.Fatalf("Claude login URL not captured: %+v", v)
+	}
+	if err = s.Input(context.Background(), v.ID, "paste-code-123"); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, s, v.ID, "succeeded")
+	var expiry *time.Time
+	if err = testStore.DB.QueryRow(context.Background(), `SELECT login_expires_at FROM accounts WHERE id=$1`, id).Scan(&expiry); err != nil || expiry == nil {
+		t.Fatalf("expiry=%v err=%v", expiry, err)
+	}
+}
+func TestLoginCancelRemovesContainer(t *testing.T) {
+	s := service(t)
+	id := seedAccount(t, "codex", "subscription")
+	v, err := s.Start(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, s, v.ID, "waiting_for_user")
+	var cid string
+	_ = testStore.DB.QueryRow(context.Background(), `SELECT container_id FROM login_sessions WHERE id=$1`, v.ID).Scan(&cid)
+	if err = s.Cancel(context.Background(), v.ID); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = s.Get(context.Background(), v.ID)
+	if v.Status != "cancelled" {
+		t.Fatalf("status=%s", v.Status)
+	}
+	if _, err = s.Docker.ContainerInspect(context.Background(), cid); err == nil {
+		t.Fatal("container still exists")
+	}
+}
+func TestLoginTimeoutExpires(t *testing.T) {
+	s := service(t)
+	s.SessionTimeout = 450 * time.Millisecond
+	id := seedAccount(t, "codex", "subscription")
+	v, err := s.Start(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, s, v.ID, "expired")
+}
+
+func TestLoginRecoveryExpiresOrphan(t *testing.T) {
+	s := service(t)
+	id := seedAccount(t, "codex", "subscription")
+	if _, err := testStore.DB.Exec(context.Background(), `INSERT INTO login_sessions(id,account_id,status) VALUES('orphan-session',$1,'pending')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Get(context.Background(), "orphan-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Status != "expired" {
+		t.Fatalf("recovered session status=%s", v.Status)
+	}
+}
+
+func TestAccountStateIsolated(t *testing.T) {
+	s := service(t)
+	a := seedAccount(t, "codex", "subscription")
+	b := seedAccount(t, "codex", "subscription")
+	for _, item := range []struct{ id, approval string }{{a, "approve-account-A"}, {b, "approve-account-B"}} {
+		v, e := s.Start(context.Background(), item.id)
+		if e != nil {
+			t.Fatal(e)
+		}
+		waitStatus(t, s, v.ID, "waiting_for_user")
+		if e = s.Input(context.Background(), v.ID, item.approval); e != nil {
+			t.Fatal(e)
+		}
+		waitStatus(t, s, v.ID, "succeeded")
+	}
+	for _, item := range []struct{ id, want string }{{a, "account-A"}, {b, "account-B"}} {
+		var vol string
+		_ = testStore.DB.QueryRow(context.Background(), `SELECT state_volume FROM accounts WHERE id=$1`, item.id).Scan(&vol)
+		out, e := exec.Command("docker", "run", "--rm", "-v", vol+":/home/agent/.codex:ro", "gw-fakelogin:test", "cat", "/home/agent/.codex/auth.json").CombinedOutput()
+		if e != nil || !strings.Contains(string(out), item.want) {
+			t.Fatalf("volume %s output %s err %v", vol, out, e)
+		}
+		other := "account-B"
+		if item.want == "account-B" {
+			other = "account-A"
+		}
+		if strings.Contains(string(out), other) {
+			t.Fatalf("cross-account credential in %s: %s", vol, out)
+		}
+	}
+}
+func TestHealthCheckExpired(t *testing.T) {
+	s := service(t)
+	id := seedAccount(t, "claude_code", "subscription")
+	var vol string
+	_ = testStore.DB.QueryRow(context.Background(), `SELECT state_volume FROM accounts WHERE id=$1`, id).Scan(&vol)
+	_, err := exec.Command("docker", "run", "--rm", "--user", "0", "-v", vol+":/home/agent/.claude", "gw-fakelogin:test", "sh", "-c", "mkdir -p /home/agent/.claude && printf '{\"expired\": true}' > /home/agent/.claude/.credentials.json").CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.TestAccount(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	var health, detail string
+	_ = testStore.DB.QueryRow(context.Background(), `SELECT health,health_detail FROM accounts WHERE id=$1`, id).Scan(&health, &detail)
+	if health != "down" || detail != "login expired" {
+		t.Fatalf("health=%s detail=%s", health, detail)
+	}
+}
+func TestApiKeyNeverReturned(t *testing.T) {
+	s := service(t)
+	id := seedAccount(t, "agy", "api_key")
+	secret := "sk-test-secret-value-123456"
+	if err := s.SetAPIKey(context.Background(), id, secret); err != nil {
+		t.Fatal(err)
+	}
+	var raw []byte
+	_ = testStore.DB.QueryRow(context.Background(), `SELECT secret_enc FROM accounts WHERE id=$1`, id).Scan(&raw)
+	if strings.Contains(string(raw), secret) {
+		t.Fatal("plaintext API key in database")
+	}
+	accounts, err := testStore.ListAccounts(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(accounts)
+	if strings.Contains(string(encoded), secret) {
+		t.Fatal("API key returned by account API representation")
+	}
+	plain, err := s.DecryptAPIKey(context.Background(), id)
+	if err != nil || string(plain) != secret {
+		t.Fatalf("decryption failed: %v", err)
+	}
+}
+func TestOutputRedacted(t *testing.T) {
+	s := service(t)
+	id := seedAccount(t, "codex", "subscription")
+	if _, err := testStore.DB.Exec(context.Background(), `INSERT INTO login_sessions(id,account_id,status,output) VALUES('redact-test',$1,'failed',$2)`, id, Redact("token sk-abcdefghijklmnop Bearer abcdefghijklmnopqrstuvwxyz.abcdefghijklmnop.abcdefghijklmnop")); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Get(context.Background(), "redact-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"sk-abcdefghijklmnop", "abcdefghijklmnopqrstuvwxyz.abcdefghijklmnop.abcdefghijklmnop"} {
+		if strings.Contains(v.Output, secret) {
+			t.Fatalf("stored output contains token: %s", v.Output)
+		}
+	}
+}
