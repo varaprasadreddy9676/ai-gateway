@@ -1,32 +1,928 @@
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { Activity } from 'lucide-react'
-import { Button, Card, EmptyState, PageHeader } from '../components'
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Ban,
+  CircleCheck,
+  CircleHelp,
+  CircleX,
+  Clock,
+  Coins,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  FileText,
+  MessageSquare,
+  Play,
+  RotateCcw,
+  Timer,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { createApi } from '../api'
+import {
+  Badge,
+  Button,
+  Card,
+  CodeBlock,
+  ConfirmDialog,
+  CopyText,
+  EmptyState,
+  ErrorCard,
+  PageHeader,
+  ProviderMark,
+  Skeleton,
+  SkeletonList,
+  StatusPill,
+} from '../components'
+import { getAdminToken } from '../lib/auth'
+import { engineLabel } from '../lib/engines'
+import {
+  asArray,
+  asRecord,
+  copyToClipboard,
+  extractErrorMessage,
+  extractErrorType,
+  formatBytes,
+  formatDuration,
+  formatExactTime,
+  formatRelativeTime,
+  humanizeToken,
+  normalizeAdminTask,
+  openOrDownloadTaskFile,
+} from './activity/format'
+import './activity.css'
+
+const MarkdownAnswer = lazy(() => import('./activity/MarkdownAnswer'))
+
+type SectionId = 'section-request' | 'section-timeline' | 'section-response'
+
+const MINI_NAV_ITEMS: { id: SectionId; label: string }[] = [
+  { id: 'section-request', label: 'Request' },
+  { id: 'section-timeline', label: 'Timeline' },
+  { id: 'section-response', label: 'Response' },
+]
+
+function TimelineEventIcon({ type }: { type: string }) {
+  if (type === 'attempt_started') return <Play size={13} aria-hidden="true" />
+  if (type === 'delta' || type === 'message')
+    return <MessageSquare size={13} aria-hidden="true" />
+  if (type === 'usage') return <Coins size={13} aria-hidden="true" />
+  if (type === 'requeued') return <RotateCcw size={13} aria-hidden="true" />
+  if (type === 'result' || type === 'succeeded')
+    return <CircleCheck size={13} aria-hidden="true" />
+  if (type === 'timed_out') return <Timer size={13} aria-hidden="true" />
+  if (type === 'cancelled' || type === 'canceled')
+    return <Ban size={13} aria-hidden="true" />
+  if (type === 'attempt_failed' || type === 'failed')
+    return <CircleX size={13} aria-hidden="true" />
+  return <CircleHelp size={13} aria-hidden="true" />
+}
+
+function timelineTone(type: string): 'info' | 'success' | 'danger' | 'warn' | 'neutral' {
+  if (type === 'attempt_started') return 'info'
+  if (type === 'result' || type === 'succeeded') return 'success'
+  if (type === 'attempt_failed' || type === 'failed' || type === 'timed_out')
+    return 'danger'
+  if (type === 'requeued') return 'warn'
+  return 'neutral'
+}
 
 export function TaskDetailPage() {
   const { taskId } = useParams({ from: '/activity/tasks/$taskId' })
+  const token = getAdminToken()
+  const api = useMemo(() => createApi(token), [token])
+  const queryClient = useQueryClient()
+
+  const [activeSection, setActiveSection] = useState<SectionId>('section-request')
+  const [expandedInlineFiles, setExpandedInlineFiles] = useState<Set<number>>(
+    () => new Set(),
+  )
+
+  const appsQuery = useQuery({
+    queryKey: ['applications'],
+    queryFn: ({ signal }) => api.applications(signal),
+  })
+  const accountsQuery = useQuery({
+    queryKey: ['accounts'],
+    queryFn: ({ signal }) => api.accounts(signal),
+  })
+
+  const taskQuery = useQuery({
+    queryKey: ['admin-task-details', taskId],
+    queryFn: ({ signal }) => api.taskDetails(taskId, signal),
+    retry: false,
+    refetchInterval: (query) => {
+      if (!query.state.data) return false
+      const normalized = normalizeAdminTask(query.state.data)
+      return normalized.status === 'queued' || normalized.status === 'running'
+        ? 5000
+        : false
+    },
+  })
+
+  const cancelMutation = useMutation({
+    mutationFn: () => api.cancelAdminTask(taskId),
+    onSuccess: async () => {
+      toast.success('Task cancellation requested')
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin-task-details', taskId] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-tasks'] }),
+        queryClient.invalidateQueries({ queryKey: ['requests'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-overview'] }),
+      ])
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Failed to cancel task')
+    },
+  })
+
+  const task = useMemo(
+    () => (taskQuery.data ? normalizeAdminTask(taskQuery.data) : null),
+    [taskQuery.data],
+  )
+
+  // Observe sections to keep sticky mini-nav highlighted while scrolling.
+  useEffect(() => {
+    if (!task) return
+    const elements = MINI_NAV_ITEMS.map((item) =>
+      document.getElementById(item.id),
+    ).filter((el): el is HTMLElement => Boolean(el))
+    if (elements.length === 0 || typeof IntersectionObserver === 'undefined') return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
+        const first = visible[0]
+        if (first?.target.id) {
+          setActiveSection(first.target.id as SectionId)
+        }
+      },
+      { rootMargin: '-120px 0px -55% 0px', threshold: 0.05 },
+    )
+
+    for (const el of elements) observer.observe(el)
+    return () => observer.disconnect()
+  }, [task])
+
+  function scrollToSection(id: SectionId) {
+    setActiveSection(id)
+    const el = document.getElementById(id)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
+
+  function toggleInlineFile(index: number) {
+    setExpandedInlineFiles((prev) => {
+      const next = new Set(prev)
+      if (next.has(index)) next.delete(index)
+      else next.add(index)
+      return next
+    })
+  }
+
+  const apps = appsQuery.data ?? []
+  const accounts = accountsQuery.data ?? []
+  const accountNameMap = useMemo(
+    () => new Map(accounts.map((a) => [a.id, a.name])),
+    [accounts],
+  )
+
+  const request = asRecord(task?.request)
+  const response = asRecord(task?.response)
+  const reqApp = asRecord(request.application)
+
+  const profileName =
+    (typeof request.profile === 'string' && request.profile) || task?.profile || 'Task trace'
+
+  const appName =
+    (typeof reqApp.name === 'string' && reqApp.name) ||
+    task?.application ||
+    (task?.application_id
+      ? apps.find((a) => a.id === task.application_id)?.name
+      : undefined) ||
+    'Unassigned'
+
+  const attempts = asArray<Record<string, unknown>>(task?.attempts)
+  const latestAttempt = attempts.length > 0 ? attempts[attempts.length - 1] : undefined
+  const activeEngine =
+    task?.engine ||
+    (typeof latestAttempt?.engine === 'string' ? latestAttempt.engine : undefined)
+  const activeAccountName =
+    task?.account ||
+    (typeof latestAttempt?.account === 'string' ? latestAttempt.account : undefined) ||
+    (task?.account_id ? accountNameMap.get(task.account_id) : undefined) ||
+    (typeof latestAttempt?.account_id === 'string'
+      ? accountNameMap.get(latestAttempt.account_id)
+      : undefined) ||
+    (task?.status === 'queued' ? 'Waiting for worker' : 'Unassigned')
+
+  const startedIso =
+    task?.started_at ||
+    (typeof request.submitted_at === 'string' ? request.submitted_at : undefined) ||
+    task?.created_at
+
+  const isActive = task?.status === 'queued' || task?.status === 'running'
+
+  const instructions =
+    typeof request.instructions === 'string' ? request.instructions : ''
+  const inlineFiles = asArray<Record<string, unknown>>(request.inline_files)
+  const uploadedFiles = asArray<Record<string, unknown>>(request.uploaded_files)
+  const hasOutputSchema =
+    request.output_schema !== undefined &&
+    request.output_schema !== null &&
+    request.output_schema !== 'null'
+
+  const sessionId =
+    typeof request.session_id === 'string' && request.session_id
+      ? request.session_id
+      : undefined
+  const idempotencyKey =
+    typeof request.idempotency_key === 'string' && request.idempotency_key
+      ? request.idempotency_key
+      : undefined
+  const clientRequestId =
+    typeof request.client_request_id === 'string' && request.client_request_id
+      ? request.client_request_id
+      : undefined
+
+  const timeline = asArray<Record<string, unknown>>(task?.timeline)
+
+  const responseText = typeof response.text === 'string' ? response.text : ''
+  const responseStructured = response.structured
+  const hasStructured =
+    responseStructured !== undefined && responseStructured !== null
+  const responseError = response.error
+  const responseErrorMsg = extractErrorMessage(responseError)
+  const responseErrorType = extractErrorType(responseError)
+  const artifacts = asArray<Record<string, unknown>>(
+    response.artifacts ?? task?.artifacts,
+  )
+
+  const usageRec = asRecord(response.usage ?? task?.result_summary)
+  const inputTokens =
+    typeof usageRec.input_tokens === 'number' ? usageRec.input_tokens : undefined
+  const outputTokens =
+    typeof usageRec.output_tokens === 'number' ? usageRec.output_tokens : undefined
 
   return (
     <>
       <PageHeader
-        title="Task trace"
-        description="Full execution timeline, events, artifacts, and output for an agent task."
+        title={task ? profileName : 'Task trace'}
+        description={
+          task
+            ? `${appName} · Full request, execution timeline, and response trace.`
+            : 'Full execution timeline, events, artifacts, and output for an agent task.'
+        }
         breadcrumbs={[
           { label: 'Activity', to: '/activity' },
-          { label: taskId },
+          { label: 'Task' },
         ]}
         action={
-          <Link to="/activity" search={{ tab: 'tasks' }}>
-            <Button variant="secondary">Back to Activity</Button>
-          </Link>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+            <CopyText value={taskId} display={taskId.slice(0, 14)} label="ID" />
+            {task && isActive && (
+              <ConfirmDialog
+                title="Cancel this task?"
+                description="The running operation will be asked to stop and cannot be resumed."
+                trigger="Cancel"
+                triggerVariant="danger"
+                triggerSize="sm"
+                confirmLabel="Cancel task"
+                disabled={cancelMutation.isPending}
+                onConfirm={async () => {
+                  await cancelMutation.mutateAsync()
+                }}
+              />
+            )}
+            <Link to="/activity" search={{ tab: 'tasks' }}>
+              <Button variant="secondary" size="sm" icon={<ArrowLeft size={14} />}>
+                Back
+              </Button>
+            </Link>
+          </div>
         }
       />
-      <Card>
-        <EmptyState
-          icon={<Activity size={20} />}
-          title="Coming together"
-          description="Task timeline and artifact inspection are arriving in part 2."
+
+      {taskQuery.error && (
+        <ErrorCard
+          error={taskQuery.error}
+          title="Could not load task trace"
+          onRetry={() => void taskQuery.refetch()}
         />
-      </Card>
+      )}
+
+      {taskQuery.isLoading ? (
+        <>
+          <Skeleton height={48} />
+          <Card>
+            <SkeletonList rows={5} rowHeight={48} />
+          </Card>
+        </>
+      ) : !task && !taskQuery.error ? (
+        <Card>
+          <EmptyState
+            icon={<FileText size={20} />}
+            title="Task trace unavailable"
+            description="No trace data was returned for this task ID."
+            action={
+              <Link to="/activity" search={{ tab: 'tasks' }}>
+                <Button variant="secondary" size="sm">
+                  Back to agent tasks
+                </Button>
+              </Link>
+            }
+          />
+        </Card>
+      ) : task ? (
+        <>
+          <div className="g-trace-meta-strip" aria-label="Task summary">
+            <StatusPill status={task.status} />
+            <span className="g-trace-meta-sep" aria-hidden="true" />
+            <span className="g-trace-meta-item">
+              Profile <strong>{profileName}</strong>
+            </span>
+            <span className="g-trace-meta-sep" aria-hidden="true" />
+            <span className="g-trace-meta-item">
+              App <strong>{appName}</strong>
+            </span>
+            <span className="g-trace-meta-sep" aria-hidden="true" />
+            <span className="g-trace-meta-item">
+              {activeEngine && <ProviderMark engine={activeEngine} size="sm" />}
+              <span>{activeAccountName}</span>
+            </span>
+            <span className="g-trace-meta-sep" aria-hidden="true" />
+            <span className="g-trace-meta-item">
+              <Timer size={13} aria-hidden="true" />
+              <strong className="g-mono">
+                {task.status === 'running'
+                  ? 'Running'
+                  : formatDuration(task.duration_ms)}
+              </strong>
+            </span>
+            <span className="g-trace-meta-sep" aria-hidden="true" />
+            <span
+              className="g-trace-meta-item"
+              title={formatExactTime(startedIso)}
+            >
+              <Clock size={13} aria-hidden="true" />
+              <span>Started {formatRelativeTime(startedIso)}</span>
+            </span>
+          </div>
+
+          <nav className="g-sticky-nav" aria-label="Task trace sections">
+            {MINI_NAV_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`g-sticky-nav-link${activeSection === item.id ? ' is-active' : ''}`}
+                onClick={() => scrollToSection(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          {/* Section 1: Request */}
+          <Card
+            id="section-request"
+            className="g-trace-section"
+            title="Request"
+            description="Instructions, input files, and schema submitted to the gateway."
+          >
+            {(sessionId || idempotencyKey || clientRequestId) && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                {sessionId && (
+                  <CopyText value={sessionId} display={`session: ${sessionId.slice(0, 12)}`} label="session ID" />
+                )}
+                {idempotencyKey && (
+                  <CopyText value={idempotencyKey} display={`idem: ${idempotencyKey.slice(0, 12)}`} label="idempotency key" />
+                )}
+                {clientRequestId && (
+                  <CopyText value={clientRequestId} display={`req: ${clientRequestId.slice(0, 12)}`} label="client request ID" />
+                )}
+              </div>
+            )}
+
+            <div>
+              <div className="g-trace-subhead" style={{ marginBottom: 'var(--space-2)' }}>
+                <span className="g-trace-subhead-label">Instructions</span>
+                {instructions && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<Copy size={13} />}
+                    onClick={() => void copyToClipboard(instructions, 'Instructions copied')}
+                  >
+                    Copy
+                  </Button>
+                )}
+              </div>
+              {instructions ? (
+                <div className="g-trace-block">{instructions}</div>
+              ) : (
+                <p className="g-field-hint">No instructions were recorded.</p>
+              )}
+            </div>
+
+            {(inlineFiles.length > 0 || uploadedFiles.length > 0) && (
+              <div>
+                <div className="g-trace-subhead" style={{ marginBottom: 'var(--space-2)' }}>
+                  <span className="g-trace-subhead-label">
+                    Files ({inlineFiles.length + uploadedFiles.length})
+                  </span>
+                </div>
+                <div className="g-trace-file-list">
+                  {inlineFiles.map((file, idx) => {
+                    const name =
+                      typeof file.name === 'string' && file.name
+                        ? file.name
+                        : `Inline file ${idx + 1}`
+                    const size = typeof file.size === 'number' ? file.size : undefined
+                    const text = typeof file.text === 'string' ? file.text : ''
+                    const truncated = Boolean(file.truncated)
+                    const expanded = expandedInlineFiles.has(idx)
+
+                    return (
+                      <div key={`inline-${name}-${idx}`} className="g-trace-file-list">
+                        <div className="g-trace-file-row">
+                          <div className="g-trace-file-info">
+                            <FileText size={15} color="var(--text-2)" aria-hidden="true" />
+                            <span className="g-trace-file-name" title={name}>
+                              {name}
+                            </span>
+                            <Badge size="sm" variant="neutral">
+                              {formatBytes(size)}
+                            </Badge>
+                            {truncated && (
+                              <Badge size="sm" variant="warn">
+                                Preview truncated (64 KiB)
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="g-trace-file-actions">
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              icon={expanded ? <EyeOff size={13} /> : <Eye size={13} />}
+                              onClick={() => toggleInlineFile(idx)}
+                            >
+                              {expanded ? 'Hide' : 'View'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              icon={<Copy size={13} />}
+                              onClick={() => void copyToClipboard(text, `${name} copied`)}
+                            >
+                              Copy
+                            </Button>
+                          </div>
+                        </div>
+                        {expanded && (
+                          <pre className="g-trace-block g-mono">{text}</pre>
+                        )}
+                      </div>
+                    )
+                  })}
+
+                  {uploadedFiles.map((file, idx) => {
+                    const id = typeof file.id === 'string' ? file.id : ''
+                    const name =
+                      typeof file.name === 'string' && file.name ? file.name : 'Uploaded file'
+                    const size = typeof file.size === 'number' ? file.size : undefined
+                    const downloadPath =
+                      (typeof file.download_path === 'string' && file.download_path) ||
+                      (id ? `/admin/v1/tasks/${encodeURIComponent(taskId)}/files/${encodeURIComponent(id)}` : '')
+
+                    return (
+                      <div key={`uploaded-${id || idx}`} className="g-trace-file-row">
+                        <div className="g-trace-file-info">
+                          <FileText size={15} color="var(--text-2)" aria-hidden="true" />
+                          <span className="g-trace-file-name" title={name}>
+                            {name}
+                          </span>
+                          <Badge size="sm" variant="neutral">
+                            {formatBytes(size)}
+                          </Badge>
+                        </div>
+                        <div className="g-trace-file-actions">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            icon={<Eye size={13} />}
+                            disabled={!downloadPath}
+                            onClick={() => void openOrDownloadTaskFile(downloadPath, name, false)}
+                          >
+                            View
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<Download size={13} />}
+                            disabled={!downloadPath}
+                            onClick={() => void openOrDownloadTaskFile(downloadPath, name, true)}
+                          >
+                            Download
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {hasOutputSchema && (
+              <details className="g-trace-details">
+                <summary>Output schema</summary>
+                <div className="g-trace-details-body">
+                  <CodeBlock
+                    label="JSON Schema"
+                    code={JSON.stringify(request.output_schema, null, 2)}
+                  />
+                </div>
+              </details>
+            )}
+          </Card>
+
+          {/* Section 2: Timeline */}
+          <Card
+            id="section-timeline"
+            className="g-trace-section"
+            title="Timeline"
+            description="Ordered execution attempts, streamed chunks, usage, and failures."
+            action={
+              isActive ? (
+                <Badge variant="info" size="sm">
+                  Live updates
+                </Badge>
+              ) : undefined
+            }
+          >
+            {timeline.length === 0 ? (
+              <EmptyState
+                icon={<Clock size={20} />}
+                title="No timeline events yet"
+                description={
+                  isActive
+                    ? 'Waiting for the worker to emit execution events.'
+                    : 'This task has no recorded execution events.'
+                }
+              />
+            ) : (
+              <ol className="g-timeline">
+                {timeline.map((event, idx) => {
+                  const type = typeof event.type === 'string' ? event.type : 'event'
+                  const data = asRecord(event.data)
+                  const tone = timelineTone(type)
+                  const isDanger = tone === 'danger'
+
+                  const offsetMs =
+                    typeof event.offset_ms === 'number' ? event.offset_ms : null
+                  const offsetText =
+                    offsetMs !== null
+                      ? `${offsetMs >= 0 ? '+' : ''}${(offsetMs / 1000).toFixed(1)} s`
+                      : '—'
+                  const timestamp =
+                    typeof event.timestamp === 'string' ? event.timestamp : undefined
+
+                  const accountLabel =
+                    (typeof data.account_name === 'string' && data.account_name) ||
+                    (typeof data.account_id === 'string'
+                      ? accountNameMap.get(data.account_id) || data.account_id
+                      : '')
+                  const effort =
+                    typeof data.effort === 'string' && data.effort ? data.effort : ''
+                  const isFast = data.speed === 'fast'
+                  const streamedText =
+                    typeof data.text === 'string'
+                      ? data.text
+                      : typeof data.content === 'string'
+                        ? data.content
+                        : typeof data.message === 'string'
+                          ? data.message
+                          : ''
+                  const failureCause =
+                    extractErrorMessage(data.error) ||
+                    extractErrorMessage(data.message) ||
+                    (type === 'timed_out' ? 'Execution timed out' : 'Attempt failed')
+                  const retryingOn =
+                    typeof data.retrying_on === 'string' && data.retrying_on
+                      ? data.retrying_on
+                      : ''
+
+                  let summaryNode: ReactNode = humanizeToken(type)
+                  if (type === 'attempt_started') {
+                    const attemptNum =
+                      typeof event.attempt === 'number' && event.attempt > 0
+                        ? event.attempt
+                        : 1
+                    const eng =
+                      typeof data.engine === 'string' ? engineLabel(data.engine) : 'Unknown engine'
+                    const mdl =
+                      typeof data.model === 'string' && data.model
+                        ? data.model
+                        : 'Model not reported'
+                    summaryNode = (
+                      <>
+                        <span>
+                          Attempt {attemptNum} started · {eng} · {mdl}
+                          {accountLabel ? ` · ${accountLabel}` : ''}
+                        </span>
+                        {effort && (
+                          <Badge size="sm" variant="neutral">
+                            {effort} effort
+                          </Badge>
+                        )}
+                        {isFast && (
+                          <Badge size="sm" variant="accent">
+                            Fast
+                          </Badge>
+                        )}
+                      </>
+                    )
+                  } else if (type === 'delta') {
+                    const count =
+                      typeof data.count === 'number' && data.count > 1
+                        ? ` (${data.count} chunks)`
+                        : ''
+                    summaryNode = `Streamed ${streamedText.length.toLocaleString()} characters${count}`
+                  } else if (type === 'usage') {
+                    const inTok =
+                      typeof data.input_tokens === 'number' ? data.input_tokens : '—'
+                    const outTok =
+                      typeof data.output_tokens === 'number' ? data.output_tokens : '—'
+                    summaryNode = `Usage · ${inTok} in / ${outTok} out`
+                  } else if (type === 'attempt_failed') {
+                    summaryNode = `Attempt failed${accountLabel ? ` on ${accountLabel}` : ''}`
+                  } else if (type === 'failed') {
+                    summaryNode = 'Task failed'
+                  } else if (type === 'timed_out') {
+                    summaryNode = 'Task timed out'
+                  } else if (type === 'cancelled' || type === 'canceled') {
+                    summaryNode = 'Task cancelled'
+                  } else if (type === 'result') {
+                    summaryNode = 'Task completed'
+                  } else if (type === 'requeued') {
+                    summaryNode = 'Task requeued'
+                  } else if (type === 'message') {
+                    summaryNode = streamedText ? 'Message emitted' : 'Message'
+                  }
+
+                  return (
+                    <li key={`${type}-${idx}`} className="g-timeline-item">
+                      <div className="g-timeline-offset" title={formatExactTime(timestamp)}>
+                        {offsetText}
+                      </div>
+
+                      <div className="g-timeline-rail" aria-hidden="true">
+                        <span className={`g-timeline-node is-${tone}`}>
+                          <TimelineEventIcon type={type} />
+                        </span>
+                      </div>
+
+                      <div
+                        className={`g-timeline-content${isDanger ? ' is-danger' : ''}`}
+                      >
+                        <div className="g-timeline-head">
+                          <div className="g-timeline-summary">{summaryNode}</div>
+                          {timestamp && (
+                            <time
+                              className="g-timeline-time"
+                              dateTime={timestamp}
+                              title={formatExactTime(timestamp)}
+                            >
+                              {formatRelativeTime(timestamp)}
+                            </time>
+                          )}
+                        </div>
+
+                        {isDanger && (
+                          <div className="g-timeline-failure-box">
+                            <span>{failureCause}</span>
+                            {retryingOn && (
+                              <span className="g-timeline-retry-note">
+                                retrying on {retryingOn}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {(type === 'delta' || type === 'message') && streamedText && (
+                          <details className="g-trace-details">
+                            <summary>
+                              {type === 'delta'
+                                ? 'View streamed output'
+                                : 'View message text'}
+                            </summary>
+                            <div className="g-trace-details-body">
+                              <div className="g-trace-subhead" style={{ marginBottom: 'var(--space-2)' }}>
+                                <span className="g-field-hint">
+                                  {streamedText.length.toLocaleString()} characters
+                                </span>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  icon={<Copy size={13} />}
+                                  onClick={() =>
+                                    void copyToClipboard(streamedText, 'Streamed text copied')
+                                  }
+                                >
+                                  Copy
+                                </Button>
+                              </div>
+                              <pre className="g-trace-block g-mono">{streamedText}</pre>
+                            </div>
+                          </details>
+                        )}
+
+                        {event.data !== undefined && event.data !== null && (
+                          <details className="g-trace-details">
+                            <summary>Raw JSON</summary>
+                            <div className="g-trace-details-body">
+                              <CodeBlock
+                                label={`${type} payload`}
+                                code={JSON.stringify(event.data, null, 2)}
+                              />
+                            </div>
+                          </details>
+                        )}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ol>
+            )}
+
+            {attempts.length > 0 && (
+              <details className="g-trace-details">
+                <summary>Attempt details ({attempts.length})</summary>
+                <div className="g-trace-details-body">
+                  <CodeBlock
+                    label="Attempts JSON"
+                    code={JSON.stringify(attempts, null, 2)}
+                  />
+                </div>
+              </details>
+            )}
+          </Card>
+
+          {/* Section 3: Response */}
+          <Card
+            id="section-response"
+            className="g-trace-section"
+            title="Response"
+            description="Final rendered output, structured data, generated artifacts, and token usage."
+          >
+            {responseErrorMsg && (
+              <div className="g-error-card" role="alert">
+                <div className="g-error-card-main">
+                  <AlertTriangle size={18} className="g-error-card-icon" aria-hidden="true" />
+                  <div>
+                    <p className="g-error-card-title">
+                      {responseErrorType
+                        ? humanizeToken(responseErrorType)
+                        : humanizeToken(task.status)}
+                    </p>
+                    <p className="g-error-card-msg">{responseErrorMsg}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <div className="g-trace-subhead" style={{ marginBottom: 'var(--space-2)' }}>
+                <span className="g-trace-subhead-label">Answer</span>
+                {responseText && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<Copy size={13} />}
+                    onClick={() => void copyToClipboard(responseText, 'Answer copied')}
+                  >
+                    Copy
+                  </Button>
+                )}
+              </div>
+
+              {responseText ? (
+                <div className="g-trace-block">
+                  <Suspense fallback={<SkeletonList rows={3} rowHeight={24} />}>
+                    <MarkdownAnswer markdown={responseText} />
+                  </Suspense>
+                </div>
+              ) : !responseErrorMsg ? (
+                <p className="g-field-hint">
+                  {isActive
+                    ? 'Waiting for the task to finish generating a final answer…'
+                    : 'No final answer was recorded.'}
+                </p>
+              ) : null}
+            </div>
+
+            {hasStructured && (
+              <div>
+                <div className="g-trace-subhead" style={{ marginBottom: 'var(--space-2)' }}>
+                  <span className="g-trace-subhead-label">Structured output</span>
+                </div>
+                <CodeBlock
+                  label="Structured JSON"
+                  code={JSON.stringify(responseStructured, null, 2)}
+                />
+              </div>
+            )}
+
+            {artifacts.length > 0 && (
+              <div>
+                <div className="g-trace-subhead" style={{ marginBottom: 'var(--space-2)' }}>
+                  <span className="g-trace-subhead-label">
+                    Artifacts ({artifacts.length})
+                  </span>
+                </div>
+                <div className="g-trace-file-list">
+                  {artifacts.map((artifact, idx) => {
+                    const id = typeof artifact.id === 'string' ? artifact.id : ''
+                    const name =
+                      typeof artifact.name === 'string' && artifact.name
+                        ? artifact.name
+                        : `Artifact ${idx + 1}`
+                    const size =
+                      typeof artifact.size === 'number' ? artifact.size : undefined
+                    const contentType =
+                      typeof artifact.content_type === 'string' && artifact.content_type
+                        ? artifact.content_type
+                        : ''
+                    const downloadPath =
+                      (typeof artifact.download_path === 'string' &&
+                        artifact.download_path) ||
+                      (id
+                        ? `/admin/v1/tasks/${encodeURIComponent(taskId)}/files/${encodeURIComponent(id)}`
+                        : '')
+
+                    return (
+                      <div key={`artifact-${id || name}-${idx}`} className="g-trace-file-row">
+                        <div className="g-trace-file-info">
+                          <FileText size={15} color="var(--text-2)" aria-hidden="true" />
+                          <span className="g-trace-file-name" title={name}>
+                            {name}
+                          </span>
+                          <Badge size="sm" variant="neutral">
+                            {formatBytes(size)}
+                          </Badge>
+                          {contentType && (
+                            <span className="g-field-hint">{contentType}</span>
+                          )}
+                        </div>
+                        <div className="g-trace-file-actions">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            icon={<Download size={13} />}
+                            disabled={!downloadPath}
+                            title={
+                              downloadPath
+                                ? `Download ${name}`
+                                : 'Download unavailable (metadata only)'
+                            }
+                            onClick={() =>
+                              void openOrDownloadTaskFile(downloadPath, name, true)
+                            }
+                          >
+                            Download
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {(inputTokens !== undefined || outputTokens !== undefined) && (
+              <div className="g-token-strip" aria-label="Token usage">
+                <span>
+                  Input tokens: <strong>{(inputTokens ?? 0).toLocaleString()}</strong>
+                </span>
+                <span>
+                  Output tokens: <strong>{(outputTokens ?? 0).toLocaleString()}</strong>
+                </span>
+                <span>
+                  Total:{' '}
+                  <strong>
+                    {((inputTokens ?? 0) + (outputTokens ?? 0)).toLocaleString()}
+                  </strong>
+                </span>
+              </div>
+            )}
+          </Card>
+        </>
+      ) : null}
     </>
   )
 }
