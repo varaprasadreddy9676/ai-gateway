@@ -2,108 +2,1114 @@ import { expect, test, type Page } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 
-const root = path.resolve('screenshots')
-const accountRows = [
-  { id:'acct-codex', name:'Personal Codex', engine:'codex', auth_method:'subscription', health:'up', health_detail:'Authenticated', enabled:true, max_concurrency:2, group_name:'personal', config:{} },
-]
-const profileRows = [{ id:'prof-chat',name:'chat-fast',kind:'chat',capability:'chat',defaults:{temperature:0.2},timeout_s:90,targets:[{engine:'codex',model:'gpt-5-codex'},{engine:'claude_code',model:'sonnet'}] }]
-const apps = [{id:'app-demo',name:'Console demo',disabled:false}]
-const requests = { data:[{id:12,profile:'chat-fast',kind:'chat',engine:'codex',model:'gpt-5-codex',started_at:'2026-12-10T09:15:00Z',duration_ms:830,status:'succeeded',input_tokens:22,output_tokens:41}],limit:8,offset:0 }
-const usage = {requests:12,failures:1,input_tokens:340,output_tokens:912,duration_ms:23000}
-const adminTask = {id:'task-admin-1',application:'Console demo',application_id:'app-demo',profile:'chat-fast',engine:'codex',account:'Personal Codex',account_id:'acct-codex',status:'succeeded',attempt:1,created_at:'2026-12-10T09:00:00Z',started_at:'2026-12-10T09:00:01Z',duration_ms:4000}
-const adminTaskDetails = {task:adminTask,request:{application:{id:'app-demo',name:'Console demo'},profile:'chat-fast',instructions:'Explain this request',inline_files:[],uploaded_files:[],output_schema:null,submitted_at:'2026-12-10T09:00:00Z'},timeline:[{id:1,type:'attempt_started',attempt:1,timestamp:'2026-12-10T09:00:01Z',offset_ms:1000,data:{engine:'codex',model:'gpt-6.2-sol',account_id:'acct-codex',account_name:'Personal Codex'}},{id:2,type:'result',attempt:1,timestamp:'2026-12-10T09:00:04Z',offset_ms:4000,data:{text:'The final answer is **42**.'}}],response:{text:'The final answer is **42**.',structured:null,usage:{input_tokens:4,output_tokens:61},error:null,artifacts:[]},events:[],result_summary:{input_tokens:4,output_tokens:61},artifacts:[],attempts:[{attempt:1,status:'succeeded',engine:'codex',model:'gpt-6.2-sol',account:'Personal Codex',started_at:'2026-12-10T09:00:01Z',ended_at:'2026-12-10T09:00:04Z',duration_ms:3000}]}
+const screenshotsDir = path.resolve('screenshots')
 
-test.beforeEach(async ({page})=>{ page.on('dialog',dialog=>{ void dialog.dismiss(); throw new Error(`Unexpected native dialog: ${dialog.type()}`) }) })
-
-async function mockApi(page:Page) {
-  let loginPoll=0
-  const rows=[...accountRows]
-  const applicationRows=[...apps]
-  await page.addInitScript(()=>{localStorage.setItem('gateway.adminToken','e2e-admin')})
-  await page.route('**/admin/v1/accounts', async route=>{
-    if(route.request().method()==='POST') { const body=route.request().postDataJSON(); const item={...body,id:'acct-new',health:'unknown',config:{}}; rows.push(item); await route.fulfill({status:201,json:item}); return }
-    await route.fulfill({json:rows})
-  })
-  await page.route('**/admin/v1/accounts/acct-new/login',route=>route.fulfill({status:202,json:{session:{id:'login-1',account_id:'acct-new',status:'pending'}}}))
-  await page.route('**/admin/v1/logins/login-1',route=>{ if(route.request().method()==='DELETE') return route.fulfill({status:204,body:''}); loginPoll++; return route.fulfill({json:{id:'login-1',account_id:'acct-new',status:loginPoll<2?'waiting_for_user':'succeeded',verification_url:'https://accounts.example.test/device',user_code:'ABCD-EFGH',output:'Waiting for authentication'}}) })
-  await page.route('**/admin/v1/logins/login-1/input',route=>route.fulfill({status:204,body:''}))
-  await page.route('**/admin/v1/accounts/acct-new/test',route=>route.fulfill({json:{status:'checked'}}))
-  await page.route('**/admin/v1/accounts/*/test',route=>route.fulfill({json:{status:'checked'}}))
-  await page.route('**/admin/v1/accounts/*/models/refresh',route=>route.fulfill({status:202,body:''}))
-  await page.route('**/admin/v1/accounts/*/models',route=>route.fulfill({json:{models:[],last_refreshed_at:null,last_error:''}}))
-  await page.route('**/admin/v1/profiles',route=>route.fulfill({json:profileRows}))
-  await page.route('**/admin/v1/profiles/prof-chat',async route=>{if(route.request().method()==='PUT'){await route.fulfill({json:{...profileRows[0],...route.request().postDataJSON()}});return} await route.fulfill({json:profileRows[0]})})
-  await page.route('**/admin/v1/applications',async route=>{if(route.request().method()==='POST'){const body=route.request().postDataJSON();const app={id:'app-new',name:body.name,disabled:false};applicationRows.push(app);await route.fulfill({status:201,json:app});return}await route.fulfill({json:applicationRows})})
-  await page.route('**/admin/v1/applications/app-demo/accounts',route=>route.fulfill({json:{account_ids:['acct-codex']}}))
-  const keys:{id:string;prefix:string;created_at:string;last_used_at?:string;revoked?:boolean}[]=[]
-  await page.route('**/admin/v1/applications/*/keys',async route=>{if(route.request().method()==='POST'){const key={id:`key-${keys.length+1}`,prefix:'gwk_demo',created_at:'2026-12-10T09:00:00Z'};keys.push(key);await route.fulfill({status:201,json:{id:key.id,prefix:key.prefix,key:'gwk_demo_once'}});return}await route.fulfill({json:keys})})
-  await page.route('**/admin/v1/applications/app-demo/details',route=>route.fulfill({json:{application:{id:'app-demo',name:'Console demo',disabled:false},allowed_accounts:[{id:'acct-codex',name:'Personal Codex'}],keys,request_volume_7d:usage,last_activity:'2026-12-10T09:15:00Z'}}))
-  await page.route('**/admin/v1/accounts/acct-codex/details',route=>route.fulfill({json:{account:accountRows[0],applications:[{id:'app-demo',name:'Console demo',disabled:false}],recent_requests:requests.data,active_tasks:[],login_expires_at:null,last_health_check:'2026-12-10T09:00:00Z',engine_version:'1.2.3'}}))
-  await page.route('**/admin/v1/overview*',route=>route.fulfill({json:{requests:12,failures:1,success_rate:91.7,active_tasks:1,queued_tasks:2,connected_accounts:1,issues:[]}}))
-  await page.route('**/admin/v1/activity/series*',route=>route.fulfill({json:{data:[{bucket:'2026-12-09T00:00:00Z',requests:4,failures:0,tokens:30},{bucket:'2026-12-10T00:00:00Z',requests:8,failures:1,tokens:50}]}}))
-  await page.route('**/admin/v1/tasks?*',route=>route.fulfill({json:{data:[adminTask],limit:50,offset:0}}))
-  await page.route('**/admin/v1/tasks/task-admin-1/cancel',route=>route.fulfill({json:{task:{...adminTask,status:'cancelled'}}}))
-  await page.route('**/admin/v1/tasks/task-admin-1',route=>route.fulfill({json:adminTaskDetails}))
-  await page.route('**/admin/v1/usage*',route=>route.fulfill({json:usage}))
-  await page.route('**/admin/v1/requests*',route=>route.fulfill({json:requests}))
-  await page.route('**/admin/v1/system',route=>route.fulfill({status:404,json:{error:{type:'not_found',message:'route not found',request_id:'e2e-404'}}}))
-  await page.route('**/v1/chat/completions',route=>route.fulfill({status:200,contentType:'text/event-stream',body:'data: {"id":"chatcmpl-test","choices":[{"delta":{"content":"Hello from the mocked stream."}}]}\n\ndata: {"id":"chatcmpl-test","choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'}))
-  await page.route('**/v1/tasks',route=>route.fulfill({status:202,json:{id:'task-1',status:'queued',profile:'chat-fast'}}))
-  await page.route('**/v1/tasks/task-1/events',route=>route.fulfill({status:200,contentType:'text/event-stream',body:'event: attempt_started\ndata: {"engine":"codex","model":"gpt-5-codex","account_id":"acct-codex"}\n\nevent: usage\ndata: {"input_tokens":4,"output_tokens":61}\n\nevent: succeeded\ndata: {"text":"done"}\n\n'}))
-  await page.route('**/v1/tasks/task-1',route=>route.fulfill({json:{id:'task-1',status:'succeeded',duration_ms:850,result:{text:'done',usage:{input_tokens:4,output_tokens:61}}}}))
-  return rows
+interface MockOptions {
+  empty?: boolean
+  autoSucceedLogin?: boolean
 }
-async function open(page:Page,route='/console/') { await mockApi(page); await page.goto(route); await expect(page.getByRole('heading',{level:1}).first()).toBeVisible() }
 
-test('Accounts connect follows the official device-code flow',async({page})=>{
-  const rows=await mockApi(page); await page.goto('/console/accounts'); await page.getByRole('button',{name:'Connect account'}).click(); await page.getByLabel('Account name').fill('Work Codex'); await page.getByRole('button',{name:'Continue to sign-in'}).click(); await expect(page.getByRole('heading',{name:'Authenticate account'})).toBeVisible(); await expect(page.getByText('ABCD-EFGH')).toBeVisible(); await expect(page.getByRole('heading',{name:'Connection ready'})).toBeVisible({timeout:5000}); await page.getByRole('button',{name:'Test and finish'}).click(); await expect(page.getByRole('row').filter({hasText:'Work Codex'})).toBeVisible(); expect(rows.some(a=>a.name==='Work Codex')).toBeTruthy()
+interface MockState {
+  accounts: {
+    id: string
+    name: string
+    engine: string
+    auth_method: string
+    health: string
+    health_detail?: string | null
+    enabled: boolean
+    max_concurrency: number
+    group_name?: string | null
+    config: Record<string, unknown>
+  }[]
+  applications: {
+    id: string
+    name: string
+    group_name?: string | null
+    disabled: boolean
+  }[]
+  profiles: {
+    id: string
+    name: string
+    kind: string
+    capability?: string | null
+    defaults: Record<string, unknown>
+    timeout_s: number
+    targets: {
+      engine: string
+      model: string
+      account_id?: string
+      effort?: string
+      speed?: 'standard' | 'fast'
+      allow_custom_model?: boolean
+    }[]
+  }[]
+  keysByApp: Map<
+    string,
+    {
+      id: string
+      prefix: string
+      created_at: string
+      last_used_at?: string | null
+      revoked_at?: string | null
+    }[]
+  >
+  allowedByApp: Map<string, string[]>
+  cancelledLogins: string[]
+  deletedAccounts: string[]
+  refreshedAccountModels: string[]
+  revokedKeys: string[]
+  savedAccountLists: { appId: string; accountIds: string[] }[]
+  savedProfiles: unknown[]
+  taskQueries: URLSearchParams[]
+}
+
+const DEFAULT_ACCOUNT = {
+  id: 'acct-codex',
+  name: 'Personal Codex',
+  engine: 'codex',
+  auth_method: 'subscription',
+  health: 'up',
+  health_detail: 'Authenticated',
+  enabled: true,
+  max_concurrency: 2,
+  group_name: 'personal',
+  config: {},
+}
+
+const DEFAULT_APP = {
+  id: 'app-demo',
+  name: 'Console demo',
+  group_name: 'production',
+  disabled: false,
+}
+
+const DEFAULT_PROFILE = {
+  id: 'prof-chat',
+  name: 'chat-fast',
+  kind: 'model',
+  capability: 'chat',
+  defaults: { temperature: 0.2 },
+  timeout_s: 90,
+  targets: [
+    { engine: 'codex', model: 'gpt-5-codex' },
+    { engine: 'claude_code', model: 'sonnet' },
+  ],
+}
+
+const DEFAULT_USAGE = {
+  requests: 12,
+  failures: 1,
+  input_tokens: 340,
+  output_tokens: 912,
+  duration_ms: 23000,
+}
+
+const DEFAULT_REQUESTS = [
+  {
+    id: 12,
+    application_id: 'app-demo',
+    profile: 'chat-fast',
+    kind: 'chat',
+    engine: 'codex',
+    account_id: 'acct-codex',
+    model: 'gpt-5-codex',
+    started_at: '2026-12-10T09:15:00Z',
+    duration_ms: 830,
+    status: 'succeeded',
+    input_tokens: 22,
+    output_tokens: 41,
+  },
+]
+
+const DEFAULT_TASK = {
+  id: 'task-admin-1',
+  application: 'Console demo',
+  application_id: 'app-demo',
+  profile: 'chat-fast',
+  engine: 'codex',
+  // Intentionally pass raw account ID here to verify UI resolves the human-readable name.
+  account: 'acct-codex',
+  status: 'succeeded',
+  attempt: 1,
+  created_at: '2026-12-10T09:00:00Z',
+  started_at: '2026-12-10T09:00:01Z',
+  duration_ms: 4000,
+  result_summary: {
+    input_tokens: 4,
+    output_tokens: 61,
+  },
+}
+
+const DEFAULT_TASK_DETAILS = {
+  task: DEFAULT_TASK,
+  request: {
+    application: { id: 'app-demo', name: 'Console demo' },
+    profile: 'chat-fast',
+    instructions: 'Explain this request',
+    inline_files: [],
+    uploaded_files: [],
+    output_schema: null,
+    submitted_at: '2026-12-10T09:00:00Z',
+  },
+  timeline: [
+    {
+      id: 1,
+      type: 'attempt_started',
+      attempt: 1,
+      timestamp: '2026-12-10T09:00:01Z',
+      offset_ms: 1000,
+      data: {
+        engine: 'codex',
+        model: 'gpt-6.2-sol',
+        account_id: 'acct-codex',
+        account_name: 'Personal Codex',
+        effort: 'high',
+        speed: 'fast',
+      },
+    },
+    {
+      id: 2,
+      type: 'result',
+      attempt: 1,
+      timestamp: '2026-12-10T09:00:04Z',
+      offset_ms: 4000,
+      data: { text: 'The final answer is **42**.' },
+    },
+  ],
+  response: {
+    text: 'The final answer is **42**.',
+    structured: null,
+    usage: { input_tokens: 4, output_tokens: 61 },
+    error: null,
+    artifacts: [],
+  },
+  events: [],
+  result_summary: { input_tokens: 4, output_tokens: 61 },
+  artifacts: [],
+  attempts: [
+    {
+      attempt: 1,
+      status: 'succeeded',
+      engine: 'codex',
+      model: 'gpt-6.2-sol',
+      account_id: 'acct-codex',
+      account: 'Personal Codex',
+      started_at: '2026-12-10T09:00:01Z',
+      ended_at: '2026-12-10T09:00:04Z',
+      duration_ms: 3000,
+    },
+  ],
+}
+
+test.beforeEach(async ({ page }) => {
+  page.on('dialog', (dialog) => {
+    void dialog.dismiss()
+    throw new Error(`Unexpected native dialog: ${dialog.type()}`)
+  })
 })
 
-test('Profile editing keeps ordered targets and saves the change',async({page})=>{
-  let saved:any
-  await mockApi(page); await page.route('**/admin/v1/profiles/prof-chat',async route=>{if(route.request().method()==='PUT'){saved=route.request().postDataJSON();await route.fulfill({json:{...profileRows[0],...saved}})}else await route.fulfill({json:profileRows[0]})})
-  await page.goto('/console/profiles'); await page.getByRole('button',{name:'Edit'}).click(); await page.getByRole('button',{name:'Move target down'}).first().click(); await page.getByRole('button',{name:'Save profile'}).click(); await expect.poll(()=>saved?.targets?.[0]?.engine).toBe('claude_code'); await expect(page.getByText('Profile saved')).toBeVisible()
+async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState> {
+  const empty = Boolean(options.empty)
+  const autoSucceedLogin = options.autoSucceedLogin ?? true
+
+  const state: MockState = {
+    accounts: empty ? [] : [{ ...DEFAULT_ACCOUNT }],
+    applications: empty ? [] : [{ ...DEFAULT_APP }],
+    profiles: empty ? [] : [{ ...DEFAULT_PROFILE }],
+    keysByApp: new Map(),
+    allowedByApp: new Map(empty ? [] : [['app-demo', ['acct-codex']]]),
+    cancelledLogins: [],
+    deletedAccounts: [],
+    refreshedAccountModels: [],
+    revokedKeys: [],
+    savedAccountLists: [],
+    savedProfiles: [],
+    taskQueries: [],
+  }
+
+  let accountModels = [
+    {
+      model: 'gpt-5-codex',
+      label: 'GPT-5 Codex',
+      description: 'Flagship coding model',
+      efforts: ['low', 'medium', 'high'],
+      default_effort: 'medium',
+      speeds: [{ id: 'fast', name: 'Fast', description: '2x speed' }],
+      visible: true,
+    },
+  ]
+
+  let loginCounter = 0
+  let accountCounter = 0
+  let appCounter = 0
+  let keyCounter = 0
+  let profileCounter = 0
+  const loginPollCounts = new Map<string, number>()
+
+  await page.addInitScript(() => {
+    sessionStorage.setItem('gateway.adminToken', 'e2e-admin')
+    localStorage.setItem('gateway.adminToken', 'e2e-admin')
+  })
+
+  await page.route('**/admin/v1/**', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    const pathname = url.pathname
+    const method = req.method()
+
+    if (pathname === '/admin/v1/system') {
+      await route.fulfill({
+        json: {
+          services: [
+            {
+              name: 'gateway',
+              status: 'up',
+              version: '0.4.2',
+              uptime_s: 86400,
+              last_check: '2026-12-10T09:15:00Z',
+              managed: true,
+              actions: [],
+            },
+            {
+              name: 'postgres',
+              status: 'up',
+              version: '16.4',
+              uptime_s: 86400,
+              last_check: '2026-12-10T09:15:00Z',
+              managed: false,
+              actions: [],
+            },
+          ],
+          engines: [
+            {
+              engine: 'codex',
+              installed: true,
+              version: 'WARNING: proc unavailable\ncodex-cli 0.175.0',
+              auth_methods: ['subscription'],
+              capabilities: ['chat', 'agent'],
+            },
+            {
+              engine: 'claude_code',
+              installed: true,
+              version: 'claude 2.1.42',
+              auth_methods: ['subscription'],
+              capabilities: ['chat', 'agent'],
+            },
+          ],
+          worker: { online: true, last_heartbeat: '2026-12-10T09:15:00Z' },
+        },
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/accounts') {
+      if (method === 'POST') {
+        accountCounter += 1
+        const body = req.postDataJSON() as Record<string, unknown>
+        const item = {
+          id: `acct-new-${accountCounter}`,
+          name: String(body.name ?? 'New account'),
+          engine: String(body.engine ?? 'codex'),
+          auth_method: String(body.auth_method ?? 'subscription'),
+          health: 'unknown',
+          health_detail: null,
+          enabled: body.enabled !== false,
+          max_concurrency: Number(body.max_concurrency ?? 1),
+          group_name: typeof body.group_name === 'string' ? body.group_name : null,
+          config: (body.config as Record<string, unknown>) ?? {},
+        }
+        state.accounts.push(item)
+        await route.fulfill({ status: 201, json: item })
+        return
+      }
+      await route.fulfill({ json: state.accounts })
+      return
+    }
+
+    const accountSubMatch = pathname.match(/^\/admin\/v1\/accounts\/([^/]+)(?:\/(.+))?$/)
+    if (accountSubMatch) {
+      const accountId = decodeURIComponent(accountSubMatch[1])
+      const sub = accountSubMatch[2] ?? ''
+
+      if (!sub && method === 'DELETE') {
+        state.deletedAccounts.push(accountId)
+        state.accounts = state.accounts.filter((a) => a.id !== accountId)
+        await route.fulfill({ status: 204, body: '' })
+        return
+      }
+
+      if (sub === 'login' && method === 'POST') {
+        loginCounter += 1
+        const sid = `login-${loginCounter}`
+        loginPollCounts.set(sid, 0)
+        await route.fulfill({
+          status: 202,
+          json: {
+            session: {
+              id: sid,
+              account_id: accountId,
+              status: 'pending',
+              verification_url: 'https://accounts.example.test/device',
+              user_code: 'ABCD-EFGH',
+              output: 'Waiting for authentication',
+              created_at: '2026-12-10T09:00:00Z',
+              finished_at: null,
+            },
+          },
+        })
+        return
+      }
+
+      if (sub === 'test' && method === 'POST') {
+        await route.fulfill({ json: { status: 'checked' } })
+        return
+      }
+
+      if (sub === 'models/refresh' && method === 'POST') {
+        state.refreshedAccountModels.push(accountId)
+        accountModels = [
+          ...accountModels,
+          {
+            model: 'gpt-6-codex',
+            label: 'GPT-6 Codex',
+            description: 'Next-gen coding model',
+            efforts: ['low', 'medium', 'high'],
+            default_effort: 'high',
+            speeds: [{ id: 'fast', name: 'Fast', description: '2x speed' }],
+            visible: true,
+          },
+        ]
+        await route.fulfill({ status: 202, body: '' })
+        return
+      }
+
+      if (sub === 'models') {
+        await route.fulfill({
+          json: {
+            models: accountModels,
+            last_refreshed_at: '2026-12-10T09:00:00Z',
+            last_error: '',
+          },
+        })
+        return
+      }
+
+      if (sub === 'details') {
+        const account = state.accounts.find((a) => a.id === accountId) ?? DEFAULT_ACCOUNT
+        await route.fulfill({
+          json: {
+            account,
+            applications: empty ? [] : [DEFAULT_APP],
+            recent_requests: empty ? [] : DEFAULT_REQUESTS,
+            active_tasks: [],
+            login_expires_at: null,
+            last_health_check: '2026-12-10T09:00:00Z',
+            engine_version: '0.175.0',
+          },
+        })
+        return
+      }
+    }
+
+    const loginMatch = pathname.match(/^\/admin\/v1\/logins\/([^/]+)(?:\/(.+))?$/)
+    if (loginMatch) {
+      const sid = decodeURIComponent(loginMatch[1])
+      const sub = loginMatch[2] ?? ''
+      if (sub === 'input' && method === 'POST') {
+        await route.fulfill({ status: 204, body: '' })
+        return
+      }
+      if (!sub && method === 'DELETE') {
+        state.cancelledLogins.push(sid)
+        await route.fulfill({ status: 204, body: '' })
+        return
+      }
+      const nextCount = (loginPollCounts.get(sid) ?? 0) + 1
+      loginPollCounts.set(sid, nextCount)
+      const status = autoSucceedLogin && nextCount >= 2 ? 'succeeded' : 'waiting_for_user'
+      await route.fulfill({
+        json: {
+          id: sid,
+          account_id: state.accounts[state.accounts.length - 1]?.id ?? 'acct-new-1',
+          status,
+          verification_url: 'https://accounts.example.test/device',
+          user_code: 'ABCD-EFGH',
+          output: 'Waiting for authentication',
+          created_at: '2026-12-10T09:00:00Z',
+          finished_at: status === 'succeeded' ? '2026-12-10T09:00:03Z' : null,
+        },
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/models') {
+      await route.fulfill({
+        json: [
+          {
+            model: 'gpt-6-luna',
+            label: 'GPT-6-Luna',
+            description: 'Fast coding model',
+            efforts: ['low', 'medium', 'high'],
+            default_effort: 'medium',
+            speeds: [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }],
+            accounts: [{ account_id: 'acct-codex', account: 'Personal Codex' }],
+          },
+          {
+            model: 'gpt-5-codex',
+            label: 'GPT-5 Codex',
+            description: 'Balanced coding model',
+            efforts: ['low', 'medium', 'high'],
+            default_effort: 'medium',
+            speeds: [],
+            accounts: [{ account_id: 'acct-codex', account: 'Personal Codex' }],
+          },
+        ],
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/applications') {
+      if (method === 'POST') {
+        appCounter += 1
+        const body = req.postDataJSON() as { name: string; group_name?: string }
+        const created = {
+          id: `app-new-${appCounter}`,
+          name: body.name,
+          group_name: body.group_name ?? null,
+          disabled: false,
+        }
+        state.applications.push(created)
+        state.keysByApp.set(created.id, [])
+        state.allowedByApp.set(created.id, [])
+        await route.fulfill({ status: 201, json: created })
+        return
+      }
+      await route.fulfill({ json: state.applications })
+      return
+    }
+
+    const appSubMatch = pathname.match(/^\/admin\/v1\/applications\/([^/]+)(?:\/(.+))?$/)
+    if (appSubMatch) {
+      const appId = decodeURIComponent(appSubMatch[1])
+      const sub = appSubMatch[2] ?? ''
+      const app = state.applications.find((a) => a.id === appId)
+
+      if (sub === 'keys') {
+        const list = state.keysByApp.get(appId) ?? []
+        if (method === 'POST') {
+          keyCounter += 1
+          const key = {
+            id: `key-${keyCounter}`,
+            prefix: 'gwk_demo',
+            created_at: '2026-12-10T09:00:00Z',
+            last_used_at: null,
+            revoked_at: null,
+          }
+          list.push(key)
+          state.keysByApp.set(appId, list)
+          await route.fulfill({
+            status: 201,
+            json: { id: key.id, prefix: key.prefix, key: 'gwk_demo_once' },
+          })
+          return
+        }
+        await route.fulfill({ json: list })
+        return
+      }
+
+      if (sub === 'accounts') {
+        if (method === 'PUT') {
+          const ids = req.postDataJSON() as string[]
+          state.savedAccountLists.push({ appId, accountIds: ids })
+          state.allowedByApp.set(appId, ids)
+          await route.fulfill({ json: { account_ids: ids } })
+          return
+        }
+        await route.fulfill({ json: { account_ids: state.allowedByApp.get(appId) ?? [] } })
+        return
+      }
+
+      if (sub === 'details') {
+        if (!app) {
+          await route.fulfill({
+            status: 404,
+            json: {
+              error: { type: 'not_found', message: 'App not found', request_id: 'e2e-404', details: null },
+            },
+          })
+          return
+        }
+        const allowedIds = state.allowedByApp.get(appId) ?? []
+        const allowedAccounts = state.accounts.filter((a) => allowedIds.includes(a.id))
+        await route.fulfill({
+          json: {
+            application: app,
+            allowed_accounts: allowedAccounts,
+            keys: state.keysByApp.get(appId) ?? [],
+            request_volume_7d: empty ? { requests: 0, failures: 0, input_tokens: 0, output_tokens: 0, duration_ms: 0 } : DEFAULT_USAGE,
+            last_activity: empty ? null : '2026-12-10T09:15:00Z',
+          },
+        })
+        return
+      }
+    }
+
+    const keyDeleteMatch = pathname.match(/^\/admin\/v1\/keys\/([^/]+)$/)
+    if (keyDeleteMatch && method === 'DELETE') {
+      const keyId = decodeURIComponent(keyDeleteMatch[1])
+      state.revokedKeys.push(keyId)
+      for (const list of state.keysByApp.values()) {
+        const target = list.find((k) => k.id === keyId)
+        if (target) target.revoked_at = '2026-12-10T09:30:00Z'
+      }
+      await route.fulfill({ status: 204, body: '' })
+      return
+    }
+
+    if (pathname === '/admin/v1/profiles') {
+      if (method === 'POST') {
+        profileCounter += 1
+        const body = req.postDataJSON() as Record<string, unknown>
+        state.savedProfiles.push(body)
+        const created = {
+          id: `prof-new-${profileCounter}`,
+          name: String(body.name ?? 'new-profile'),
+          kind: String(body.kind ?? 'model'),
+          capability: typeof body.capability === 'string' ? body.capability : null,
+          defaults: (body.defaults as Record<string, unknown>) ?? {},
+          timeout_s: Number(body.timeout_s ?? 600),
+          targets: (body.targets as MockState['profiles'][number]['targets']) ?? [],
+        }
+        state.profiles.push(created)
+        await route.fulfill({ status: 201, json: created })
+        return
+      }
+      await route.fulfill({ json: state.profiles })
+      return
+    }
+
+    const profileMatch = pathname.match(/^\/admin\/v1\/profiles\/([^/]+)$/)
+    if (profileMatch) {
+      const profileId = decodeURIComponent(profileMatch[1])
+      if (method === 'PUT') {
+        const body = req.postDataJSON() as Record<string, unknown>
+        state.savedProfiles.push(body)
+        const idx = state.profiles.findIndex((p) => p.id === profileId)
+        const updated = { ...(state.profiles[idx] ?? DEFAULT_PROFILE), ...body }
+        if (idx >= 0) state.profiles[idx] = updated as MockState['profiles'][number]
+        await route.fulfill({ json: updated })
+        return
+      }
+      if (method === 'DELETE') {
+        state.profiles = state.profiles.filter((p) => p.id !== profileId)
+        await route.fulfill({ status: 204, body: '' })
+        return
+      }
+    }
+
+    if (pathname === '/admin/v1/overview') {
+      await route.fulfill({
+        json: empty
+          ? {
+              requests: 0,
+              failures: 0,
+              success_rate: null,
+              active_tasks: 0,
+              queued_tasks: 0,
+              connected_accounts: 0,
+              issues: [],
+            }
+          : {
+              requests: 12,
+              failures: 1,
+              success_rate: 91.7,
+              active_tasks: 1,
+              queued_tasks: 2,
+              connected_accounts: 1,
+              issues: [],
+            },
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/activity/series') {
+      await route.fulfill({
+        json: {
+          data: empty
+            ? []
+            : [
+                {
+                  bucket: '2026-12-09T00:00:00Z',
+                  requests: 4,
+                  failures: 0,
+                  input_tokens: 100,
+                  output_tokens: 200,
+                },
+                {
+                  bucket: '2026-12-10T00:00:00Z',
+                  requests: 8,
+                  failures: 1,
+                  input_tokens: 240,
+                  output_tokens: 712,
+                },
+              ],
+        },
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/usage') {
+      await route.fulfill({
+        json: empty
+          ? { requests: 0, failures: 0, input_tokens: 0, output_tokens: 0, duration_ms: 0 }
+          : DEFAULT_USAGE,
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/requests') {
+      await route.fulfill({
+        json: { data: empty ? [] : DEFAULT_REQUESTS, limit: 50, offset: 0 },
+      })
+      return
+    }
+
+    if (pathname.startsWith('/admin/v1/requests/')) {
+      await route.fulfill({
+        json: {
+          ...DEFAULT_REQUESTS[0],
+          application: DEFAULT_APP,
+          account: DEFAULT_ACCOUNT,
+          request_body: { messages: [{ role: 'user', content: 'Hello' }] },
+          response_body: { text: 'Hi there!' },
+        },
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/tasks') {
+      state.taskQueries.push(url.searchParams)
+      await route.fulfill({
+        json: { data: empty ? [] : [DEFAULT_TASK], limit: 50, offset: 0 },
+      })
+      return
+    }
+
+    if (pathname === `/admin/v1/tasks/${DEFAULT_TASK.id}`) {
+      await route.fulfill({ json: DEFAULT_TASK_DETAILS })
+      return
+    }
+
+    await route.fulfill({
+      status: 404,
+      json: {
+        error: { type: 'not_found', message: `Unmocked route: ${pathname}`, request_id: 'e2e-404', details: null },
+      },
+    })
+  })
+
+  await page.route('**/v1/chat/completions', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body:
+        'data: {"id":"chatcmpl-test","choices":[{"delta":{"content":"Hello from the mocked stream."}}]}\n\n' +
+        'data: {"id":"chatcmpl-test","choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' +
+        'data: [DONE]\n\n',
+    }),
+  )
+
+  await page.route('**/v1/tasks', (route) =>
+    route.fulfill({
+      status: 202,
+      json: { id: 'task-1', status: 'queued', profile: 'chat-fast' },
+    }),
+  )
+
+  await page.route('**/v1/tasks/task-1/events', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body:
+        'event: attempt_started\n' +
+        'data: {"engine":"codex","model":"gpt-5-codex","account_id":"acct-codex"}\n\n' +
+        'event: delta\n' +
+        'data: {"text":"Hello from the mocked task stream."}\n\n' +
+        'event: usage\n' +
+        'data: {"input_tokens":4,"output_tokens":61}\n\n' +
+        'event: succeeded\n' +
+        'data: {"text":"Hello from the mocked task stream."}\n\n',
+    }),
+  )
+
+  await page.route('**/v1/tasks/task-1', (route) =>
+    route.fulfill({
+      json: {
+        id: 'task-1',
+        status: 'succeeded',
+        duration_ms: 850,
+        result: {
+          text: 'Hello from the mocked task stream.',
+          input_tokens: 4,
+          output_tokens: 61,
+        },
+      },
+    }),
+  )
+
+  return state
+}
+
+test('1. Home shows Get started checklist when empty, and stat cards + chart legend with data', async ({
+  page,
+}) => {
+  await mockApi(page, { empty: true })
+  await page.goto('/console/')
+  await expect(page.getByText('Get started')).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'Four steps to your first routed request' }),
+  ).toBeVisible()
+  await expect(page.getByRole('progressbar', { name: 'Setup progress' })).toHaveAttribute(
+    'aria-valuenow',
+    '0',
+  )
+
+  await mockApi(page, { empty: false })
+  await page.goto('/console/')
+  await expect(page.getByText('Requests today')).toBeVisible()
+  await expect(page.getByText('Success rate')).toBeVisible()
+  await expect(page.getByText('Active now')).toBeVisible()
+  await expect(page.getByText('Accounts connected')).toBeVisible()
+  await expect(page.locator('.recharts-legend-item-text', { hasText: 'Succeeded' })).toBeVisible()
+  await expect(page.getByText('Failed', { exact: true })).toBeVisible()
 })
 
-test('Profile editor selects a discovered model, effort and Fast speed',async({page})=>{
-  let saved:any
+test('2. Accounts: device-code connect adds account without reload', async ({
+  page,
+}) => {
+  const state = await mockApi(page, { autoSucceedLogin: true })
+  await page.goto('/console/accounts')
+  await expect(page.getByRole('link', { name: /Personal Codex/ })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Connect account' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: /Codex/ }).click()
+  await dialog.getByLabel(/Account name/).fill('Work Codex')
+  await dialog.getByRole('button', { name: 'Continue' }).click()
+
+  await expect(dialog.getByRole('link', { name: 'Open Codex sign-in' })).toHaveAttribute(
+    'href',
+    'https://accounts.example.test/device',
+  )
+  await expect(dialog.getByRole('button', { name: 'Copy link' })).toBeVisible()
+  await expect(dialog.getByText('ABCD-EFGH')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Copy code' })).toBeVisible()
+
+  await expect(dialog.getByRole('heading', { name: 'Account connected' })).toBeVisible({
+    timeout: 6000,
+  })
+  await dialog.getByRole('button', { name: 'Done' }).click({ timeout: 8000 })
+  await expect(page.getByRole('link', { name: /Work Codex/ })).toBeVisible()
+  expect(state.accounts.some((a) => a.name === 'Work Codex')).toBe(true)
+})
+
+test('2b. Accounts: cancel at sign-in step cancels login and deletes pending account', async ({
+  page,
+}) => {
+  const state = await mockApi(page, { autoSucceedLogin: false })
+  await page.goto('/console/accounts')
+  await page.getByRole('button', { name: 'Connect account' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: /Codex/ }).click()
+  await dialog.getByLabel(/Account name/).fill('Abandoned Codex')
+  await dialog.getByRole('button', { name: 'Continue' }).click()
+  await expect(dialog.getByText('ABCD-EFGH')).toBeVisible()
+
+  await dialog.getByRole('button', { name: 'Cancel sign-in' }).click()
+  await expect.poll(() => state.cancelledLogins.length).toBe(1)
+  await expect.poll(() => state.deletedAccounts.length).toBe(1)
+  await expect(page.getByRole('link', { name: /Abandoned Codex/ })).toHaveCount(0)
+})
+
+test('3. Account detail: models list, refresh models, and remove via confirm dialog', async ({
+  page,
+}) => {
+  const state = await mockApi(page)
+  await page.goto('/console/accounts/acct-codex')
+
+  await expect(page.getByRole('heading', { level: 1, name: 'Personal Codex' })).toBeVisible()
+  await expect(page.getByText('GPT-5 Codex')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Refresh models' }).click()
+  await expect.poll(() => state.refreshedAccountModels).toEqual(['acct-codex'])
+  await expect(page.getByText('GPT-5 Codex')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Remove' }).click()
+  const confirm = page.getByRole('dialog', { name: 'Remove Personal Codex?' })
+  await expect(confirm).toBeVisible()
+  await confirm.getByRole('button', { name: 'Remove account' }).click()
+
+  await expect.poll(() => state.deletedAccounts).toEqual(['acct-codex'])
+  await expect(page).toHaveURL(/\/console\/accounts$/)
+  await expect(page.getByRole('link', { name: /Personal Codex/ })).toHaveCount(0)
+})
+
+test('4. Apps: create app, single-reveal key, reload masks prefix, revoke, and access save sends bare array', async ({
+  page,
+}) => {
+  const state = await mockApi(page)
+  await page.goto('/console/apps')
+
+  await page.getByRole('button', { name: 'Create app' }).click()
+  const createDialog = page.getByRole('dialog', { name: 'Create app' })
+  await createDialog.getByLabel(/App name/).fill('Support bot')
+  await createDialog.getByRole('button', { name: 'Create app' }).click()
+
+  await expect(page).toHaveURL(/\/console\/apps\/app-new-1$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'Support bot' })).toBeVisible()
+
+  // Keys tab: create key shows full key once
+  await page.getByRole('tab', { name: /Keys/ }).click()
+  await page.getByRole('button', { name: 'Create key' }).first().click()
+  const keyDialog = page.getByRole('dialog', { name: 'Copy your new API key' })
+  await expect(keyDialog.getByText('gwk_demo_once')).toBeVisible()
+  await keyDialog.getByRole('button', { name: 'Done' }).click()
+
+  // After reload, only masked prefix is visible
+  await page.reload()
+  await page.getByRole('tab', { name: /Keys/ }).click()
+  await expect(page.getByText('gwk_demo_once')).toHaveCount(0)
+  await expect(page.getByText('gwk_demo••••')).toBeVisible()
+
+  // Revoke via confirm dialog
+  await page.getByRole('button', { name: 'Revoke' }).click()
+  const revokeDialog = page.getByRole('dialog', { name: /Revoke key/ })
+  await revokeDialog.getByRole('button', { name: 'Revoke key' }).click()
+  await expect.poll(() => state.revokedKeys).toEqual(['key-1'])
+  await expect(page.getByText('Revoked', { exact: true })).toBeVisible()
+
+  // Access tab: toggle account shows Save bar and sends bare array
+  await page.getByRole('tab', { name: /Access/ }).click()
+  await page.getByRole('switch', { name: 'Personal Codex' }).click()
+  const saveBar = page.getByRole('region', { name: 'Unsaved access changes' })
+  await expect(saveBar).toBeVisible()
+  await saveBar.getByRole('button', { name: 'Save changes' }).click()
+
+  await expect.poll(() => state.savedAccountLists).toEqual([
+    { appId: 'app-new-1', accountIds: ['acct-codex'] },
+  ])
+})
+
+test('5. Profiles: picks engine, model option, effort, Fast, shows validation error, then saves', async ({
+  page,
+}) => {
+  const state = await mockApi(page)
+  let failOnce = true
+  await page.route('**/admin/v1/profiles', async (route) => {
+    if (route.request().method() === 'POST' && failOnce) {
+      failOnce = false
+      await route.fulfill({
+        status: 400,
+        json: {
+          error: {
+            type: 'validation_error',
+            message: 'Invalid target configuration',
+            request_id: 'req-val-1',
+            details: [
+              {
+                field: 'targets[0].model',
+                message: 'Model gpt-6-luna is unavailable for this account',
+              },
+            ],
+          },
+        },
+      })
+      return
+    }
+    await route.fallback()
+  })
+
+  await page.goto('/console/profiles')
+  await page.getByRole('button', { name: 'New profile' }).click()
+
+  const sheet = page.getByRole('dialog', { name: 'New profile' })
+  await sheet.getByLabel(/Profile name/).fill('code-fast')
+
+  await sheet.getByRole('combobox', { name: 'Target 1 engine' }).click()
+  await page.getByRole('option', { name: 'Codex' }).click()
+
+  await sheet.getByRole('combobox', { name: 'Target 1 model' }).click()
+  await expect(page.getByRole('option', { name: /GPT-6-Luna/ })).toBeVisible()
+  await page.getByRole('option', { name: /GPT-6-Luna/ }).click()
+
+  await sheet
+    .getByRole('radiogroup', { name: 'Target 1 effort' })
+    .getByRole('radio', { name: 'high' })
+    .click()
+  await sheet
+    .getByRole('radiogroup', { name: 'Target 1 speed' })
+    .getByRole('radio', { name: 'Fast' })
+    .click()
+
+  await sheet.getByRole('button', { name: 'Save profile' }).click()
+  await expect(
+    sheet.getByText('Model gpt-6-luna is unavailable for this account'),
+  ).toBeVisible()
+
+  await sheet.getByRole('button', { name: 'Save profile' }).click()
+  await expect
+    .poll(() => (state.savedProfiles[0] as { targets?: unknown[] } | undefined)?.targets?.[0])
+    .toMatchObject({
+      engine: 'codex',
+      model: 'gpt-6-luna',
+      effort: 'high',
+      speed: 'fast',
+    })
+  await expect(page.getByRole('heading', { level: 2, name: 'code-fast' })).toBeVisible()
+})
+
+test('6. Playground: sends prompt and shows streamed answer + inspector routing details', async ({
+  page,
+}) => {
   await mockApi(page)
-  await page.route('**/admin/v1/models?engine=codex',route=>route.fulfill({json:[{model:'gpt-6-luna',label:'GPT-6-Luna',description:'Fast model',efforts:['low','medium','high'],default_effort:'medium',speeds:[{id:'priority',name:'Fast',description:'2x speed, increased usage'}],accounts:[{account_id:'acct-codex',account:'Personal Codex'}]}]}))
-  await page.route('**/admin/v1/profiles/prof-chat',async route=>{if(route.request().method()==='PUT'){saved=route.request().postDataJSON();await route.fulfill({json:{...profileRows[0],...saved}})}else await route.fulfill({json:profileRows[0]})})
-  await page.goto('/console/profiles');await page.getByRole('button',{name:'Edit'}).click()
-  await page.getByRole('combobox',{name:'Model',exact:true}).click();await expect(page.getByRole('option',{name:/GPT-6-Luna/})).toBeVisible();await page.getByRole('option',{name:/GPT-6-Luna/}).click()
-  await page.getByRole('combobox',{name:'Model effort'}).click();await page.getByRole('option',{name:'high'}).click()
-  await page.getByRole('combobox',{name:'Model speed'}).click();await page.getByRole('option',{name:/Fast · 2x speed/}).click()
-  await page.getByRole('button',{name:'Save profile'}).click()
-  await expect.poll(()=>saved?.targets?.[0]).toMatchObject({model:'gpt-6-luna',effort:'high',speed:'fast'})
+  await page.goto('/console/playground')
+
+  await page.getByRole('combobox', { name: 'App' }).click()
+  await page.getByRole('option', { name: 'Console demo' }).click()
+
+  await page.getByRole('combobox', { name: 'Profile' }).click()
+  await page.getByRole('option', { name: 'chat-fast' }).click()
+
+  await page.getByLabel(/Paste a key for this app/).fill('gwk_test_key')
+  await page.getByRole('radio', { name: 'Agent task' }).click()
+  await page.getByLabel('Prompt').fill('Inspect this task')
+  await page.getByRole('button', { name: 'Run task' }).click()
+
+  await expect(page.getByText('Hello from the mocked task stream.', { exact: true })).toBeVisible()
+
+  const inspector = page.getByRole('complementary', { name: 'Run details' })
+  await expect(inspector).toContainText('Codex')
+  await expect(inspector).toContainText('gpt-5-codex')
+  await expect(inspector).toContainText('Personal Codex')
+  await expect(inspector).toContainText('4 in / 61 out')
 })
 
-test('Playground streams chat output with the selected profile',async({page})=>{
-  await open(page,'/console/playground'); await page.getByLabel('Application identity').click(); await page.getByRole('option',{name:'Console demo'}).click(); await page.getByLabel('Application key').fill('gwk_test_key'); await page.getByLabel('Prompt').fill('Say hello'); await expect(page.getByRole('button',{name:'Run request'})).toBeEnabled(); await page.getByRole('button',{name:'Run request'}).click(); await expect(page.getByText('Hello from the mocked stream.')).toBeVisible()
+test('7. Activity: filter chips update query params and row opens task trace with Request, Timeline, Response', async ({
+  page,
+}) => {
+  const state = await mockApi(page)
+  await page.goto('/console/activity')
+
+  await page.getByRole('tab', { name: 'Agent tasks' }).click()
+  await page.getByRole('combobox', { name: 'Status filter' }).click()
+  await page.getByRole('option', { name: 'Succeeded' }).click()
+  await page.getByRole('combobox', { name: 'Application filter' }).click()
+  await page.getByRole('option', { name: 'Console demo' }).click()
+
+  await expect
+    .poll(() =>
+      state.taskQueries.some(
+        (q) => q.get('status') === 'succeeded' && q.get('application') === 'app-demo',
+      ),
+    )
+    .toBe(true)
+
+  await page.getByRole('link', { name: /chat-fast task, succeeded, Console demo/ }).click()
+  await expect(page).toHaveURL(/\/console\/activity\/tasks\/task-admin-1(\?.*)?$/)
+
+  // Header shows resolved account name + copyable ID
+  await expect(page.getByText('Personal Codex').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copy account ID' })).toBeVisible()
+
+  await expect(page.getByRole('heading', { name: 'Request' })).toBeVisible()
+  await expect(page.getByText('Explain this request')).toBeVisible()
+
+  await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible()
+  await expect(
+    page.getByText('Attempt 1 started · Codex · gpt-6.2-sol · Personal Codex'),
+  ).toBeVisible()
+  await expect(page.getByText('high effort')).toBeVisible()
+  await expect(page.getByText('Fast', { exact: true })).toBeVisible()
+  await expect(page.getByText('+1.0 s')).toBeVisible()
+
+  await expect(page.getByRole('heading', { name: 'Response' })).toBeVisible()
+  await expect(page.getByText('The final answer is 42.')).toBeVisible()
 })
 
+test('8. Command palette: Ctrl+K opens, typing profiles and Enter navigates to Profiles', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await page.goto('/console/')
+  await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible()
 
-test('Playground inspector reports task engine, account, tokens, and timing',async({page})=>{
- await open(page,'/console/playground'); await page.getByLabel('Application identity').click(); await page.getByRole('option',{name:'Console demo'}).click(); await page.getByLabel('Application key').fill('gwk_test_key'); await page.getByRole('button',{name:'Agent task'}).click(); await page.getByLabel('Prompt').fill('Inspect this task'); await page.getByRole('button',{name:'Submit task'}).click(); await expect(page.getByText('Attempt started · Codex · gpt-5-codex · Personal Codex')).toBeVisible(); await expect(page.getByText('Usage · 4 in / 61 out')).toBeVisible(); await expect(page.locator('.inspector')).toContainText('Codex'); await expect(page.locator('.inspector')).toContainText('Personal Codex'); await expect(page.locator('.inspector')).toContainText('4'); await expect(page.locator('.inspector')).toContainText('61'); await expect(page.locator('.inspector')).toContainText('850 ms')
+  await page.keyboard.press('Control+k')
+  const palette = page.getByRole('dialog', { name: 'Command palette' })
+  await expect(palette).toBeVisible()
+
+  const input = palette.getByPlaceholder('Jump to a page, run an action, or switch theme…')
+  await input.fill('profiles')
+  await input.press('Enter')
+
+  await expect(page).toHaveURL(/\/console\/profiles$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'Profiles' })).toBeVisible()
 })
 
-test('captures representative screens in light and dark themes',async({page})=>{
-  await mkdir(root,{recursive:true})
-  const screens=[['overview','/console/'],['accounts','/console/accounts'],['account-detail','/console/accounts/acct-codex'],['profiles','/console/profiles'],['playground','/console/playground'],['services','/console/services'],['applications','/console/applications'],['activity','/console/activity'],['usage','/console/usage'],['settings','/console/settings'],['setup','/console/setup']] as const
- await mockApi(page); await page.goto('/console/')
- for(const theme of ['light','dark']) for(const [name,url] of screens){ await page.evaluate(t=>localStorage.setItem('gateway.theme',t),theme); await page.goto(url); await expect(page.getByRole('heading',{level:1}).first()).toBeVisible(); if(name==='services') await expect(page.getByText('System status is unavailable')).toBeVisible(); else await page.waitForTimeout(250); await page.screenshot({path:path.join(root,`${name}-${theme}.png`),fullPage:true}) }
+test('9. Theme: toggling to light sets data-theme="light" and persists after reload', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await page.goto('/console/')
+  await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible()
+
+  const themeButton = page.getByRole('button', { name: /^Theme:/ })
+  const initialLabel = await themeButton.getAttribute('aria-label')
+  if (initialLabel?.includes('Switch to dark')) {
+    await themeButton.click()
+  }
+  await page.getByRole('button', { name: /Switch to light/ }).click()
+
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.getAttribute('data-theme')))
+    .toBe('light')
+
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible()
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.getAttribute('data-theme')))
+    .toBe('light')
 })
 
-test('Applications key creation reveals the full key once',async({page})=>{
- await mockApi(page);await page.goto('/console/applications');await page.getByRole('tab',{name:'API keys'}).click();await page.getByRole('button',{name:'Create key'}).click();await expect(page.getByText('gwk_demo_once')).toBeVisible();await page.reload();await page.getByRole('tab',{name:'API keys'}).click();await expect(page.getByText('gwk_demo_once')).toHaveCount(0);await expect(page.getByText('gwk_demo••••••••')).toBeVisible()
-})
+test('10. Captures screenshots of all 7 pages in light and dark themes at 1280x800', async ({
+  page,
+}) => {
+  await mkdir(screenshotsDir, { recursive: true })
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await mockApi(page)
 
-test('Activity opens the full request, timeline, and response trace',async({page})=>{
- let filtered=''
- await mockApi(page);await page.route('**/admin/v1/tasks?*',route=>{filtered=new URL(route.request().url()).searchParams.get('status')||'';return route.fulfill({json:{data:[adminTask],limit:50,offset:0}})})
- await page.goto('/console/activity');await page.getByRole('tab',{name:'Agent tasks'}).click();await page.getByRole('combobox',{name:'Status filter'}).click();await page.getByRole('option',{name:'Succeeded'}).click();await expect.poll(()=>filtered).toBe('succeeded');await page.getByRole('row').filter({hasText:'Console demo'}).click();await expect(page.getByRole('heading',{name:'Activity details'})).toBeVisible();await expect(page.getByRole('heading',{name:'Request'})).toBeVisible();await expect(page.getByText('Explain this request')).toBeVisible();await expect(page.getByRole('heading',{name:'Timeline'})).toBeVisible();await expect(page.getByText('Attempt 1 started · Codex · gpt-6.2-sol · Personal Codex')).toBeVisible();await expect(page.getByRole('heading',{name:'Response'})).toBeVisible();await expect(page.locator('.trace-answer').getByText('The final answer is')).toBeVisible()
-})
+  const pages: readonly { name: string; url: string; readyText: string }[] = [
+    { name: 'home', url: '/console/', readyText: 'Requests today' },
+    { name: 'accounts', url: '/console/accounts', readyText: 'Personal Codex' },
+    { name: 'apps', url: '/console/apps', readyText: 'Console demo' },
+    { name: 'profiles', url: '/console/profiles', readyText: 'chat-fast' },
+    { name: 'playground', url: '/console/playground', readyText: 'Ready when you are' },
+    { name: 'activity', url: '/console/activity', readyText: 'Console demo' },
+    { name: 'system', url: '/console/system', readyText: 'Installed v0.175.0' },
+  ]
 
-test('Setup wizard completes a mocked first-run path',async({page})=>{
- await mockApi(page);await page.route('**/admin/v1/system',route=>route.fulfill({json:{services:[],engines:[],worker:{online:true}}}));await page.goto('/console/setup');await page.getByRole('button',{name:'Begin'}).click();await page.getByRole('button',{name:'Check token'}).click();await expect(page.getByText('Token accepted')).toBeVisible();await page.getByRole('button',{name:'Skip'}).click();await page.getByRole('button',{name:'Check again'}).click();await page.getByRole('button',{name:'Skip'}).click();await page.getByRole('button',{name:'Skip'}).click();await page.getByRole('button',{name:'Skip'}).click();await page.getByRole('button',{name:'Skip'}).click();await page.getByRole('button',{name:'Create application and key'}).click();await expect(page.getByText('gwk_demo_once')).toBeVisible();await page.getByRole('button',{name:'Finish'}).click();await expect(page.getByRole('heading',{name:'First-run setup'})).toBeVisible()
+  await page.goto('/console/')
+  for (const theme of ['light', 'dark'] as const) {
+    for (const screen of pages) {
+      await page.evaluate((t) => localStorage.setItem('gateway.theme', t), theme)
+      await page.goto(screen.url)
+      await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible()
+      await expect(page.getByText(screen.readyText).first()).toBeVisible()
+      await page.screenshot({
+        path: path.join(screenshotsDir, `${screen.name}-${theme}.png`),
+        fullPage: true,
+      })
+    }
+  }
 })

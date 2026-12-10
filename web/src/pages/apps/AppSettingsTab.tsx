@@ -87,7 +87,17 @@ export function AppSettingsTab({ app, api }: AppSettingsTabProps) {
 
   return (
     <div className="g-settings-stack">
-      {Boolean(error) && <ErrorCard title="Could not update app" error={error} />}
+      {Boolean(error) && (
+        <ErrorCard
+          title="Could not update app"
+          error={error}
+          onRetry={() => {
+            if (updateMutation.variables && !updateMutation.isPending) {
+              updateMutation.mutate(updateMutation.variables)
+            }
+          }}
+        />
+      )}
 
       <Card title="App identity" description="Rename this app or update its optional group label.">
         <form className="g-form-stack" onSubmit={handleSave}>

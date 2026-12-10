@@ -627,15 +627,19 @@ export function ActivityPage() {
                 <div className="g-activity-list" role="list" aria-label="Agent tasks">
                   {taskRows.map((task) => {
                     const appLabel =
-                      task.application ||
                       (task.application_id
                         ? appNames.get(task.application_id)
                         : undefined) ||
+                      (task.application
+                        ? appNames.get(task.application) || task.application
+                        : undefined) ||
                       'Unassigned'
                     const accountLabel =
-                      task.account ||
                       (task.account_id
                         ? accountNames.get(task.account_id)
+                        : undefined) ||
+                      (task.account
+                        ? accountNames.get(task.account) || task.account
                         : undefined) ||
                       (task.status === 'queued' ? 'Waiting for worker' : 'Unassigned')
                     const ts = task.started_at || task.created_at

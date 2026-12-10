@@ -5,6 +5,7 @@ export interface SwitchProps {
   checked: boolean
   onCheckedChange: (checked: boolean) => void
   label?: string
+  ariaLabel?: string
   description?: string
   disabled?: boolean
   name?: string
@@ -16,6 +17,7 @@ export function Switch({
   checked,
   onCheckedChange,
   label,
+  ariaLabel,
   description,
   disabled = false,
   name,
@@ -33,7 +35,7 @@ export function Switch({
       disabled={disabled}
       name={name}
       className="g-switch"
-      aria-label={!label ? 'Toggle' : undefined}
+      aria-label={ariaLabel ?? (!label && !id ? 'Toggle' : undefined)}
     >
       <BaseSwitch.Thumb className="g-switch-thumb" />
     </BaseSwitch.Root>

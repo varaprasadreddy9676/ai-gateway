@@ -27,7 +27,7 @@ function ConsoleApp() {
       <QueryClientProvider client={queryClient}>
         <RouterProvider router={router} />
         <Toaster
-          position="bottom-right"
+          position="top-center"
           theme={resolvedTheme}
           toastOptions={{
             style: {

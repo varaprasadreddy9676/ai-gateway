@@ -62,28 +62,28 @@ function EventIcon({ type }: { type: string }) {
   switch (type) {
     case 'attempt_started':
     case 'submitted':
-      return <Play size={13} className="g-timeline-icon" aria-hidden="true" />
+      return <Play size={13} className="g-play-timeline-icon" aria-hidden="true" />
     case 'delta':
     case 'message':
-      return <MessageSquare size={13} className="g-timeline-icon" aria-hidden="true" />
+      return <MessageSquare size={13} className="g-play-timeline-icon" aria-hidden="true" />
     case 'usage':
-      return <Coins size={13} className="g-timeline-icon" aria-hidden="true" />
+      return <Coins size={13} className="g-play-timeline-icon" aria-hidden="true" />
     case 'requeued':
-      return <RotateCcw size={13} className="g-timeline-icon" aria-hidden="true" />
+      return <RotateCcw size={13} className="g-play-timeline-icon" aria-hidden="true" />
     case 'result':
     case 'completed':
-      return <CheckCircle2 size={13} className="g-timeline-icon" aria-hidden="true" />
+      return <CheckCircle2 size={13} className="g-play-timeline-icon" aria-hidden="true" />
     case 'timed_out':
-      return <Timer size={13} className="g-timeline-icon" aria-hidden="true" />
+      return <Timer size={13} className="g-play-timeline-icon" aria-hidden="true" />
     case 'cancelled':
     case 'canceled':
-      return <Ban size={13} className="g-timeline-icon" aria-hidden="true" />
+      return <Ban size={13} className="g-play-timeline-icon" aria-hidden="true" />
     case 'attempt_failed':
     case 'failed':
     case 'stream_error':
-      return <XCircle size={13} className="g-timeline-icon" style={{ color: 'var(--danger)' }} aria-hidden="true" />
+      return <XCircle size={13} className="g-play-timeline-icon" style={{ color: 'var(--danger)' }} aria-hidden="true" />
     default:
-      return <Activity size={13} className="g-timeline-icon" aria-hidden="true" />
+      return <Activity size={13} className="g-play-timeline-icon" aria-hidden="true" />
   }
 }
 
@@ -370,15 +370,15 @@ export function PlaygroundInspector({
               {displayTimeline.length === 0 ? (
                 <span className="g-field-hint">Waiting for events…</span>
               ) : (
-                <ol className="g-timeline" role="log" aria-live="polite">
+                <ol className="g-play-timeline" role="log" aria-live="polite">
                   {displayTimeline.map((item) => (
-                    <li key={item.key} className="g-timeline-item">
-                      <div className="g-timeline-line">
+                    <li key={item.key} className="g-play-timeline-item">
+                      <div className="g-play-timeline-line">
                         <EventIcon type={item.type} />
                         <span>{item.line}</span>
                       </div>
                       {item.raw && (
-                        <details className="g-timeline-raw">
+                        <details className="g-play-timeline-raw">
                           <summary>Raw payload</summary>
                           <pre>{item.raw}</pre>
                         </details>

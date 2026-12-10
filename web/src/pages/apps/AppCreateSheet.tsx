@@ -83,7 +83,17 @@ export function AppCreateSheet({ open, onOpenChange, api, onCreated }: AppCreate
       }
     >
       <form id="create-app-form" className="g-form-stack" onSubmit={handleSubmit}>
-        {Boolean(error) && <ErrorCard title="Could not create app" error={error} />}
+        {Boolean(error) && (
+          <ErrorCard
+            title="Could not create app"
+            error={error}
+            onRetry={() => {
+              if (!canSubmit) return
+              setError(null)
+              createMutation.mutate()
+            }}
+          />
+        )}
 
         <Field label="App name" htmlFor="new-app-name" required>
           <TextInput

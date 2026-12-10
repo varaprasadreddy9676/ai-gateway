@@ -971,7 +971,11 @@ export function PlaygroundPage() {
           <ErrorCard
             title="Request failed"
             error={error}
-            onRetry={lastPrompt && !busy ? () => void runPrompt(lastPrompt) : undefined}
+            onRetry={() => {
+              if (busy) return
+              if (lastPrompt) void runPrompt(lastPrompt)
+              else setError(null)
+            }}
           />
         )}
 

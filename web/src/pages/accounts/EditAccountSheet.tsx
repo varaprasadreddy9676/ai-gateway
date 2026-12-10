@@ -101,7 +101,17 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
       }
     >
       <form id="edit-account-form" className="g-stack" onSubmit={handleSubmit}>
-        {error && <ErrorCard title="Could not save changes" error={error} />}
+        {error && (
+          <ErrorCard
+            title="Could not save changes"
+            error={error}
+            onRetry={() => {
+              if (save.isPending) return
+              setError(null)
+              save.mutate()
+            }}
+          />
+        )}
 
         <Field label="Name" htmlFor="edit-account-name" required>
           <TextInput

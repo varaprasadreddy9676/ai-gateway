@@ -91,7 +91,15 @@ export function AppKeysTab({ appId, appName, keys, api }: AppKeysTabProps) {
         }
       >
         <div className="g-form-stack">
-          {Boolean(error) && <ErrorCard title="Could not create key" error={error} />}
+          {Boolean(error) && (
+            <ErrorCard
+              title="Could not create key"
+              error={error}
+              onRetry={() => {
+                if (!createKeyMutation.isPending) createKeyMutation.mutate()
+              }}
+            />
+          )}
 
           {keys.length === 0 ? (
             <EmptyState

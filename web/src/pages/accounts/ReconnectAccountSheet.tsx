@@ -149,8 +149,7 @@ export function ReconnectAccountSheet({
     }
   }
 
-  async function handleSubmitApiKey(e: FormEvent) {
-    e.preventDefault()
+  async function submitApiKey() {
     const trimmed = apiKey.trim()
     if (!trimmed) {
       setError('Paste an API key to update credentials.')
@@ -171,6 +170,11 @@ export function ReconnectAccountSheet({
     } finally {
       setBusy(false)
     }
+  }
+
+  function handleSubmitApiKey(e: FormEvent) {
+    e.preventDefault()
+    void submitApiKey()
   }
 
   async function handleClose() {
@@ -252,7 +256,22 @@ export function ReconnectAccountSheet({
           </div>
         </div>
 
-        {error && <ErrorCard title="Reconnect failed" error={error} />}
+        {error && (
+          <ErrorCard
+            title="Reconnect failed"
+            error={error}
+            onRetry={() => {
+              if (busy) return
+              if (isSubscription) {
+                void handleStartLogin()
+              } else if (account.auth_method === 'api_key') {
+                void submitApiKey()
+              } else {
+                setError(null)
+              }
+            }}
+          />
+        )}
 
         {isSubscription ? (
           !session ? (

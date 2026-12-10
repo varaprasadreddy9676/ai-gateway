@@ -314,7 +314,15 @@ export function ProfileEditorSheet({
       >
         <form id="profile-editor-form" className="g-form-stack" onSubmit={handleSubmit}>
           {apiErrors.formError && (
-            <ErrorCard title="Could not save profile" error={apiErrors.formError} />
+            <ErrorCard
+              title="Could not save profile"
+              error={apiErrors.formError}
+              onRetry={() => {
+                if (!isValid || saveMutation.isPending) return
+                setApiErrors({ targetErrors: {} })
+                saveMutation.mutate()
+              }}
+            />
           )}
 
           <Field

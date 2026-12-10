@@ -25,6 +25,7 @@ export function ProfilesPage() {
   const [search, setSearch] = useState('')
   const [editorMode, setEditorMode] = useState<Profile | 'new' | null>(null)
   const [deleteError, setDeleteError] = useState<unknown>(null)
+  const [failedDeleteProfile, setFailedDeleteProfile] = useState<Profile | null>(null)
 
   const profilesQuery = useQuery({
     queryKey: ['profiles'],
@@ -53,11 +54,13 @@ export function ProfilesPage() {
   async function handleDelete(profile: Profile) {
     try {
       setDeleteError(null)
+      setFailedDeleteProfile(null)
       await api.deleteProfile(profile.id)
       await queryClient.invalidateQueries({ queryKey: ['profiles'] })
       toast.success(`Deleted profile "${profile.name}"`)
     } catch (err) {
       setDeleteError(err)
+      setFailedDeleteProfile(profile)
       toast.error(err instanceof Error ? err.message : 'Could not delete profile')
       throw err
     }
@@ -88,7 +91,17 @@ export function ProfilesPage() {
       )}
 
       {Boolean(deleteError) && (
-        <ErrorCard title="Could not delete profile" error={deleteError} />
+        <ErrorCard
+          title="Could not delete profile"
+          error={deleteError}
+          onRetry={
+            failedDeleteProfile
+              ? () => {
+                  void handleDelete(failedDeleteProfile).catch(() => undefined)
+                }
+              : undefined
+          }
+        />
       )}
 
       {!profilesQuery.isLoading && profiles.length > 0 && (

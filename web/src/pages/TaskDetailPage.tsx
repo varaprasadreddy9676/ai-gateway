@@ -66,19 +66,19 @@ const MINI_NAV_ITEMS: { id: SectionId; label: string }[] = [
 ]
 
 function TimelineEventIcon({ type }: { type: string }) {
-  if (type === 'attempt_started') return <Play size={13} aria-hidden="true" />
+  if (type === 'attempt_started') return <Play size={12} aria-hidden="true" />
   if (type === 'delta' || type === 'message')
-    return <MessageSquare size={13} aria-hidden="true" />
-  if (type === 'usage') return <Coins size={13} aria-hidden="true" />
-  if (type === 'requeued') return <RotateCcw size={13} aria-hidden="true" />
+    return <MessageSquare size={12} aria-hidden="true" />
+  if (type === 'usage') return <Coins size={12} aria-hidden="true" />
+  if (type === 'requeued') return <RotateCcw size={12} aria-hidden="true" />
   if (type === 'result' || type === 'succeeded')
-    return <CircleCheck size={13} aria-hidden="true" />
-  if (type === 'timed_out') return <Timer size={13} aria-hidden="true" />
+    return <CircleCheck size={12} aria-hidden="true" />
+  if (type === 'timed_out') return <Timer size={12} aria-hidden="true" />
   if (type === 'cancelled' || type === 'canceled')
-    return <Ban size={13} aria-hidden="true" />
+    return <Ban size={12} aria-hidden="true" />
   if (type === 'attempt_failed' || type === 'failed')
-    return <CircleX size={13} aria-hidden="true" />
-  return <CircleHelp size={13} aria-hidden="true" />
+    return <CircleX size={12} aria-hidden="true" />
+  return <CircleHelp size={12} aria-hidden="true" />
 }
 
 function timelineTone(type: string): 'info' | 'success' | 'danger' | 'warn' | 'neutral' {
@@ -188,6 +188,7 @@ export function TaskDetailPage() {
 
   const apps = appsQuery.data ?? []
   const accounts = accountsQuery.data ?? []
+  const appNameMap = useMemo(() => new Map(apps.map((a) => [a.id, a.name])), [apps])
   const accountNameMap = useMemo(
     () => new Map(accounts.map((a) => [a.id, a.name])),
     [accounts],
@@ -200,26 +201,79 @@ export function TaskDetailPage() {
   const profileName =
     (typeof request.profile === 'string' && request.profile) || task?.profile || 'Task trace'
 
+  const appId =
+    (typeof reqApp.id === 'string' && reqApp.id) || task?.application_id || undefined
   const appName =
-    (typeof reqApp.name === 'string' && reqApp.name) ||
-    task?.application ||
-    (task?.application_id
-      ? apps.find((a) => a.id === task.application_id)?.name
-      : undefined) ||
+    (appId ? appNameMap.get(appId) : undefined) ||
+    (typeof reqApp.name === 'string' && reqApp.name && !appNameMap.has(reqApp.name)
+      ? reqApp.name
+      : typeof reqApp.name === 'string'
+        ? appNameMap.get(reqApp.name)
+        : undefined) ||
+    (task?.application && appNameMap.get(task.application)) ||
+    (task?.application && task.application !== appId ? task.application : undefined) ||
     'Unassigned'
 
   const attempts = asArray<Record<string, unknown>>(task?.attempts)
   const latestAttempt = attempts.length > 0 ? attempts[attempts.length - 1] : undefined
+  const timeline = asArray<Record<string, unknown>>(task?.timeline)
+  const latestAttemptEventData = useMemo(() => {
+    for (let i = timeline.length - 1; i >= 0; i -= 1) {
+      const ev = timeline[i]
+      if (ev?.type === 'attempt_started' || ev?.type === 'attempt_failed') {
+        return asRecord(ev.data)
+      }
+    }
+    return undefined
+  }, [timeline])
+
   const activeEngine =
     task?.engine ||
-    (typeof latestAttempt?.engine === 'string' ? latestAttempt.engine : undefined)
+    (typeof latestAttempt?.engine === 'string' ? latestAttempt.engine : undefined) ||
+    (typeof latestAttemptEventData?.engine === 'string'
+      ? latestAttemptEventData.engine
+      : undefined)
+
+  const activeAccountId =
+    task?.account_id ||
+    (typeof latestAttempt?.account_id === 'string' && latestAttempt.account_id) ||
+    (typeof latestAttemptEventData?.account_id === 'string' &&
+      latestAttemptEventData.account_id) ||
+    (task?.account && accountNameMap.has(task.account) ? task.account : '') ||
+    (typeof latestAttempt?.account === 'string' &&
+    accountNameMap.has(latestAttempt.account)
+      ? latestAttempt.account
+      : '') ||
+    ''
+
   const activeAccountName =
-    task?.account ||
-    (typeof latestAttempt?.account === 'string' ? latestAttempt.account : undefined) ||
-    (task?.account_id ? accountNameMap.get(task.account_id) : undefined) ||
-    (typeof latestAttempt?.account_id === 'string'
-      ? accountNameMap.get(latestAttempt.account_id)
+    (activeAccountId ? accountNameMap.get(activeAccountId) : undefined) ||
+    (typeof latestAttempt?.account_name === 'string' &&
+    latestAttempt.account_name &&
+    !accountNameMap.has(latestAttempt.account_name)
+      ? latestAttempt.account_name
+      : typeof latestAttempt?.account_name === 'string'
+        ? accountNameMap.get(latestAttempt.account_name)
+        : undefined) ||
+    (typeof latestAttemptEventData?.account_name === 'string' &&
+    latestAttemptEventData.account_name &&
+    !accountNameMap.has(latestAttemptEventData.account_name)
+      ? latestAttemptEventData.account_name
+      : typeof latestAttemptEventData?.account_name === 'string'
+        ? accountNameMap.get(latestAttemptEventData.account_name)
+        : undefined) ||
+    (typeof latestAttempt?.account === 'string' &&
+    latestAttempt.account &&
+    latestAttempt.account !== activeAccountId &&
+    !accountNameMap.has(latestAttempt.account)
+      ? latestAttempt.account
       : undefined) ||
+    (task?.account &&
+    task.account !== activeAccountId &&
+    !accountNameMap.has(task.account)
+      ? task.account
+      : undefined) ||
+    activeAccountId ||
     (task?.status === 'queued' ? 'Waiting for worker' : 'Unassigned')
 
   const startedIso =
@@ -250,8 +304,6 @@ export function TaskDetailPage() {
     typeof request.client_request_id === 'string' && request.client_request_id
       ? request.client_request_id
       : undefined
-
-  const timeline = asArray<Record<string, unknown>>(task?.timeline)
 
   const responseText = typeof response.text === 'string' ? response.text : ''
   const responseStructured = response.structured
@@ -354,7 +406,18 @@ export function TaskDetailPage() {
             <span className="g-trace-meta-sep" aria-hidden="true" />
             <span className="g-trace-meta-item">
               {activeEngine && <ProviderMark engine={activeEngine} size="sm" />}
-              <span>{activeAccountName}</span>
+              <strong>{activeAccountName}</strong>
+              {activeAccountId && (
+                <CopyText
+                  value={activeAccountId}
+                  display={
+                    activeAccountId.length > 14
+                      ? activeAccountId.slice(0, 14)
+                      : activeAccountId
+                  }
+                  label="account ID"
+                />
+              )}
             </span>
             <span className="g-trace-meta-sep" aria-hidden="true" />
             <span className="g-trace-meta-item">
@@ -576,7 +639,7 @@ export function TaskDetailPage() {
                 }
               />
             ) : (
-              <ol className="g-timeline">
+              <ol className="g-trace-timeline">
                 {timeline.map((event, idx) => {
                   const type = typeof event.type === 'string' ? event.type : 'event'
                   const data = asRecord(event.data)
@@ -592,11 +655,20 @@ export function TaskDetailPage() {
                   const timestamp =
                     typeof event.timestamp === 'string' ? event.timestamp : undefined
 
+                  const evAccountId =
+                    typeof data.account_id === 'string' ? data.account_id : ''
+                  const rawEvAccountName =
+                    typeof data.account_name === 'string' && data.account_name
+                      ? data.account_name
+                      : typeof data.account === 'string' && data.account
+                        ? data.account
+                        : ''
                   const accountLabel =
-                    (typeof data.account_name === 'string' && data.account_name) ||
-                    (typeof data.account_id === 'string'
-                      ? accountNameMap.get(data.account_id) || data.account_id
-                      : '')
+                    (evAccountId ? accountNameMap.get(evAccountId) : undefined) ||
+                    (rawEvAccountName
+                      ? accountNameMap.get(rawEvAccountName) || rawEvAccountName
+                      : '') ||
+                    evAccountId
                   const effort =
                     typeof data.effort === 'string' && data.effort ? data.effort : ''
                   const isFast = data.speed === 'fast'
@@ -612,10 +684,13 @@ export function TaskDetailPage() {
                     extractErrorMessage(data.error) ||
                     extractErrorMessage(data.message) ||
                     (type === 'timed_out' ? 'Execution timed out' : 'Attempt failed')
-                  const retryingOn =
+                  const retryingRaw =
                     typeof data.retrying_on === 'string' && data.retrying_on
                       ? data.retrying_on
                       : ''
+                  const retryingOn = retryingRaw
+                    ? accountNameMap.get(retryingRaw) || retryingRaw
+                    : ''
 
                   let summaryNode: ReactNode = humanizeToken(type)
                   if (type === 'attempt_started') {
@@ -676,38 +751,42 @@ export function TaskDetailPage() {
                   }
 
                   return (
-                    <li key={`${type}-${idx}`} className="g-timeline-item">
-                      <div className="g-timeline-offset" title={formatExactTime(timestamp)}>
-                        {offsetText}
-                      </div>
-
-                      <div className="g-timeline-rail" aria-hidden="true">
-                        <span className={`g-timeline-node is-${tone}`}>
+                    <li key={`${type}-${idx}`} className="g-trace-timeline-item">
+                      <div className="g-trace-timeline-rail" aria-hidden="true">
+                        <span className={`g-trace-timeline-node is-${tone}`}>
                           <TimelineEventIcon type={type} />
                         </span>
                       </div>
 
                       <div
-                        className={`g-timeline-content${isDanger ? ' is-danger' : ''}`}
+                        className={`g-trace-timeline-content${isDanger ? ' is-danger' : ''}`}
                       >
-                        <div className="g-timeline-head">
-                          <div className="g-timeline-summary">{summaryNode}</div>
-                          {timestamp && (
-                            <time
-                              className="g-timeline-time"
-                              dateTime={timestamp}
+                        <div className="g-trace-timeline-head">
+                          <div className="g-trace-timeline-summary">{summaryNode}</div>
+                          <div className="g-trace-timeline-meta">
+                            <span
+                              className="g-trace-timeline-offset"
                               title={formatExactTime(timestamp)}
                             >
-                              {formatRelativeTime(timestamp)}
-                            </time>
-                          )}
+                              {offsetText}
+                            </span>
+                            {timestamp && (
+                              <time
+                                className="g-trace-timeline-time"
+                                dateTime={timestamp}
+                                title={formatExactTime(timestamp)}
+                              >
+                                {formatRelativeTime(timestamp)}
+                              </time>
+                            )}
+                          </div>
                         </div>
 
                         {isDanger && (
-                          <div className="g-timeline-failure-box">
+                          <div className="g-trace-timeline-failure-box">
                             <span>{failureCause}</span>
                             {retryingOn && (
-                              <span className="g-timeline-retry-note">
+                              <span className="g-trace-timeline-retry-note">
                                 retrying on {retryingOn}
                               </span>
                             )}

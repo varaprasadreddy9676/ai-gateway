@@ -89,10 +89,12 @@ export function StatCard({
         ) : (
           <strong className="g-stat-value">{renderedValue}</strong>
         )}
-        {(hint || (sparkline && sparkline.length > 1)) && (
+        {!loading && sparkline && sparkline.length > 1 && (
+          <Sparkline data={sparkline} height={30} />
+        )}
+        {hint && (
           <div className="g-stat-foot">
-            <span className="g-stat-hint">{hint ?? ''}</span>
-            {sparkline && sparkline.length > 1 && <Sparkline data={sparkline} />}
+            <span className="g-stat-hint">{hint}</span>
           </div>
         )}
       </div>

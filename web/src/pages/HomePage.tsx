@@ -21,19 +21,18 @@ import type { ActivityBucket, AdminTask, RequestRow } from '../api'
 import {
   Button,
   Card,
-  CopyText,
   EmptyState,
   ErrorCard,
   PageHeader,
   ProviderMark,
   SegmentedControl,
-  Sheet,
   Skeleton,
   SkeletonList,
   StatCard,
   StatusPill,
 } from '../components'
 import { engineLabel } from '../lib/engines'
+import { RequestDetailSheet } from './activity/RequestDetailSheet'
 import { ConnectAccountSheet } from './accounts/ConnectAccountSheet'
 import { SetupChecklist } from './system/SetupChecklist'
 import {
@@ -113,7 +112,7 @@ export function HomePage() {
   const api = useApi()
   const [range, setRange] = useState<'24h' | '7d'>('24h')
   const [connectOpen, setConnectOpen] = useState(false)
-  const [selectedRequestId, setSelectedRequestId] = useState<number | null>(null)
+  const [selectedRequest, setSelectedRequest] = useState<RequestRow | null>(null)
 
   const todayKey = new Date().toISOString().slice(0, 10)
 
@@ -177,13 +176,6 @@ export function HomePage() {
       )
     },
     refetchInterval: POLL_MS,
-    retry: false,
-  })
-
-  const requestTrace = useQuery({
-    queryKey: ['admin-request-details', selectedRequestId],
-    queryFn: ({ signal }) => api.requestDetails(selectedRequestId!, signal),
-    enabled: selectedRequestId !== null,
     retry: false,
   })
 
@@ -271,8 +263,8 @@ export function HomePage() {
         taskId: t.id,
         profile: t.profile,
         appName:
-          t.application ||
           (t.application_id ? appNameMap.get(t.application_id) : undefined) ||
+          (t.application ? appNameMap.get(t.application) || t.application : undefined) ||
           'Unknown app',
         status: t.status,
         timestamp: ts,
@@ -409,16 +401,6 @@ export function HomePage() {
       </>
     )
   }
-
-  const traceData = requestTrace.data as Record<string, unknown> | undefined
-  const traceBody =
-    traceData?.request_body && typeof traceData.request_body === 'object'
-      ? (traceData.request_body as Record<string, unknown>)
-      : null
-  const traceResponse =
-    traceData?.response_body && typeof traceData.response_body === 'object'
-      ? (traceData.response_body as Record<string, unknown>)
-      : null
 
   return (
     <>
@@ -662,7 +644,10 @@ export function HomePage() {
                     type="button"
                     className="g-list-row g-list-row-btn g-list-row-clickable"
                     onClick={() => {
-                      if (item.requestId !== undefined) setSelectedRequestId(item.requestId)
+                      if (item.requestId !== undefined) {
+                        const found = requestRows.find((r) => r.id === item.requestId) ?? null
+                        setSelectedRequest(found)
+                      }
                     }}
                   >
                     {content}
@@ -687,100 +672,12 @@ export function HomePage() {
         </Card>
       </div>
 
-      <Sheet
-        open={selectedRequestId !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelectedRequestId(null)
-        }}
-        title="Request trace"
-        description={
-          traceData
-            ? `${String(traceData.profile ?? 'Request')} · ${formatDateTime(String(traceData.started_at ?? ''))}`
-            : 'Execution metadata and captured payloads for this request.'
-        }
-        wide
-      >
-        {requestTrace.isLoading ? (
-          <SkeletonList rows={4} />
-        ) : requestTrace.error ? (
-          <ErrorCard
-            title="Could not load request trace"
-            error={requestTrace.error}
-            onRetry={() => void requestTrace.refetch()}
-          />
-        ) : traceData ? (
-          <div className="g-stack">
-            <div className="g-detail-grid">
-              <div className="g-detail-item">
-                <span className="g-detail-label">Profile</span>
-                <span className="g-detail-value">{String(traceData.profile ?? '—')}</span>
-              </div>
-              <div className="g-detail-item">
-                <span className="g-detail-label">Status</span>
-                <span className="g-detail-value">
-                  <StatusPill status={String(traceData.status ?? 'unknown')} />
-                </span>
-              </div>
-              <div className="g-detail-item">
-                <span className="g-detail-label">Engine</span>
-                <span className="g-detail-value">
-                  {traceData.engine ? engineLabel(String(traceData.engine)) : '—'}
-                </span>
-              </div>
-              <div className="g-detail-item">
-                <span className="g-detail-label">Duration</span>
-                <span className="g-detail-value">
-                  {formatDuration(
-                    typeof traceData.duration_ms === 'number' ? traceData.duration_ms : null,
-                  )}
-                </span>
-              </div>
-              <div className="g-detail-item">
-                <span className="g-detail-label">Request ID</span>
-                <span className="g-detail-value">
-                  <CopyText value={String(selectedRequestId)} label="request ID" />
-                </span>
-              </div>
-            </div>
-
-            {traceBody && (
-              <div className="g-stack-sm">
-                <span className="g-field-label">Request payload</span>
-                <pre className="g-log-pre">{JSON.stringify(traceBody, null, 2)}</pre>
-              </div>
-            )}
-
-            {traceResponse && (
-              <div className="g-stack-sm">
-                <span className="g-field-label">Response payload</span>
-                <pre className="g-log-pre">{JSON.stringify(traceResponse, null, 2)}</pre>
-              </div>
-            )}
-
-            {!traceBody && !traceResponse && (
-              <div className="g-notice-box">
-                <span>
-                  Request and response body capture is disabled or unavailable for this record.
-                </span>
-              </div>
-            )}
-
-            {typeof traceData.task_id === 'string' && traceData.task_id && (
-              <div>
-                <Link
-                  to="/activity/tasks/$taskId"
-                  params={{ taskId: traceData.task_id }}
-                  onClick={() => setSelectedRequestId(null)}
-                >
-                  <Button variant="secondary" iconRight={<ChevronRight size={14} />}>
-                    Open full task trace
-                  </Button>
-                </Link>
-              </div>
-            )}
-          </div>
-        ) : null}
-      </Sheet>
+      <RequestDetailSheet
+        request={selectedRequest}
+        onClose={() => setSelectedRequest(null)}
+        apps={appList}
+        accounts={accountList}
+      />
     </>
   )
 }

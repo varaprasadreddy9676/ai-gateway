@@ -235,6 +235,7 @@
   position: relative;
   flex: 1;
   min-width: 0;
+  overflow-x: clip;
   margin-left: var(--sidebar-w);
   transition: margin-left var(--dur-base) var(--ease-out);
 }
@@ -256,6 +257,8 @@
 .g-page {
   position: relative;
   z-index: 1;
+  width: 100%;
+  min-width: 0;
   max-width: 1200px;
   margin: 0 auto;
   padding: var(--space-8) var(--space-6) var(--space-8);
@@ -357,6 +360,7 @@
   line-height: 1.2;
   letter-spacing: -0.03em;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .g-page-desc {
@@ -928,6 +932,7 @@
 .g-select-trigger {
   height: 38px;
   min-width: 140px;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
@@ -1188,9 +1193,11 @@
 
 /* Stat Card & Sparkline */
 .g-stat {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  min-width: 0;
 }
 
 .g-stat-top {
@@ -1216,20 +1223,26 @@
 
 .g-stat-foot {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
 }
 
 .g-stat-hint {
   font-size: var(--text-xs);
   color: var(--text-3);
+  line-height: 1.4;
 }
 
 .g-sparkline {
-  width: 96px;
-  height: 36px;
-  flex-shrink: 0;
+  width: 100%;
+  height: 30px;
+  min-width: 0;
+}
+
+@container (max-width: 180px) {
+  .g-sparkline {
+    display: none;
+  }
 }
 
 /* CodeBlock & CopyText */
@@ -1238,6 +1251,8 @@
   border: 1px solid var(--border);
   background: var(--surface-2);
   overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .g-code-head {

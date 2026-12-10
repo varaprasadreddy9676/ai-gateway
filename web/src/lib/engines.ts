@@ -83,6 +83,22 @@ export function engineLabel(engine?: string | null): string {
   return getEngineMeta(engine).label
 }
 
+/**
+ * Extract a clean `vX.Y(.Z)` version string from raw CLI output that may
+ * include leading warning lines (e.g. "WARNING: proc...\ncodex-cli 0.175.0").
+ */
+export function formatEngineVersion(raw?: string | null): string | null {
+  if (!raw) return null
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  if (lines.length === 0) return null
+  const lastLine = lines[lines.length - 1]
+  const match = lastLine.match(/\d+\.\d+(?:\.\d+)?/)
+  return match ? `v${match[0]}` : null
+}
+
 export type HealthTone = 'success' | 'danger' | 'warn' | 'neutral'
 
 export type HealthInfo = {

@@ -28,7 +28,7 @@ import {
   SkeletonList,
   StatusPill,
 } from '../components'
-import { engineLabel } from '../lib/engines'
+import { engineLabel, formatEngineVersion } from '../lib/engines'
 import { EditAccountSheet } from './accounts/EditAccountSheet'
 import { ReconnectAccountSheet } from './accounts/ReconnectAccountSheet'
 import {
@@ -105,6 +105,10 @@ export function AccountDetailPage() {
     () => extractArray<Application>(detailRecord.applications, ['applications']),
     [detailRecord.applications],
   )
+  const appNameMap = useMemo(
+    () => new Map(allowedApps.map((a) => [a.id, a.name])),
+    [allowedApps],
+  )
 
   const recentTasks = useMemo(() => {
     const fromTasks = extractArray<AdminTask>(tasksQuery.data, ['data', 'tasks'])
@@ -120,8 +124,9 @@ export function AccountDetailPage() {
     typeof detailRecord.login_expires_at === 'string'
       ? detailRecord.login_expires_at
       : account?.login_expires_at ?? null
-  const engineVersion =
+  const engineVersionRaw =
     typeof detailRecord.engine_version === 'string' ? detailRecord.engine_version : null
+  const engineVersion = formatEngineVersion(engineVersionRaw) ?? engineVersionRaw
 
   const testMutation = useMutation({
     mutationFn: () => api.testAccount(accountId),
@@ -414,17 +419,17 @@ export function AccountDetailPage() {
             </span>
           </div>
 
-          <div className="g-detail-item">
-            <span className="g-detail-label">Last check</span>
-            <span
-              className="g-detail-value"
-              title={lastHealthCheck ? formatDateTime(lastHealthCheck) : undefined}
-            >
-              {lastHealthCheck
-                ? `${formatRelativeTime(lastHealthCheck)} · ${formatDateTime(lastHealthCheck)}`
-                : 'Not checked yet'}
-            </span>
-          </div>
+          {lastHealthCheck && (
+            <div className="g-detail-item">
+              <span className="g-detail-label">Last check</span>
+              <span
+                className="g-detail-value"
+                title={formatDateTime(lastHealthCheck)}
+              >
+                {formatRelativeTime(lastHealthCheck)} · {formatDateTime(lastHealthCheck)}
+              </span>
+            </div>
+          )}
 
           <div className="g-detail-item">
             <span className="g-detail-label">Group</span>
@@ -578,8 +583,14 @@ export function AccountDetailPage() {
                       <div className="g-list-row-text">
                         <span className="g-list-row-title">{task.profile}</span>
                         <span className="g-list-row-sub" title={formatDateTime(ts)}>
-                          {task.application || 'Unknown app'} ·{' '}
-                          {formatRelativeTime(ts, 'Just now')}
+                          {(task.application_id
+                            ? appNameMap.get(task.application_id)
+                            : undefined) ||
+                            (task.application
+                              ? appNameMap.get(task.application) || task.application
+                              : undefined) ||
+                            'Unknown app'}{' '}
+                          · {formatRelativeTime(ts, 'Just now')}
                         </span>
                       </div>
                     </div>

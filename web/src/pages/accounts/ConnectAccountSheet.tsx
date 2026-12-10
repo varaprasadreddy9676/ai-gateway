@@ -260,8 +260,7 @@ export function ConnectAccountSheet({
     setStep(2)
   }
 
-  async function handleDetailsSubmit(e: FormEvent) {
-    e.preventDefault()
+  async function startSubscriptionLogin() {
     const trimmedName = name.trim()
     if (!trimmedName) {
       setError('Give this account a recognizable name before continuing.')
@@ -309,6 +308,11 @@ export function ConnectAccountSheet({
     }
   }
 
+  function handleDetailsSubmit(e: FormEvent) {
+    e.preventDefault()
+    void startSubscriptionLogin()
+  }
+
   async function handleRetryLogin() {
     if (!createdAccount) return
     setBusy(true)
@@ -347,8 +351,7 @@ export function ConnectAccountSheet({
     }
   }
 
-  async function handleSubmitApiKey(e: FormEvent) {
-    e.preventDefault()
+  async function submitApiKey() {
     const trimmedKey = apiKey.trim()
     const isOllama = engine === 'ollama'
     if (!trimmedKey && !isOllama) {
@@ -389,6 +392,11 @@ export function ConnectAccountSheet({
     } finally {
       setBusy(false)
     }
+  }
+
+  function handleSubmitApiKey(e: FormEvent) {
+    e.preventDefault()
+    void submitApiKey()
   }
 
   async function handleRunTest() {
@@ -556,7 +564,22 @@ export function ConnectAccountSheet({
 
       {error && (
         <div style={{ marginBottom: 'var(--space-4)' }}>
-          <ErrorCard title="Something went wrong" error={error} />
+          <ErrorCard
+            title="Something went wrong"
+            error={error}
+            onRetry={() => {
+              if (busy) return
+              if (step === 2) {
+                void startSubscriptionLogin()
+              } else if (step === 3 && authMethod === 'subscription' && createdAccount) {
+                void handleRetryLogin()
+              } else if (step === 3 && authMethod === 'api_key') {
+                void submitApiKey()
+              } else {
+                setError(null)
+              }
+            }}
+          />
         </div>
       )}
 

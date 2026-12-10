@@ -32,7 +32,7 @@ import {
   type TabItem,
 } from '../components'
 import { clearAdminToken, getAdminToken } from '../lib/auth'
-import { engineLabel } from '../lib/engines'
+import { engineLabel, formatEngineVersion } from '../lib/engines'
 import { useTheme, type ThemeMode } from '../lib/useTheme'
 import { ConnectAccountSheet } from './accounts/ConnectAccountSheet'
 import { SetupChecklist } from './system/SetupChecklist'
@@ -365,18 +365,19 @@ export function SystemPage() {
                 {systemQuery.data.engines.length > 0 ? (
                   <div className="g-three-col">
                     {systemQuery.data.engines.map((eng) => {
+                      const cleanVersion = formatEngineVersion(eng.version)
                       const versionLabel = eng.installed
-                        ? eng.version
-                          ? `Installed v${eng.version.replace(/^v/i, '')}`
+                        ? cleanVersion
+                          ? `Installed ${cleanVersion}`
                           : 'Installed'
                         : 'Not installed'
 
                       return (
                         <Card key={eng.engine} className="g-service-card">
                           <div className="g-service-head">
-                            <div className="g-row-wrap">
+                            <div className="g-service-id">
                               <ProviderMark engine={eng.engine} size="md" showTitle={false} />
-                              <div>
+                              <div style={{ minWidth: 0 }}>
                                 <div className="g-card-title" style={{ fontSize: 'var(--text-base)' }}>
                                   {engineLabel(eng.engine)}
                                 </div>

@@ -227,7 +227,7 @@ export function AccountsPage() {
                     <div className="g-account-stat">
                       <span className="g-account-stat-label">Slots</span>
                       <span className="g-account-stat-val">
-                        using {busySlots} of {account.max_concurrency} slots
+                        using {busySlots} of {account.max_concurrency}
                       </span>
                     </div>
 
@@ -244,19 +244,21 @@ export function AccountsPage() {
                       </span>
                     </div>
 
-                    <div className="g-account-stat">
-                      <span className="g-account-stat-label">Last check</span>
-                      <span
-                        className="g-account-stat-val"
-                        title={lastCheck ? formatDateTime(lastCheck) : undefined}
-                      >
-                        {detailQ?.isLoading ? (
-                          <Skeleton width={56} height={14} />
-                        ) : (
-                          formatRelativeTime(lastCheck, 'Not checked')
-                        )}
-                      </span>
-                    </div>
+                    {(detailQ?.isLoading || Boolean(lastCheck)) && (
+                      <div className="g-account-stat">
+                        <span className="g-account-stat-label">Last check</span>
+                        <span
+                          className="g-account-stat-val"
+                          title={lastCheck ? formatDateTime(lastCheck) : undefined}
+                        >
+                          {detailQ?.isLoading ? (
+                            <Skeleton width={56} height={14} />
+                          ) : (
+                            formatRelativeTime(lastCheck, '')
+                          )}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </Card>
               </Link>

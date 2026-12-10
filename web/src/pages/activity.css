@@ -60,6 +60,7 @@
 .g-activity-list-card {
   padding: 0;
   overflow: hidden;
+  min-width: 0;
 }
 
 .g-activity-list {
@@ -462,8 +463,8 @@
   margin-top: var(--space-3);
 }
 
-/* Vertical Timeline */
-.g-timeline {
+/* Compact left-rail Vertical Timeline */
+.g-trace-timeline {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -471,50 +472,43 @@
   flex-direction: column;
 }
 
-.g-timeline-item {
+.g-trace-timeline-item {
   position: relative;
   display: grid;
-  grid-template-columns: 70px 28px minmax(0, 1fr);
+  grid-template-columns: 22px minmax(0, 1fr);
   gap: var(--space-3);
   padding-bottom: var(--space-4);
 }
 
-.g-timeline-item:last-child {
+.g-trace-timeline-item:last-child {
   padding-bottom: 0;
 }
 
-.g-timeline-offset {
-  padding-top: 4px;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--text-3);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.g-timeline-rail {
+.g-trace-timeline-rail {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
 }
 
-.g-timeline-rail::after {
+.g-trace-timeline-rail::after {
   content: "";
   position: absolute;
-  top: 28px;
+  top: 22px;
   bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
   width: 1px;
   background: var(--border);
 }
 
-.g-timeline-item:last-child .g-timeline-rail::after {
+.g-trace-timeline-item:last-child .g-trace-timeline-rail::after {
   display: none;
 }
 
-.g-timeline-node {
-  width: 28px;
-  height: 28px;
+.g-trace-timeline-node {
+  width: 22px;
+  height: 22px;
   border-radius: var(--radius-full);
   display: grid;
   place-items: center;
@@ -525,51 +519,53 @@
   z-index: 1;
 }
 
-.g-timeline-node.is-success {
+.g-trace-timeline-node.is-success {
   background: var(--success-bg);
   border-color: var(--success-border);
   color: var(--success);
 }
 
-.g-timeline-node.is-danger {
+.g-trace-timeline-node.is-danger {
   background: var(--danger-bg);
   border-color: var(--danger-border);
   color: var(--danger);
 }
 
-.g-timeline-node.is-info {
+.g-trace-timeline-node.is-info {
   background: var(--info-bg);
   border-color: var(--info-border);
   color: var(--info);
 }
 
-.g-timeline-node.is-warn {
+.g-trace-timeline-node.is-warn {
   background: var(--warn-bg);
   border-color: var(--warn-border);
   color: var(--warn);
 }
 
-.g-timeline-content {
+.g-trace-timeline-content {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  text-align: left;
   gap: var(--space-2);
   min-width: 0;
-  padding-top: 3px;
+  padding-top: 1px;
 }
 
-.g-timeline-content.is-danger .g-timeline-summary {
+.g-trace-timeline-content.is-danger .g-trace-timeline-summary {
   color: var(--danger);
 }
 
-.g-timeline-head {
+.g-trace-timeline-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 
-.g-timeline-summary {
+.g-trace-timeline-summary {
   font-size: var(--text-sm);
   font-weight: 500;
   color: var(--text);
@@ -577,14 +573,30 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
+  min-width: 0;
 }
 
-.g-timeline-time {
+.g-trace-timeline-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.g-trace-timeline-offset {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.g-trace-timeline-time {
   font-size: var(--text-xs);
   color: var(--text-3);
 }
 
-.g-timeline-failure-box {
+.g-trace-timeline-failure-box {
   padding: var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--danger-bg);
@@ -596,7 +608,7 @@
   gap: 4px;
 }
 
-.g-timeline-retry-note {
+.g-trace-timeline-retry-note {
   color: var(--warn);
   font-weight: 500;
 }
@@ -758,6 +770,7 @@
     grid-column: 2;
     grid-row: 1;
     gap: var(--space-2);
+    flex-wrap: wrap;
   }
 
   .g-activity-metric {
@@ -783,14 +796,18 @@
     grid-template-columns: 1fr;
   }
 
-  .g-timeline-item {
-    grid-template-columns: 54px 24px minmax(0, 1fr);
+  .g-trace-timeline-item {
+    grid-template-columns: 20px minmax(0, 1fr);
     gap: var(--space-2);
   }
 
-  .g-timeline-node {
-    width: 24px;
-    height: 24px;
+  .g-trace-timeline-node {
+    width: 20px;
+    height: 20px;
+  }
+
+  .g-trace-timeline-rail::after {
+    top: 20px;
   }
 
   .g-kv-grid {

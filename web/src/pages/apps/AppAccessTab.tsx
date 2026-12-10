@@ -110,7 +110,15 @@ export function AppAccessTab({
 
   return (
     <div className="g-form-stack">
-      {Boolean(saveError) && <ErrorCard title="Could not save access" error={saveError} />}
+      {Boolean(saveError) && (
+        <ErrorCard
+          title="Could not save access"
+          error={saveError}
+          onRetry={() => {
+            if (!saveMutation.isPending) saveMutation.mutate()
+          }}
+        />
+      )}
 
       <Card
         title="Allowed accounts"
@@ -175,6 +183,7 @@ export function AppAccessTab({
                       checked={checked}
                       onCheckedChange={(next) => toggleAccount(account.id, next)}
                       id={`access-account-${account.id}`}
+                      ariaLabel={account.name}
                     />
                   </div>
                 </div>

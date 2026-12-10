@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { KeyRound, ShieldCheck } from 'lucide-react'
 import { ApiError, createApi } from '../api'
-import { Button, Card, ErrorCard, Field, TextInput } from '../components'
+import { Button, Card, Field, TextInput } from '../components'
 import { setAdminToken } from '../lib/auth'
 
 export interface AdminGateProps {
@@ -12,9 +12,7 @@ export interface AdminGateProps {
 function formatAuthError(error: unknown): Error {
   if (error instanceof ApiError) {
     if (error.status === 401 || error.status === 403) {
-      return new Error(
-        'That admin token was not accepted. Check deploy/compose/secrets/admin-token and try again.',
-      )
+      return new Error("That token didn't work. Check deploy/compose/secrets/admin-token.")
     }
     if (error.status === 0) {
       return new Error(
@@ -30,12 +28,20 @@ export function AdminGate({ notice, onAuthenticated }: AdminGateProps) {
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<Error | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  function focusInput() {
+    queueMicrotask(() => {
+      inputRef.current?.focus()
+    })
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     const trimmed = token.trim()
     if (!trimmed) {
-      setError(new Error('Paste your admin token before continuing.'))
+      setError(new Error('Paste your admin token'))
+      focusInput()
       return
     }
 
@@ -47,6 +53,7 @@ export function AdminGate({ notice, onAuthenticated }: AdminGateProps) {
       onAuthenticated(trimmed)
     } catch (err) {
       setError(formatAuthError(err))
+      focusInput()
     } finally {
       setBusy(false)
     }
@@ -65,28 +72,32 @@ export function AdminGate({ notice, onAuthenticated }: AdminGateProps) {
           </div>
         </div>
 
-        {(error || notice) && (
-          <ErrorCard
-            title={error ? 'Sign-in failed' : 'Session expired'}
-            error={error ?? notice}
-          />
+        {notice && !error && (
+          <div className="g-notice-box is-warn" role="status">
+            <span>{notice}</span>
+          </div>
         )}
 
-        <form className="g-gate-form" onSubmit={(e) => void handleSubmit(e)}>
+        <form className="g-gate-form" noValidate onSubmit={(e) => void handleSubmit(e)}>
           <Field
             label="Admin token"
             htmlFor="admin-gate-token"
             required
+            error={error?.message}
             hint="Your token is verified against GET /admin/v1/system before opening the console."
           >
             <TextInput
+              ref={inputRef}
               id="admin-gate-token"
               type="password"
               allowReveal
               autoComplete="off"
               autoFocus
               value={token}
-              onChange={(e) => setToken(e.target.value)}
+              onChange={(e) => {
+                setToken(e.target.value)
+                if (error) setError(null)
+              }}
               placeholder="Paste admin token"
               iconLeft={<KeyRound size={15} />}
               invalid={Boolean(error)}
