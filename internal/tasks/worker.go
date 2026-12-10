@@ -461,6 +461,7 @@ func (w *Worker) maintain(ctx context.Context, id string, attempt int, cancel co
 		}
 	}
 }
+
 var redactedEventTypes = map[string]bool{"attempt_failed": true, "failed": true, "error": true, "timed_out": true}
 
 func (w *Worker) event(ctx context.Context, id string, attempt int, typ string, data any) error {
