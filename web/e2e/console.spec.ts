@@ -37,6 +37,7 @@ interface MockState {
     capability?: string | null
     defaults: Record<string, unknown>
     timeout_s: number
+    policy?: { sandbox?: string; allowed_tools?: string[] }
     targets: {
       engine: string
       model: string
@@ -623,6 +624,7 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
           capability: typeof body.capability === 'string' ? body.capability : null,
           defaults: (body.defaults as Record<string, unknown>) ?? {},
           timeout_s: Number(body.timeout_s ?? 600),
+          ...(body.policy ? { policy: body.policy as { sandbox?: string; allowed_tools?: string[] } } : {}),
           targets: (body.targets as MockState['profiles'][number]['targets']) ?? [],
         }
         state.profiles.push(created)
@@ -771,6 +773,47 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
 
     if (pathname === `/admin/v1/tasks/${DEFAULT_TASK.id}`) {
       await route.fulfill({ json: DEFAULT_TASK_DETAILS })
+      return
+    }
+
+    if (pathname === '/admin/v1/sessions') {
+      await route.fulfill({
+        json: {
+          data: empty
+            ? []
+            : [
+                {
+                  id: 'ses-1',
+                  application_id: 'app-demo',
+                  application: 'Console demo',
+                  profile: 'code-agent',
+                  engine: 'codex',
+                  account_id: 'acct-codex',
+                  account: 'Personal Codex',
+                  workspace: 'repos/ai-gateway',
+                  workspace_writable: true,
+                  workspace_copy: true,
+                  busy_task_id: null,
+                  delete_requested: false,
+                  created_at: '2026-12-10T09:00:00Z',
+                  last_used_at: '2026-12-10T09:10:00Z',
+                },
+                {
+                  id: 'ses-2',
+                  application_id: 'app-demo',
+                  application: 'Console demo',
+                  profile: 'chat-fast',
+                  engine: 'claude_code',
+                  workspace: '',
+                  delete_requested: false,
+                  created_at: '2026-12-10T08:00:00Z',
+                  last_used_at: null,
+                },
+              ],
+          limit: 100,
+          offset: 0,
+        },
+      })
       return
     }
 
@@ -1050,6 +1093,26 @@ test('5. Profiles: picks engine, model option, effort, Fast, shows validation er
       speed: 'fast',
     })
   await expect(page.getByRole('heading', { level: 2, name: 'code-fast' })).toBeVisible()
+  expect((state.savedProfiles[0] as { policy?: unknown }).policy).toBeUndefined()
+
+  // Edit profile to configure Policy (sandbox + allowed tools)
+  await page.getByRole('button', { name: 'Edit code-fast' }).click()
+  const editSheet = page.getByRole('dialog', { name: 'Edit code-fast' })
+  await editSheet.getByRole('combobox', { name: 'Sandbox' }).click()
+  await page.getByRole('option', { name: 'read-only' }).click()
+  await editSheet.getByLabel('Allowed tools').fill('Read, Glob, Grep')
+  await editSheet.getByRole('button', { name: 'Save profile' }).click()
+
+  await expect
+    .poll(() => (state.savedProfiles[1] as { policy?: unknown } | undefined)?.policy)
+    .toEqual({ sandbox: 'read-only', allowed_tools: ['Read', 'Glob', 'Grep'] })
+  await expect(page.getByText('read-only · Read, Glob, Grep')).toBeVisible()
+
+  // Verify System -> Sessions shows workspace path/none and mode badge
+  await page.goto('/console/system?tab=sessions')
+  await expect(page.getByText('repos/ai-gateway')).toBeVisible()
+  await expect(page.getByText('copy', { exact: true })).toBeVisible()
+  await expect(page.getByText('Workspace: none')).toBeVisible()
 })
 
 test('6. Playground: sends prompt and shows streamed answer + inspector routing details', async ({

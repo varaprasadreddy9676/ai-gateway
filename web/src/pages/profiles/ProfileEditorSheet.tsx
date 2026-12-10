@@ -9,9 +9,16 @@ import {
   ErrorCard,
   Field,
   SegmentedControl,
+  Select,
   Sheet,
   TextInput,
 } from '../../components'
+import {
+  normalizeSandboxValue,
+  parseAllowedToolsInput,
+  SANDBOX_OPTIONS,
+  type SandboxValue,
+} from './policy'
 import { parseProfileApiError, type ParsedProfileApiErrors } from './profileErrors'
 import { TargetEditorCard, type TargetDraft } from './TargetEditorCard'
 
@@ -31,6 +38,8 @@ interface EditorState {
   timeoutS: string
   capability: string
   defaultsText: string
+  sandbox: SandboxValue
+  allowedToolsText: string
   targets: TargetDraft[]
 }
 
@@ -52,6 +61,8 @@ function createInitialState(profile: Profile | null): EditorState {
       timeoutS: '600',
       capability: '',
       defaultsText: '{}',
+      sandbox: '',
+      allowedToolsText: '',
       targets: [
         {
           _key: makeTargetKey(),
@@ -72,6 +83,8 @@ function createInitialState(profile: Profile | null): EditorState {
     timeoutS: String(profile.timeout_s || 600),
     capability: profile.capability ?? '',
     defaultsText: JSON.stringify(profile.defaults ?? {}, null, 2),
+    sandbox: normalizeSandboxValue(profile.policy?.sandbox),
+    allowedToolsText: (profile.policy?.allowed_tools ?? []).join(', '),
     targets:
       profile.targets.length > 0
         ? profile.targets.map((t) => ({
@@ -110,6 +123,7 @@ export function ProfileEditorSheet({
 
   const [draft, setDraft] = useState<EditorState>(() => createInitialState(null))
   const [isDirty, setIsDirty] = useState(false)
+  const [policyDirty, setPolicyDirty] = useState(false)
   const [discardOpen, setDiscardOpen] = useState(false)
   const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
@@ -119,6 +133,7 @@ export function ProfileEditorSheet({
     if (mode !== null) {
       setDraft(createInitialState(mode === 'new' ? null : mode))
       setIsDirty(false)
+      setPolicyDirty(false)
       setDiscardOpen(false)
       setDragIndex(null)
       setDropIndex(null)
@@ -149,17 +164,27 @@ export function ProfileEditorSheet({
     draft.targets.length > 0 &&
     draft.targets.every((t) => Boolean(t.engine) && t.model.trim().length > 0)
 
+  const parsedTools = useMemo(
+    () => parseAllowedToolsInput(draft.allowedToolsText),
+    [draft.allowedToolsText],
+  )
+  const policyValid = !policyDirty || parsedTools.valid
+
   const isValid =
     draft.name.trim().length > 0 &&
     timeoutValid &&
     capabilityValid &&
     parsedDefaults.valid &&
-    targetsValid
+    targetsValid &&
+    policyValid
 
   const saveMutation = useMutation({
     mutationFn: async () => {
       if (!parsedDefaults.valid) {
         throw new Error(parsedDefaults.error)
+      }
+      if (policyDirty && !parsedTools.valid) {
+        throw new Error(parsedTools.error)
       }
       const payload = {
         name: draft.name.trim(),
@@ -167,6 +192,14 @@ export function ProfileEditorSheet({
         ...(capabilityTrimmed ? { capability: capabilityTrimmed } : {}),
         timeout_s: timeoutNum,
         defaults: parsedDefaults.value,
+        ...(policyDirty && parsedTools.valid
+          ? {
+              policy: {
+                sandbox: draft.sandbox,
+                allowed_tools: parsedTools.tools,
+              },
+            }
+          : {}),
         targets: draft.targets.map((t) => ({
           engine: t.engine,
           model: t.model.trim(),
@@ -203,6 +236,18 @@ export function ProfileEditorSheet({
   function updateDraft(patch: Partial<EditorState>) {
     setDraft((prev) => ({ ...prev, ...patch }))
     setIsDirty(true)
+  }
+
+  function updatePolicy(patch: { sandbox?: SandboxValue; allowedToolsText?: string }) {
+    setDraft((prev) => ({ ...prev, ...patch }))
+    setPolicyDirty(true)
+    setIsDirty(true)
+    setApiErrors((prev) => ({
+      ...prev,
+      sandboxError: patch.sandbox !== undefined ? undefined : prev.sandboxError,
+      allowedToolsError: patch.allowedToolsText !== undefined ? undefined : prev.allowedToolsError,
+      policyError: undefined,
+    }))
   }
 
   function updateTarget(index: number, patch: Partial<TargetDraft>) {
@@ -428,6 +473,63 @@ export function ProfileEditorSheet({
                   onChange={(patch) => updateTarget(idx, patch)}
                 />
               ))}
+            </div>
+          </div>
+
+          <div className="g-form-stack" style={{ gap: 'var(--space-3)' }}>
+            <div>
+              <h3 className="g-field-label">Policy</h3>
+              <p className="g-field-hint">
+                Optional agent execution rules inside the container. Leaving this section untouched keeps the existing stored policy.
+              </p>
+            </div>
+
+            {apiErrors.policyError && (
+              <p className="g-field-error" role="alert">
+                {apiErrors.policyError}
+              </p>
+            )}
+
+            <div className="g-form-row">
+              <Field
+                label="Sandbox"
+                htmlFor="profile-sandbox"
+                error={apiErrors.sandboxError}
+                hint="Codex sandbox inside the task container. The container is the isolation boundary; narrower modes may break agents that need to write."
+              >
+                <Select
+                  id="profile-sandbox"
+                  label="Sandbox"
+                  value={draft.sandbox || '__default__'}
+                  onChange={(val) =>
+                    updatePolicy({
+                      sandbox: normalizeSandboxValue(val === '__default__' ? '' : val),
+                    })
+                  }
+                  options={SANDBOX_OPTIONS}
+                />
+              </Field>
+
+              <Field
+                label="Allowed tools"
+                htmlFor="profile-allowed-tools"
+                error={
+                  apiErrors.allowedToolsError ??
+                  (policyDirty && !parsedTools.valid ? parsedTools.error : undefined)
+                }
+                hint="Comma-separated tool allowlist for Claude Code (leave empty for default). Widening this list gives the model more power inside the container."
+              >
+                <TextInput
+                  id="profile-allowed-tools"
+                  value={draft.allowedToolsText}
+                  onChange={(e) => updatePolicy({ allowedToolsText: e.target.value })}
+                  placeholder="Read, Glob, Grep"
+                  invalid={
+                    Boolean(apiErrors.allowedToolsError) ||
+                    (policyDirty && !parsedTools.valid)
+                  }
+                />
+              </Field>
             </div>
           </div>
 

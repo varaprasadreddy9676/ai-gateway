@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
+  Badge,
   Button,
   Card,
   ConfirmDialog,
@@ -64,6 +65,12 @@ export function SessionsPanel() {
                 : session.busy_task_id
                   ? { status: 'running', label: 'Busy' }
                   : { status: 'connected', label: 'Idle' }
+              const workspacePath = session.workspace?.trim() || ''
+              const workspaceMode = session.workspace_copy
+                ? 'copy'
+                : session.workspace_writable
+                  ? 'write'
+                  : 'read-only'
               return (
                 <div key={session.id} className="g-list-row">
                   <div>
@@ -71,6 +78,30 @@ export function SessionsPanel() {
                     <div className="g-list-row-sub">
                       {session.profile} · {engineLabel(session.engine)}
                       {session.account ? ` · ${session.account}` : ''}
+                    </div>
+                    <div className="g-list-row-sub g-row-wrap" style={{ gap: 'var(--space-2)' }}>
+                      <span>
+                        Workspace:{' '}
+                        {workspacePath ? (
+                          <span className="g-mono">{workspacePath}</span>
+                        ) : (
+                          'none'
+                        )}
+                      </span>
+                      {workspacePath && (
+                        <Badge
+                          size="sm"
+                          variant={
+                            workspaceMode === 'write'
+                              ? 'warn'
+                              : workspaceMode === 'copy'
+                                ? 'info'
+                                : 'neutral'
+                          }
+                        >
+                          {workspaceMode}
+                        </Badge>
+                      )}
                     </div>
                     <div className="g-list-row-sub">
                       Last used {formatRelativeTime(session.last_used_at, 'never')} · created{' '}

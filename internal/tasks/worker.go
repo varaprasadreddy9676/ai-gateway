@@ -502,15 +502,16 @@ func (w *Worker) maintain(ctx context.Context, id string, attempt int, cancel co
 	}
 }
 
-var redactedEventTypes = map[string]bool{"attempt_failed": true, "failed": true, "error": true, "timed_out": true}
+var redactedEventTypes = map[string]bool{"attempt_failed": true, "failed": true, "error": true, "timed_out": true, "tool_call": true, "tool_result": true, "reasoning": true}
 
 func (w *Worker) event(ctx context.Context, id string, attempt int, typ string, data any) error {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
-	// Only error events can carry CLI error output with secrets in it. Answers, streamed text and
-	// routing details (account IDs) are stored as they are: redacting them would corrupt the result.
+	// Error events and agent tool traffic can carry credentials in commands or output. Answers,
+	// streamed text and routing details (account IDs) are stored as they are: redacting them would
+	// corrupt the result.
 	if redactedEventTypes[typ] {
 		raw = []byte(logins.Redact(string(raw)))
 	}

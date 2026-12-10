@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Clock, Pencil, Play, Trash2, X } from 'lucide-react'
+import { ArrowRight, Clock, Pencil, Play, Shield, Trash2, X } from 'lucide-react'
 import type { Account, Profile } from '../../api'
 import {
   Badge,
@@ -12,6 +12,7 @@ import {
 } from '../../components'
 import { engineLabel } from '../../lib/engines'
 import { duration } from '../../lib/format'
+import { formatPolicySummary } from './policy'
 
 export interface ProfileCardProps {
   profile: Profile
@@ -32,6 +33,7 @@ export function ProfileCard({ profile, accounts, onEdit, onDelete }: ProfileCard
   const popoverRef = useRef<HTMLDivElement>(null)
   const accountById = new Map(accounts.map((a) => [a.id, a]))
   const kindInfo = formatKind(profile.kind)
+  const policySummary = formatPolicySummary(profile.policy)
 
   useEffect(() => {
     if (!testOpen) return
@@ -122,11 +124,19 @@ export function ProfileCard({ profile, accounts, onEdit, onDelete }: ProfileCard
       </div>
 
       <div className="g-profile-foot">
-        <span className="g-field-hint">
-          {profile.targets.length === 1
-            ? 'Single target · no fallback'
-            : `1 primary · ${profile.targets.length - 1} ${profile.targets.length - 1 === 1 ? 'fallback' : 'fallbacks'}`}
-        </span>
+        <div className="g-row-wrap" style={{ gap: 'var(--space-2)' }}>
+          <span className="g-field-hint">
+            {profile.targets.length === 1
+              ? 'Single target · no fallback'
+              : `1 primary · ${profile.targets.length - 1} ${profile.targets.length - 1 === 1 ? 'fallback' : 'fallbacks'}`}
+          </span>
+          {policySummary && (
+            <Badge size="sm" variant="neutral" title={`Execution policy: ${policySummary}`}>
+              <Shield size={11} aria-hidden="true" />
+              {policySummary}
+            </Badge>
+          )}
+        </div>
 
         <div className="g-profile-actions">
           <Button

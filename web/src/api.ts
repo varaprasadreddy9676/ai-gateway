@@ -14,9 +14,10 @@ export type Application = {
   webhook_secret_set?: boolean
 }
 export type Target = { engine: string; model: string; account_id?: string; effort?: string; speed?: 'standard'|'fast'; allow_custom_model?: boolean }
+export type AgentPolicy = { sandbox?: string; allowed_tools?: string[] }
 export type ModelOption = { model: string; label: string; description: string; efforts: string[]; default_effort: string; speeds: {id:string;name:string;description:string}[]; accounts: {account_id:string;account:string}[] }
 export type AccountModels = { models: {model:string;label:string;description:string;efforts:string[];default_effort:string;speeds:{id:string;name:string;description:string}[];visible:boolean}[]; last_refreshed_at?: string|null; last_error?: string }
-export type Profile = { id: string; name: string; kind: string; capability?: string | null; defaults: unknown; timeout_s: number; targets: Target[] }
+export type Profile = { id: string; name: string; kind: string; capability?: string | null; defaults: unknown; timeout_s: number; targets: Target[]; policy?: AgentPolicy }
 export type Usage = { requests: number; failures: number; input_tokens: number; output_tokens: number; duration_ms: number }
 export type ProfileUsage = {
   profile: string
@@ -53,6 +54,9 @@ export type AdminSession = {
   account_id?: string | null
   account?: string | null
   agent_session_id?: string | null
+  workspace?: string
+  workspace_writable?: boolean
+  workspace_copy?: boolean
   busy_task_id?: string | null
   delete_requested: boolean
   created_at: string
