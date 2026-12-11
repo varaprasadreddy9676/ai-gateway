@@ -45,6 +45,9 @@ func budgetFailure(w http.ResponseWriter, r *http.Request, err error) bool {
 // tests) are unlimited.
 func (s *Server) admitKey(ctx context.Context, r *http.Request) error {
 	key := appKey(r)
+	if key.ID == "" || key.RateLimit <= 0 {
+		return nil
+	}
 	return admission.AdmitKey(ctx, s.Store.DB, key.ID, key.RateLimit)
 }
 
