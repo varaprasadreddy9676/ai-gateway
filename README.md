@@ -19,6 +19,16 @@ What has been tested against real accounts: Codex and Claude Code subscription s
 - **Control plane** — a React console for accounts, sign-in, applications, keys, profiles, playground, activity, usage, sessions, logs and runtime configuration.
 - **Extensibility** — a declarative custom CLI engine (input/output mapping, sessions, state, sign-in, tool events, interactive input) and an engine registry.
 
+## Screenshots
+
+The dashboard is above; these are the working surfaces:
+
+| Accounts | Playground |
+| --- | --- |
+| ![Accounts and account health](web/screenshots/accounts-dark.png) | ![Playground with chat, agent and media modes](web/screenshots/playground-dark.png) |
+| **Activity** | **System and logs** |
+| ![Request, task and media activity](web/screenshots/activity-dark.png) | ![Services, sessions, logs and runtime configuration](web/screenshots/system-dark.png) |
+
 ## What it is not
 
 - **Not a RAG platform.** Applications own retrieval, chunking and vector storage; the gateway supplies embeddings and generation.
