@@ -2,6 +2,8 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# Keep the test stack in its own Compose project so `down -v` cannot remove a running gateway.
+export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-ai-gateway-e2e}
 export GW_RUNNER_IMAGE=${GW_RUNNER_IMAGE:-ai-gateway-fakecli:local}
 "$root/scripts/init-admin-token.sh"
 cd "$root/deploy/compose"

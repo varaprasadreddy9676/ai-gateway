@@ -12,7 +12,7 @@ What has been tested against real accounts: Codex and Claude Code subscription s
 
 ## What you get
 
-- **One API** — `/v1/chat/completions`, `/v1/tasks`, `/v1/embeddings`, `/v1/images/generations`, `/v1/audio/transcriptions`, sessions, files and artifacts.
+- **One API** — `/v1/chat/completions`, `/v1/tasks`, `/v1/embeddings`, OpenAI-compatible image generation and transcription, sessions, files and artifacts.
 - **Accounts and routing** — pools of CLI/API accounts, ordered profile targets, cooldowns and fallback, per-account concurrency.
 - **Application control** — keys, account allowlists, per-key minute limits, app in-flight caps, priority, monthly budgets and signed webhooks.
 - **Isolation** — CLI tasks run in a hardened per-task container (read-only root, no capabilities, workspace mounts, artifact caps); the gateway is a static Go service.
