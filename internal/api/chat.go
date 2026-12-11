@@ -574,7 +574,7 @@ func (s *Server) usableModels(w http.ResponseWriter, r *http.Request) {
 	for _, name := range names {
 		if s.ModelGW == nil {
 			var hasAgent bool
-			if err := s.Store.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM profiles p JOIN profile_targets t ON t.profile_id=p.id JOIN accounts a ON a.engine=t.engine JOIN application_accounts aa ON aa.account_id=a.id AND aa.application_id=$1 WHERE p.name=$2 AND t.engine IN ('codex','claude_code','agy') AND (t.account_id IS NULL OR t.account_id=a.id))`, appID(r), name).Scan(&hasAgent); err != nil {
+			if err := s.Store.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM profiles p JOIN profile_targets t ON t.profile_id=p.id JOIN accounts a ON a.engine=t.engine JOIN application_accounts aa ON aa.account_id=a.id AND aa.application_id=$1 WHERE p.name=$2 AND t.engine IN ('codex','claude_code','agy') AND (t.account_id IS NULL OR t.account_id=a.id))`, appID(r), name, engines.CLIEngineNames()).Scan(&hasAgent); err != nil {
 				internalError(w, r)
 				return
 			}

@@ -50,16 +50,6 @@ type ClaudeCode struct{}
 type Agy struct{}
 type Custom struct{ Config CustomConfig }
 
-// IsModel reports whether an engine is served by the model gateway (Bifrost, including
-// OpenAI-compatible endpoints) rather than by a CLI container.
-func IsModel(engine string) bool {
-	switch engine {
-	case "openai", "anthropic", "gemini", "ollama", "openai_compatible":
-		return true
-	}
-	return false
-}
-
 func (Codex) Engine() string      { return "codex" }
 func (ClaudeCode) Engine() string { return "claude_code" }
 func (Agy) Engine() string        { return "agy" }

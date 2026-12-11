@@ -393,6 +393,7 @@ Each profile target can set `effort`, `speed` (`standard` or `fast`), and `allow
 
 | Method | Path | Description | Success Status |
 |---|---|---|---|
+| `GET` | `/admin/v1/engines` | Engine registry: name, kind, display metadata, capabilities and config schema | `200 OK` |
 | `GET` | `/admin/v1/logs` | Persisted structured logs (`limit`, `service`, `level`, `after`, `before`) | `200 OK` |
 | `GET` | `/admin/v1/system` | Service health (`gateway`, `worker`, `postgres`), CLI engine versions, worker heartbeat, and effective runtime `config` (workspace roots, retentions, workers, logging, webhook policy) | `200 OK` |
 | `POST` | `/admin/v1/system/engines/refresh` | Queue a worker engine version refresh (`{"status": "queued"}`) | `202 Accepted` |

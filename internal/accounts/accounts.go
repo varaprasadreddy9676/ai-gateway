@@ -20,14 +20,7 @@ type Input struct {
 	MaxConcurrency                          int
 }
 
-func ValidEngine(v string) bool {
-	switch v {
-	case "codex", "claude_code", "agy", "custom", "openai", "anthropic", "gemini", "ollama", "openai_compatible":
-		return true
-	default:
-		return false
-	}
-}
+func ValidEngine(v string) bool { return engines.Valid(v) }
 
 func Validate(in Input) (store.Account, error) {
 	if in.Name == "" || !ValidEngine(in.Engine) || in.MaxConcurrency < 1 {

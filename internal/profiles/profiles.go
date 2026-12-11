@@ -75,14 +75,7 @@ func Save(ctx context.Context, s *store.Store, p store.Profile, create bool) err
 	return s.SaveProfile(ctx, p, create)
 }
 
-func validEngine(v string) bool {
-	switch v {
-	case "codex", "claude_code", "agy", "custom", "openai", "anthropic", "gemini", "ollama", "openai_compatible":
-		return true
-	default:
-		return false
-	}
-}
+func validEngine(v string) bool { return engines.Valid(v) }
 
 func validCapability(v string) bool {
 	if v == "" || len(v) > 80 || strings.TrimSpace(v) != v {

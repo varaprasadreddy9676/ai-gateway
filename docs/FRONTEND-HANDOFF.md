@@ -213,6 +213,19 @@ Setup) with:
   persisted by default (`GW_LOG_STREAM_LEVEL`).
 - The System runtime-config card already reports `log_stream_level` and `log_retention`.
 
+## Seventh handoff: engine registry
+
+`GET /admin/v1/engines` now returns the authoritative engine list (name, kind, display name,
+description, capabilities, config schema). Replace hardcoded engine arrays in account creation,
+profile target editors and `engineLabel` with this response:
+
+- CLI agents (`kind: "agent"`): `agy`, `claude_code`, `codex`, `custom`.
+- Model providers (`kind: "model"`): `anthropic`, `gemini`, `ollama`, `openai`, `openai_compatible`.
+- `custom` carries a JSON Schema for its config; render a generic form from it in the account
+  editor when present, and fall back to the JSON editor otherwise.
+- Show `display_name` in selects and keep `name` as the stored value. Unknown engines returned by
+  an older/newer backend should still be selectable if already stored on an account.
+
 ## Notes
 
 - The console already has sessions, runtime configuration, budgets/alerts, webhooks, workspace
