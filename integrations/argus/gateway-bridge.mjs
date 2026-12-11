@@ -17,7 +17,8 @@ const VERSION = 'gateway-bridge/1'
 const GATEWAY_URL = (process.env.GATEWAY_URL || 'http://127.0.0.1:8080').replace(/\/+$/, '')
 const APP_KEY_FILE = process.env.GATEWAY_APP_KEY_FILE || '/run/ai-gateway/app-key'
 const PROFILE = process.env.GATEWAY_PROFILE || 'argus-review'
-const WORKSPACE_ROOT = process.env.GATEWAY_WORKSPACE_ROOT || '/var/lib/ai-gateway/workspaces/argus'
+const WORKSPACE_ROOT = process.env.GATEWAY_WORKSPACE_ROOT || '/var/lib/medics-mr-review/workspaces'
+const DIRECT_WORKSPACE = /^(1|true|yes)$/i.test(process.env.GATEWAY_DIRECT_WORKSPACE || '')
 const WAIT_MS = positiveInt(process.env.GATEWAY_WAIT_MS, 900_000)
 const POLL_MS = positiveInt(process.env.GATEWAY_POLL_MS, 1_000)
 const MAX_PROMPT_BYTES = 1_700_000
@@ -92,6 +93,14 @@ async function makeReadable(root) {
 async function exportWorkspace(cwd) {
   const stat = await fs.stat(cwd)
   if (!stat.isDirectory()) throw new Error(`workspace is not a directory: ${cwd}`)
+  if (DIRECT_WORKSPACE) {
+    const relative = path.relative(WORKSPACE_ROOT, cwd)
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new Error('workspace is outside GATEWAY_WORKSPACE_ROOT')
+    }
+    log(`using workspace directly: ${cwd}`)
+    return relative
+  }
   await fs.mkdir(WORKSPACE_ROOT, { recursive: true })
   const dest = await fs.mkdtemp(path.join(WORKSPACE_ROOT, 'argus-'))
   exportDir = dest

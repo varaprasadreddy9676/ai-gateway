@@ -23,7 +23,8 @@ BACKEND_ENV_ALLOWLIST=["GATEWAY_URL","GATEWAY_APP_KEY_FILE","GATEWAY_PROFILE","G
 GATEWAY_URL=http://127.0.0.1:8080
 GATEWAY_APP_KEY_FILE=/run/ai-gateway/app-key
 GATEWAY_PROFILE=argus-review
-GATEWAY_WORKSPACE_ROOT=/var/lib/ai-gateway/workspaces/argus
+GATEWAY_WORKSPACE_ROOT=/var/lib/medics-mr-review/workspaces
+GATEWAY_DIRECT_WORKSPACE=true
 GATEWAY_WAIT_MS=900000
 GATEWAY_POLL_MS=1000
 ```
@@ -34,9 +35,13 @@ the worker must mount the same workspace root read-only.
 
 ## Workspace
 
-The bridge copies the Argus checkout into `<GATEWAY_WORKSPACE_ROOT>/argus-*`, makes it readable
-(`0755` directories, `0644` files), submits it as a read-only gateway workspace, and deletes the
-copy when the task ends. Argus's real workspace stays private and untouched.
+With `GATEWAY_DIRECT_WORKSPACE=true`, the bridge submits Argus's checkout path directly and does
+no copy. The gateway must have read access to the workspace (ACL for its UID 1000) and mount the
+same root read-only. This is the fast path and the recommended production mode.
+
+Without direct mode the bridge copies the checkout into `<GATEWAY_WORKSPACE_ROOT>/argus-*`, makes
+it readable (`0755` directories, `0644` files), submits it read-only, and deletes the copy when the
+task ends.
 
 The bridge replaces the absolute checkout path in the prompt with `/workspace`, matching the
 gateway runner's mount. It returns `result.structured`, which Argus validates as before.
