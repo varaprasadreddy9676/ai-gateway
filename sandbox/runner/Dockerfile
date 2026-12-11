@@ -7,7 +7,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/* \
     && npm install --global --omit=dev \
-      @openai/codex@0.175.0 \
+      @openai/codex@0.172.0 \
       @anthropic-ai/claude-code@2.1.337 \
     && case "$(dpkg --print-architecture)" in \
       amd64) agy_path="linux-x64/cli_linux_x64.tar.gz"; agy_sha512="10e4b681c388e020d56f25e07c1838d5dee2a23a57b2cd36bc354c02a58d212b6cbc3b0b7e713c8acd697ac1e74317abbd60aeebb6351ae21c3a158c7ecef8be" ;; \
