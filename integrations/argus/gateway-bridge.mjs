@@ -15,9 +15,9 @@ import path from 'node:path'
 
 const VERSION = 'gateway-bridge/1'
 const GATEWAY_URL = (process.env.GATEWAY_URL || 'http://127.0.0.1:8080').replace(/\/+$/, '')
-const APP_KEY_FILE = process.env.GATEWAY_APP_KEY_FILE || '/run/argus/cli-gateway/gateway-app-key'
+const APP_KEY_FILE = process.env.GATEWAY_APP_KEY_FILE || '/run/ai-gateway/app-key'
 const PROFILE = process.env.GATEWAY_PROFILE || 'argus-review'
-const WORKSPACE_ROOT = process.env.GATEWAY_WORKSPACE_ROOT || '/var/lib/medics-mr-review/gateway-workspaces'
+const WORKSPACE_ROOT = process.env.GATEWAY_WORKSPACE_ROOT || '/var/lib/ai-gateway/workspaces/argus'
 const WAIT_MS = positiveInt(process.env.GATEWAY_WAIT_MS, 900_000)
 const POLL_MS = positiveInt(process.env.GATEWAY_POLL_MS, 1_000)
 const MAX_PROMPT_BYTES = 1_700_000
