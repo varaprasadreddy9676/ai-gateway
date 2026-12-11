@@ -100,6 +100,9 @@ original task. Set the cap together with priority:
 | --- | --- | --- |
 | `GW_APP_MAX_INFLIGHT` | `0` (unlimited) | Default per-application in-flight cap when the application's own `max_inflight` is `0`. |
 | `GW_TASK_WORKERS` | `4` | Concurrent tasks per worker process (1-10000). Raise it with the worker's CPU and memory budget. |
+| `GW_RUNNER_IMAGE` | `gw-runner:dev` (Compose) | Image for agent task containers; must contain the CLI binaries you use. |
+| `GW_CLI_DIR` | empty (off) | Host directory of Linux CLI binaries, mounted read-only at `/opt/gw/cli` in task containers. |
+| `GW_AGENT_NETWORK` | `gw-agents` | Docker network for CLI accounts that need provider access. |
 | `GW_WEBHOOK_ALLOW_PRIVATE` | off | Allow `http` and private/loopback webhook targets. Leave off unless the receiver is on the same private network. |
 
 ## Webhooks

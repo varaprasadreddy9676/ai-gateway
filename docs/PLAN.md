@@ -13,11 +13,11 @@ A self-hosted gateway that lets any application use AI models and CLI agents wit
 - Orchestrating multi-step workflows or executing application tools; the gateway runs one call and returns tool calls to the caller.
 - Hosting models or bundling inference; Bifrost and the vendor CLIs are the execution technologies.
 - Multi-tenant identity or billing: one operator, one admin token, applications created by the operator.
-- Prompt caching, answer caching, compression, moderation, guardrails or evals.
+- Answer caching, compression, moderation, guardrails or evals. Provider prompt-cache passthrough is supported; the gateway does not own an answer cache.
 - Pooling one subscription across unrelated users; each account is for its owner's own use.
 
 ## Core ideas
-- **Engine:** an execution technology, fixed in code with one adapter each: `codex`, `claude_code`, `agy`, and later `openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible` through Bifrost.
+- **Engine:** an execution technology registered in the engine catalog: CLI agents (`codex`, `claude_code`, `agy`, `custom`) and model engines (`openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible`) through Bifrost. The registry is the single source of truth for names, kinds, capabilities and config schemas.
 - **Account:** one configured identity for an engine, with any number of accounts per engine. Each has its own isolated authentication state, concurrency limit, health, expiry and cooldown.
 - **Application:** holds gateway API keys and a list of **allowed accounts**. Its requests only ever run on those accounts.
 - **Profile:** what applications ask for (for example `chat-fast` or `code-review`). It holds an ordered list of targets, where a target is an engine + model, optionally one specific account. A profile can mix model and agent targets, so applications never know which engine ran.
@@ -36,6 +36,16 @@ A self-hosted gateway that lets any application use AI models and CLI agents wit
 **OpenAI "Sign in with ChatGPT"** for open-source apps is a limited trial where each user pays with their own Plus or Pro plan, for the Responses API only. It's worth adding later as a way for an app user to bring their own plan. It isn't part of the first release.
 
 **Permitted use, stated in the docs and console:** each account is used by its owner, or by applications the owner runs for themselves. Mapping applications to accounts is how an operator keeps each client on that client's own accounts. The gateway never pools one subscription across unrelated users.
+
+## Current capabilities beyond the original increments
+
+- custom CLI engine (declarative command/output/events, sign-in, health, version, files, interactive input);
+- image generation and transcription for OpenAI-compatible accounts;
+- profiles with execution policy, sessions with pinned workspaces, budgets and per-key rate limits;
+- structured task events, per-profile metrics, persisted logs with SSE, engine catalog API;
+- provider-level custom headers and CLI API-key env injection.
+
+The increments below are the historical build order, not the current task list.
 
 ## Development order (CLI first)
 1. **Increment 1, core with agents:**

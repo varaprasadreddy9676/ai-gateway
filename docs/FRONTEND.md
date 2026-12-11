@@ -7,7 +7,7 @@ The console is a React + TypeScript single-page app in `web/`, embedded in the g
 | Path | What lives there |
 | --- | --- |
 | `web/src/app/` | App frame: `Shell` (sidebar, top bar, status), `CommandPalette` (⌘K), `AdminGate` (admin-token sign-in). |
-| `web/src/pages/` | One file per screen: Home, Accounts, Account detail, Apps, App detail, Profiles, Playground, Activity, Task trace, System. System has Services, Sessions, Settings (runtime configuration) and Setup tabs. Page-specific helpers sit in a folder next to the page. |
+| `web/src/pages/` | One file per screen: Home, Accounts, Account detail, Apps, App detail, Profiles, Playground, Activity, Task trace, System. System has Services, Sessions, Logs, Settings (runtime configuration) and Setup tabs. Page-specific helpers sit in a folder next to the page. |
 | `web/src/components/` | The reusable component library (buttons, cards, sheets, tabs, status pills, code blocks, …). Pages use only these. |
 | `web/src/lib/` | Formatting helpers, engine/health labels, theme, admin-token storage. |
 | `web/src/styles/` | `tokens.css` (design tokens, light and dark) and `app.css` (component styles). |
