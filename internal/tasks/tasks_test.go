@@ -914,7 +914,7 @@ func TestSandboxHardening(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := inspect.HostConfig
-	if !host.ReadonlyRootfs || host.NetworkMode != "none" || host.Resources.PidsLimit == nil || *host.Resources.PidsLimit != 256 || host.Resources.Memory <= 0 || host.Resources.NanoCPUs <= 0 {
+	if !host.ReadonlyRootfs || host.NetworkMode != "none" || host.Resources.PidsLimit == nil || *host.Resources.PidsLimit != 1024 || host.Resources.Memory <= 0 || host.Resources.NanoCPUs <= 0 {
 		t.Fatalf("host hardening: %+v", host)
 	}
 	if !contains(host.CapDrop, "ALL") || !contains(host.SecurityOpt, "no-new-privileges:true") || host.Tmpfs["/tmp"] == "" {
