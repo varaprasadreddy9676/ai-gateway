@@ -1,6 +1,6 @@
 # ai-gateway
 
-A self-hosted gateway that gives applications one API for AI models, image generation, transcription and CLI agents (Codex, Claude Code, Antigravity, or a custom CLI), with account routing, fallback, permissions, quotas and usage.
+A self-hosted gateway that lets the applications you run use the AI plans and API keys you already pay for — Codex, Claude Code, Antigravity, a custom CLI, or a model API — through one controlled API, without sending every request to a per-token provider.
 
 **Status: alpha.** It runs real tasks end to end and has a passing Go/Docker test suite, but expect rough edges. See [docs/PLAN.md](docs/PLAN.md).
 
@@ -10,9 +10,24 @@ What has been tested against real accounts: Codex and Claude Code subscription s
 
 **Use only accounts you own or are authorised to use.** The gateway never asks for or stores a vendor account password. Subscription sign-in state stays in the CLI's own files inside a per-account volume and each run gets a temporary copy; API keys are encrypted with the master key. Check your plan's terms before running automated or shared workloads, and do not pool one subscription across unrelated users. See [SECURITY.md](docs/SECURITY.md).
 
+## Why this exists
+
+AI features are usually billed per token. At the same time, many developers and teams already pay a fixed monthly price for Codex or Claude subscriptions that their own applications cannot call directly.
+
+This gateway turns those CLI accounts into a governed HTTP API for the applications **you** run. Profiles are ordered, so you can put the subscription you already pay for first and fall back to an API-key model only when a target is unavailable, a task needs tooling the CLI cannot do, or you explicitly choose a model route. Budgets, per-key limits, per-profile usage and cost metrics, and prompt-cache passthrough keep the remaining API spend visible and bounded.
+
+| Route | Billing | Best for |
+| --- | --- | --- |
+| **Subscription CLI** (Codex, Claude Code, Antigravity, custom) | The fixed plan you already pay for | Coding agents, repository work, long file-based tasks |
+| **API-key model** (OpenAI, Anthropic, Gemini, OpenAI-compatible) | Per token or per request | Chat, embeddings, image generation, transcription, fallback |
+| **Local / self-hosted** (Ollama, OpenAI-compatible) | Your own compute | Private endpoints and offline or fixed-cost workloads |
+
+It is **not** a way to get free AI. Each subscription stays with its owner's accounts, is used only for applications that owner runs or authorises, and remains subject to the provider's terms. The gateway does not pool one subscription across unrelated users.
+
 ## What you get
 
 - **One API** — `/v1/chat/completions`, `/v1/tasks`, `/v1/embeddings`, OpenAI-compatible image generation and transcription, sessions, files and artifacts.
+- **Cost-aware routing** — ordered targets let you prefer subscription accounts you already pay for, fall back to API models, and see cost/usage per profile.
 - **Accounts and routing** — pools of CLI/API accounts, ordered profile targets, cooldowns and fallback, per-account concurrency.
 - **Application control** — keys, account allowlists, per-key minute limits, app in-flight caps, priority, monthly budgets and signed webhooks.
 - **Isolation** — CLI tasks run in a hardened per-task container (read-only root, no capabilities, workspace mounts, artifact caps); the gateway is a static Go service.

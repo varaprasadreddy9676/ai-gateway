@@ -6,6 +6,7 @@ A self-hosted gateway that lets any application use AI models and CLI agents wit
 - **Smallest robust thing.** Add features when a real need shows up.
 - **CLI-based and API-based execution are equal.** Neither is required for the other, and an install with only CLI subscriptions is fully usable, with no API key.
 - **Official authentication only:** official login flows and unmodified CLIs. No token extraction and no subscription pooling.
+- **Cost:** use already-paid subscription capacity for work it can do, and reserve API-key models for model-only capabilities and fallback. Do not claim "free" AI or hide provider terms.
 - **Independent of any consuming application.**
 
 ## Non-goals
