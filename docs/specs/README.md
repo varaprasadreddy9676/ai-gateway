@@ -17,6 +17,7 @@ application names, prompts, provider credentials or app-specific paths belong in
 | 8 | [Engine capabilities](07-ENGINE-CAPABILITIES.md) | Capability metadata and target checks | Account/profile badges |
 | 9 | [Webhook reliability](08-WEBHOOK-RELIABILITY.md) | Delivery ledger, retries, DLQ | App webhook tab |
 | 10 | [Load and chaos](09-LOAD-CHAOS.md) | Repeatable load/chaos suite | None |
+| 11 | [Safe Data Access Broker](11-DATA-ACCESS-BROKER.md) | Generic reviewed-query + masking broker for AI agents | Data sources/templates/runs |
 
 Items 1–4 are the recommended first delivery. Items 5–9 are ordered follow-ups and may be built
 independently, but they must not change the `/v1` contract without a version decision.
