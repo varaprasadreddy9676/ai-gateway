@@ -39,6 +39,10 @@ The dashboard is above; these are the working surfaces:
 
 ## Quick start
 
+Prefer to watch? A 30-second walkthrough: start the stack, connect Codex/Claude, create an app/key and profile, then run a prompt.
+
+![Setup walkthrough: start the stack, connect an account, create an app, profile and run a prompt](docs/assets/setup.gif)
+
 Requirements: Docker Compose, `curl`, `openssl`.
 
 ```sh
