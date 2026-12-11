@@ -108,6 +108,7 @@ See [MODELS.md](docs/MODELS.md).
 | [Frontend](docs/FRONTEND.md) | Console structure and conventions |
 | [Plugin architecture](docs/PLUGIN-ARCHITECTURE.md) | Engine registry and the phased extensibility plan |
 | [DSH evaluation](docs/DSH-EVALUATION.md) | How DeepSeek Harness was evaluated |
+| [Argus integration](docs/ARGUS-INTEGRATION.md) | Separating Argus's review app from agent execution and routing it through the gateway |
 
 Run `./scripts/e2e.sh` for the end-to-end API flow (it starts and removes its own Compose stack). Run `go test ./...` for the backend; Docker/PostgreSQL-backed tests start their own containers.
 
