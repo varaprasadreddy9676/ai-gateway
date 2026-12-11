@@ -120,6 +120,7 @@ reserved for generic capabilities, security, reliability and new engines/provide
 | [Plugin architecture](docs/PLUGIN-ARCHITECTURE.md) | Engine registry and the phased extensibility plan |
 | [DSH evaluation](docs/DSH-EVALUATION.md) | How DeepSeek Harness was evaluated |
 | [App integration](docs/APP-INTEGRATION.md) | Stable boundary: how apps integrate and change without touching gateway code |
+| [Robustness specs](docs/specs/README.md) | Frontend/backend specs for observability, audit, OpenAPI, HA, auth and follow-ups |
 
 Run `./scripts/e2e.sh` for the end-to-end API flow (it starts and removes its own Compose stack). Run `go test ./...` for the backend; Docker/PostgreSQL-backed tests start their own containers.
 
