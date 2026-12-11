@@ -19,6 +19,16 @@ What has been tested against real accounts: Codex and Claude Code subscription s
 - **Control plane** — a React console for accounts, sign-in, applications, keys, profiles, playground, activity, usage, sessions, logs and runtime configuration.
 - **Extensibility** — a declarative custom CLI engine (input/output mapping, sessions, state, sign-in, tool events, interactive input) and an engine registry.
 
+## See it in action
+
+<p align="center">
+  <a href="docs/GETTING-STARTED.md">
+    <img src="docs/assets/setup.gif" width="860" alt="Setup walkthrough: start the stack, connect Codex or Claude, create an app and key, add a profile, run a prompt" />
+  </a>
+</p>
+
+<p align="center"><em>Start the stack → connect Codex or Claude → create an app, key and profile → run a prompt.</em></p>
+
 ## Screenshots
 
 The dashboard is above; these are the working surfaces:
@@ -38,10 +48,6 @@ The dashboard is above; these are the working surfaces:
 - **Not a multi-tenant SaaS.** One admin token, operator-created applications, and only accounts you may use.
 
 ## Quick start
-
-Prefer to watch? A 30-second walkthrough: start the stack, connect Codex/Claude, create an app/key and profile, then run a prompt.
-
-![Setup walkthrough: start the stack, connect an account, create an app, profile and run a prompt](docs/assets/setup.gif)
 
 Requirements: Docker Compose, `curl`, `openssl`.
 
