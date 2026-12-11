@@ -13,6 +13,7 @@ import (
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/api"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/logstream"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/sessions"
@@ -51,6 +52,7 @@ func main() {
 		if e = tasks.MigrateRiver(ctx, s.DB); e != nil {
 			fatal(e)
 		}
+		logstream.Attach(ctx, s.DB, "gateway")
 		producer, err := tasks.NewProducer(s.DB)
 		if err != nil {
 			fatal(err)
@@ -87,6 +89,7 @@ func main() {
 		}
 		slog.Info("gw stopped")
 	case "worker":
+		logstream.Attach(ctx, s.DB, "worker")
 		runnerClient, err := runner.NewFromEnv()
 		if err != nil {
 			fatal(err)

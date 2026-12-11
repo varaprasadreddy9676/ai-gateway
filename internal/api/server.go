@@ -101,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/activity/series", s.activitySeries)
 		r.Get("/overview", s.overview)
 		r.Get("/system", s.system)
+		r.Get("/logs", s.adminLogs)
 		r.Post("/system/engines/refresh", s.refreshEngines)
 	})
 	r.Route("/v1", func(r chi.Router) {

@@ -116,6 +116,8 @@ func runtimeConfig(s *Server) map[string]any {
 		"listen":                   envString("GW_LISTEN", ":8080"),
 		"log_format":               logFormatValue(),
 		"log_level":                envString("GW_LOG_LEVEL", "info"),
+		"log_stream_level":         envString("GW_LOG_STREAM_LEVEL", "warn"),
+		"log_retention":            envString("GW_LOG_RETENTION", "24h"),
 		"trace_bodies":             gatewayBodiesEnabled(),
 		"task_workers":             envIntValue("GW_TASK_WORKERS", 4),
 		"app_max_inflight":         envIntValue("GW_APP_MAX_INFLIGHT", 0),

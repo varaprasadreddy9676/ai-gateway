@@ -78,6 +78,14 @@ isolation boundary:
   `never`. The policy cannot escape the container, mount additional host paths, or widen the
   network; workspace mounts remain governed by `allow_workspaces`/`allow_workspace_writes`.
 
+## Persisted logs
+
+The console log view stores structured records in `log_events`, readable only with the admin token.
+It is separate from stderr and is pruned by `GW_LOG_RETENTION` (default 24h). Only warnings and
+errors are stored by default (`GW_LOG_STREAM_LEVEL`), because INFO request lines are high volume.
+Do not log credentials or request bodies at these levels; attributes are stored as structured JSON.
+The queue drops records under pressure instead of blocking the service.
+
 ## Task event payloads
 
 `tool_call`, `tool_result`, and `reasoning` events carry agent commands, tool arguments and output.

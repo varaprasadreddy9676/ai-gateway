@@ -49,6 +49,8 @@ One line per request, plus operational events, on stderr.
 | --- | --- | --- |
 | `GW_LOG_FORMAT` | `json` when `GW_ENV` is `production`/`prod`, else `text` | `json`, `text` |
 | `GW_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `GW_LOG_STREAM_LEVEL` | `warn` | Minimum level persisted for the console log view |
+| `GW_LOG_RETENTION` | `24h` | How long persisted log rows are kept; `0` disables pruning |
 
 Request log fields: `method`, `path`, `status`, `duration_ms`, `request_id`. The same
 `X-Request-ID` is returned to the client, so a report can be matched to a log line.
@@ -57,6 +59,17 @@ Request log fields: `method`, `path`, `status`, `duration_ms`, `request_id`. The
 standard library logger is bridged into the structured logger; older call sites still emit one
 structured line. Panics are logged with a stack and returned to the client as the standard
 `500 internal` envelope, without the panic value.
+
+### Console log stream
+
+Both `gw serve` and `gw-worker` copy structured records into `log_events` with a **bounded,
+non-blocking queue**. A full queue drops records rather than slowing a request; the complete log
+is always on stderr. Only records at or above `GW_LOG_STREAM_LEVEL` (default `warn`) are persisted,
+because request logs are INFO and would otherwise dominate the table. Set it to `info` briefly when
+debugging, with a short `GW_LOG_RETENTION`.
+
+Admins read them with `GET /admin/v1/logs` (see `docs/API.md`); filters are service, level and log
+id, so the console can poll with `after=<last id>`.
 
 ### Per-key rate limits
 

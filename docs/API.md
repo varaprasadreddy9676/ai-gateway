@@ -393,15 +393,30 @@ Each profile target can set `effort`, `speed` (`standard` or `fast`), and `allow
 
 | Method | Path | Description | Success Status |
 |---|---|---|---|
+| `GET` | `/admin/v1/logs` | Persisted structured logs (`limit`, `service`, `level`, `after`, `before`) | `200 OK` |
 | `GET` | `/admin/v1/system` | Service health (`gateway`, `worker`, `postgres`), CLI engine versions, worker heartbeat, and effective runtime `config` (workspace roots, retentions, workers, logging, webhook policy) | `200 OK` |
 | `POST` | `/admin/v1/system/engines/refresh` | Queue a worker engine version refresh (`{"status": "queued"}`) | `202 Accepted` |
 
 ```sh
 curl -fsS http://localhost:8080/admin/v1/overview \
   -H "Authorization: Bearer gw_admin_xxx"
+```
 
-curl -fsS -X POST http://localhost:8080/admin/v1/system/engines/refresh \
-  -H "Authorization: Bearer gw_admin_xxx"
+### Logs
+
+`GET /admin/v1/logs` returns up to 1000 persisted records (default 200). Without `after` it returns
+newest first; with `after=<id>` it returns only newer records in ascending order, which is the
+polling shape. `service` is `gateway` or `worker`, `level` is `debug`, `info`, `warn` or `error`, and
+`before=<id>` pages backwards. Only records at or above `GW_LOG_STREAM_LEVEL` (default `warn`) are
+stored.
+
+```json
+{"limit":200,"logs":[{"id":42,"at":"2026-12-11T01:00:00Z","level":"warn","service":"worker","message":"task retry","attrs":{"task_id":"…"}}]}
+```
+
+```sh
+curl -fsS "http://localhost:8080/admin/v1/logs?limit=100&service=worker&level=warn" \
+  -H "Authorization: Bearer $GW_TOKEN"
 ```
 
 ---

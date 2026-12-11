@@ -198,6 +198,21 @@ Keys now carry `rate_limit_per_minute` (default `0`, unlimited). Console work in
   `error.details.{limit,window,retry_after_seconds}`; display it like the existing app limit.
 - Revoked keys keep their history; the limit is only meaningful for active keys.
 
+## Sixth handoff: console log viewer
+
+`GET /admin/v1/logs` is live. Add a **Logs** tab to System (alongside Services, Sessions, Settings,
+Setup) with:
+
+- `LogsResponse` types in `api.ts`: `id`, `at`, `level`, `service`, `message`, `attrs` (unknown).
+- A table/list with time, level pill, service, message; expandable `attrs` JSON.
+- Filters: service (`all`, `gateway`, `worker`), level (`all`, `debug`, `info`, `warn`, `error`),
+  and a limit (default 200). Fetch once without `after` for the newest page.
+- Poll every 2–3s with `after=<highest id>`; append new rows and cap the client list (e.g. 1000).
+  Pause polling while the user has scrolled away or the tab is hidden.
+- States: empty ("No logs at this level"), error + retry, and a note that only warnings/errors are
+  persisted by default (`GW_LOG_STREAM_LEVEL`).
+- The System runtime-config card already reports `log_stream_level` and `log_retention`.
+
 ## Notes
 
 - The console already has sessions, runtime configuration, budgets/alerts, webhooks, workspace
