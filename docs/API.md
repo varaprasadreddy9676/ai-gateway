@@ -236,7 +236,7 @@ curl -fsS -X POST http://localhost:8080/v1/embeddings \
 
 ## Account Sign-In
 
-Accounts authenticate using one of three methods: `subscription` (`codex`, `claude_code`, `agy`), `api_key` (any engine except local keyless endpoints; for `custom` this requires `config.api_key_env`), or `none` (local `ollama`/`openai_compatible` endpoints, or a `custom` CLI that authenticates another way).
+Accounts authenticate using one of three methods: `subscription` (`codex`, `claude_code`, `agy`), `api_key` (any engine except local keyless endpoints; for `custom` this requires `config.api_key_env`), `subscription` for a `custom` CLI with `config.login_command`, or `none` (local `ollama`/`openai_compatible` endpoints, or a `custom` CLI that authenticates another way).
 
 ### Interactive subscription login (`codex`, `claude_code`)
 

@@ -24,6 +24,7 @@ Create an account with `engine: "custom"` and a `config` object:
   "input": "stdin",
   "output": "json",
   "text_path": "result.text",
+  "delta_path": "delta",
   "session_id_path": "result.session_id",
   "usage_input_path": "usage.input_tokens",
   "usage_output_path": "usage.output_tokens",
@@ -32,6 +33,9 @@ Create an account with `engine: "custom"` and a `config` object:
   "api_key_env": "MY_AGENT_API_KEY",
   "network": "agent",
   "state_paths": [".config/my-agent/auth.json"],
+  "login_command": ["my-agent", "login", "--state", "{state}"],
+  "logout_command": ["my-agent", "logout"],
+  "health_command": ["my-agent", "status"],
   "auth_exit_codes": [3],
   "rate_limit_exit_codes": [4]
 }
@@ -63,6 +67,7 @@ Point a profile target at the account with `"engine":"custom"` and any `"model"`
 | `input` | no | `stdin` (default) writes the task to stdin; `arg` appends it as the last argument unless `{instructions}` appears in `command`. |
 | `output` | no | `text` (default), `json` (one object) or `jsonl` (one object per line). |
 | `text_path` | no | Dotted path to the answer. Default `text`. |
+| `delta_path` | no | Dotted path to a streaming delta in JSONL output; emitted as `delta` events while the final answer comes from `text_path`. |
 | `session_id_path` | no | Dotted path to a session id for multi-turn resume. |
 | `resume_command` | no | argv for a later turn. Must contain `{session_id}`; requires `session_id_path`. |
 | `usage_input_path`, `usage_output_path` | no | Dotted paths to token counts. Without them, `usage.input_tokens` / `usage.output_tokens` are tried. |
@@ -70,11 +75,14 @@ Point a profile target at the account with `"engine":"custom"` and any `"model"`
 | `api_key_env` | no | Name of the environment variable that receives the stored API key. Required when `auth_method` is `api_key`; forbidden for `auth_method: none`. |
 | `state_paths` | no | Relative files copied from the account volume into the run and back (symlink-safe, files only, at most 16). Use this for a CLI's own auth/config file. |
 | `network` | no | `none` (default) or `agent` (`GW_AGENT_NETWORK`, default `gw-agents`). `auth_method: api_key` always gets the agent network. |
+| `login_command` | no | Interactive sign-in argv for `auth_method: subscription`; runs in the account volume with a TTY, agent network and `/state` home. Supports `{state}`. |
+| `logout_command` | no | Runs on sign-out for a custom subscription account. Without it, sign-out only marks the account unknown. |
+| `health_command` | no | Runs on account test and after successful sign-in; exit 0 means healthy. Without it, custom accounts are marked configured/up without a probe. |
 | `auth_exit_codes`, `rate_limit_exit_codes` | no | Exit codes that should trigger account fallback/cooldown instead of a plain engine failure. |
 
 ## Placeholders
 
-`{model}`, `{effort}`, `{instructions}`, `{output_schema}`, `{state}`, `{session_id}`. Placeholders
+`{model}`, `{effort}`, `{speed}`, `{instructions}`, `{output_schema}`, `{state}`, `{session_id}`. Placeholders
 are substituted inside argv elements; an element is never split.
 
 ## Output examples
@@ -94,11 +102,31 @@ JSON:
 JSONL: each line is an object; the last object with `text_path` wins, and the parsed answer is
 streamed as `message` events as lines arrive. Invalid JSON/JSONL fails the task.
 
+## Authentication
+
+- `auth_method: "subscription"` requires `login_command`; the normal admin login flow runs it
+  interactively (`/admin/v1/accounts/{id}/login`), captures the URL/code it prints, and accepts
+  typed input. Sign-in state stays in the account volume. List the files the CLI writes under
+  `state_paths` so each task receives a copy.
+- `auth_method: "api_key"` requires `api_key_env`; the stored key is injected only into that
+  variable for each run.
+- `auth_method: "none"` is for CLIs that need no credential or read one from `env`/`state_paths`.
+
+The account test button runs `health_command` (when set) in the account volume with the agent
+network and updates `health`/`health_detail`; sign-out runs `logout_command`.
+
 ## Multi-turn sessions
 
 When `session_id_path` and `resume_command` are configured, the gateway stores the session id on
 the gateway session and uses `resume_command` on later turns. The CLI keeps its own conversation
 state; `state_paths` persists its auth/config files between runs.
+
+## Bringing the CLI binary
+
+The command must exist inside the runner image. Either build a runner image that contains it
+(`GW_RUNNER_IMAGE`) or place Linux binaries in `GW_CLI_DIR`; the directory is mounted read-only at
+`/opt/gw/cli`, so a command can be `["/opt/gw/cli/myagent", "run"]`. The directory must be on the
+Docker host; it is never executed on the gateway host.
 
 ## Limits and safety
 

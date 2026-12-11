@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
 	modelcatalog "github.com/varaprasadreddy9676/ai-gateway/internal/models"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
@@ -179,7 +181,8 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 	defer setupCancel()
 	var accountID string
 	var eng, volume, auth string
-	if err := w.Service.Store.DB.QueryRow(setupCtx, `SELECT a.id,a.engine,a.state_volume,a.auth_method FROM login_sessions l JOIN accounts a ON a.id=l.account_id WHERE l.id=$1`, id).Scan(&accountID, &eng, &volume, &auth); err != nil {
+	var configRaw []byte
+	if err := w.Service.Store.DB.QueryRow(setupCtx, `SELECT a.id,a.engine,a.state_volume,a.auth_method,a.config FROM login_sessions l JOIN accounts a ON a.id=l.account_id WHERE l.id=$1`, id).Scan(&accountID, &eng, &volume, &auth, &configRaw); err != nil {
 		return err
 	}
 	lock, err := w.lockAccount(setupCtx, accountID)
@@ -193,12 +196,16 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 	if err := w.prepareVolume(setupCtx, volume); err != nil {
 		return err
 	}
-	cmd, env, dest := loginCommand(eng)
+	cmd, env, dest := loginCommand(eng, configRaw)
 	network := "none"
 	if auth == "subscription" {
 		network = "gw-agents"
 	}
-	cont, err := w.Docker.ContainerCreate(setupCtx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", OpenStdin: true, AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true}, loginHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}, network, false), nil, nil, "")
+	workingDir := ""
+	if dest == "/state" {
+		workingDir = "/state"
+	}
+	cont, err := w.Docker.ContainerCreate(setupCtx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", WorkingDir: workingDir, OpenStdin: true, AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true}, loginHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}, network, false), nil, nil, "")
 	if err != nil {
 		return err
 	}
@@ -247,13 +254,19 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 			status := "failed"
 			var expires *time.Time
 			if result.StatusCode == 0 {
-				checkCmd, checkEnv, checkDest := healthCommand(eng)
-				ok, detail, checkExpires := w.runOne(ctx, volume, checkCmd, checkEnv, checkDest, "none")
+				checkCmd, checkEnv, checkDest := healthCommand(eng, configRaw)
+				checkNetwork := "none"
+				if eng == "custom" {
+					checkNetwork = "gw-agents"
+				}
+				ok, detail, checkExpires := w.runOne(ctx, volume, checkCmd, checkEnv, checkDest, checkNetwork)
 				expires = checkExpires
 				if ok {
 					status = "succeeded"
 					_ = w.Service.Store.UpdateAccountHealth(ctx, accountID, "up", detail, expires)
-					_, _ = w.Service.Store.DB.Exec(ctx, `INSERT INTO account_jobs(account_id,kind,status) VALUES($1,'models','requested') ON CONFLICT(account_id) DO UPDATE SET kind='models',status='requested',updated_at=now()`, accountID)
+					if eng != "custom" {
+						_, _ = w.Service.Store.DB.Exec(ctx, `INSERT INTO account_jobs(account_id,kind,status) VALUES($1,'models','requested') ON CONFLICT(account_id) DO UPDATE SET kind='models',status='requested',updated_at=now()`, accountID)
+					}
 				} else {
 					_ = w.Service.Store.UpdateAccountHealth(ctx, accountID, "down", detail, expires)
 				}
@@ -283,11 +296,38 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 	}
 }
 
-func loginCommand(engine string) ([]string, []string, string) {
+func loginCommand(engine string, configRaw []byte) ([]string, []string, string) {
+	if engine == "custom" {
+		cfg := customConfig(configRaw)
+		return customAuxCommand(cfg.LoginCommand, cfg), customAuxEnv(cfg), "/state"
+	}
 	if engine == "codex" {
 		return []string{"codex", "login", "--device-auth"}, []string{"CODEX_HOME=/home/agent/.codex", "CODEX_CLI_AUTH_CREDENTIALS_STORE=file"}, "/home/agent/.codex"
 	}
 	return []string{"claude", "auth", "login"}, []string{"CLAUDE_CONFIG_DIR=/home/agent/.claude"}, "/home/agent/.claude"
+}
+
+func customConfig(raw []byte) engines.CustomConfig {
+	var config map[string]any
+	_ = json.Unmarshal(raw, &config)
+	cfg, _ := engines.ParseCustomConfig(config)
+	return cfg
+}
+
+func customAuxCommand(command []string, cfg engines.CustomConfig) []string {
+	out := make([]string, len(command))
+	for i, arg := range command {
+		out[i] = strings.ReplaceAll(arg, "{state}", "/state")
+	}
+	return out
+}
+
+func customAuxEnv(cfg engines.CustomConfig) []string {
+	env := []string{"HOME=/state"}
+	for key, value := range cfg.Env {
+		env = append(env, key+"="+strings.ReplaceAll(value, "{state}", "/state"))
+	}
+	return env
 }
 func (w *Worker) capture(id, line string) {
 	line = strings.TrimSpace(stripANSI(line))
@@ -638,7 +678,8 @@ func (w *Worker) checkAccount(ctx context.Context, id string) error {
 	defer lock.Release()
 	var eng, auth, volume string
 	var secret bool
-	if err := w.Service.Store.DB.QueryRow(ctx, `SELECT engine,auth_method,state_volume,secret_enc IS NOT NULL FROM accounts WHERE id=$1`, id).Scan(&eng, &auth, &volume, &secret); err != nil {
+	var configRaw []byte
+	if err := w.Service.Store.DB.QueryRow(ctx, `SELECT engine,auth_method,state_volume,secret_enc IS NOT NULL,config FROM accounts WHERE id=$1`, id).Scan(&eng, &auth, &volume, &secret, &configRaw); err != nil {
 		return err
 	}
 	if auth == "api_key" {
@@ -649,9 +690,19 @@ func (w *Worker) checkAccount(ctx context.Context, id string) error {
 		return w.Service.Store.UpdateAccountHealth(ctx, id, h, d, nil)
 	}
 	if eng == "custom" {
-		return w.Service.Store.UpdateAccountHealth(ctx, id, "up", "configured (custom CLI)", nil)
+		cfg := customConfig(configRaw)
+		if len(cfg.HealthCommand) == 0 {
+			return w.Service.Store.UpdateAccountHealth(ctx, id, "up", "configured (custom CLI)", nil)
+		}
+		cmd, env, dest := healthCommand(eng, configRaw)
+		ok, detail, expires := w.runOne(ctx, volume, cmd, env, dest, "gw-agents")
+		health := "down"
+		if ok {
+			health = "up"
+		}
+		return w.Service.Store.UpdateAccountHealth(ctx, id, health, detail, expires)
 	}
-	cmd, env, dest := healthCommand(eng)
+	cmd, env, dest := healthCommand(eng, configRaw)
 	ok, detail, expires := w.runOne(ctx, volume, cmd, env, dest, "none")
 	health := "down"
 	if ok {
@@ -659,14 +710,25 @@ func (w *Worker) checkAccount(ctx context.Context, id string) error {
 	}
 	return w.Service.Store.UpdateAccountHealth(ctx, id, health, detail, expires)
 }
-func healthCommand(eng string) ([]string, []string, string) {
+func healthCommand(eng string, configRaw []byte) ([]string, []string, string) {
+	if eng == "custom" {
+		cfg := customConfig(configRaw)
+		if len(cfg.HealthCommand) == 0 {
+			return []string{"true"}, customAuxEnv(cfg), "/state"
+		}
+		return customAuxCommand(cfg.HealthCommand, cfg), customAuxEnv(cfg), "/state"
+	}
 	if eng == "claude_code" {
 		return []string{"claude", "auth", "status"}, []string{"CLAUDE_CONFIG_DIR=/home/agent/.claude"}, "/home/agent/.claude"
 	}
 	return []string{"codex", "login", "status"}, []string{"CODEX_HOME=/home/agent/.codex", "CODEX_CLI_AUTH_CREDENTIALS_STORE=file"}, "/home/agent/.codex"
 }
 func (w *Worker) runOne(ctx context.Context, volume string, cmd, env []string, dest, network string) (bool, string, *time.Time) {
-	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", AttachStdout: true, AttachStderr: true}, loginHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}, network, false), nil, nil, "")
+	workingDir := ""
+	if dest == "/state" {
+		workingDir = "/state"
+	}
+	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", WorkingDir: workingDir, AttachStdout: true, AttachStderr: true}, loginHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}, network, false), nil, nil, "")
 	if err != nil {
 		return false, "could not create health container", nil
 	}
@@ -716,13 +778,23 @@ func (w *Worker) logout(ctx context.Context, id string) error {
 	}
 	defer lock.Release()
 	var eng, vol, auth string
-	if err := w.Service.Store.DB.QueryRow(ctx, `SELECT engine,state_volume,auth_method FROM accounts WHERE id=$1`, id).Scan(&eng, &vol, &auth); err != nil {
+	var configRaw []byte
+	if err := w.Service.Store.DB.QueryRow(ctx, `SELECT engine,state_volume,auth_method,config FROM accounts WHERE id=$1`, id).Scan(&eng, &vol, &auth, &configRaw); err != nil {
 		return err
 	}
 	if auth == "api_key" {
 		return w.Service.ClearAPIKey(ctx, id)
 	}
-	cmd, env, dest := healthCommand(eng)
+	if eng == "custom" {
+		cfg := customConfig(configRaw)
+		if len(cfg.LogoutCommand) == 0 {
+			return w.Service.Store.UpdateAccountHealth(ctx, id, "unknown", "signed out", nil)
+		}
+		cmd, env, dest := customAuxCommand(cfg.LogoutCommand, cfg), customAuxEnv(cfg), "/state"
+		_, detail, _ := w.runOne(ctx, vol, cmd, env, dest, "gw-agents")
+		return w.Service.Store.UpdateAccountHealth(ctx, id, "unknown", "signed out: "+detail, nil)
+	}
+	cmd, env, dest := healthCommand(eng, configRaw)
 	if eng == "claude_code" {
 		cmd = []string{"claude", "auth", "logout"}
 	} else {

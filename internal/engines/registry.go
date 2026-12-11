@@ -91,6 +91,7 @@ var customConfigSchema = json.RawMessage(`{
     "input": {"type": "string", "enum": ["stdin", "arg"], "default": "stdin"},
     "output": {"type": "string", "enum": ["text", "json", "jsonl"], "default": "text"},
     "text_path": {"type": "string", "default": "text"},
+    "delta_path": {"type": "string"},
     "session_id_path": {"type": "string"},
     "resume_command": {"type": "array", "items": {"type": "string"}},
     "usage_input_path": {"type": "string"},
@@ -100,7 +101,10 @@ var customConfigSchema = json.RawMessage(`{
     "state_paths": {"type": "array", "maxItems": 16, "items": {"type": "string"}},
     "network": {"type": "string", "enum": ["none", "agent"], "default": "none"},
     "auth_exit_codes": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 255}},
-    "rate_limit_exit_codes": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 255}}
+    "rate_limit_exit_codes": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 255}},
+    "login_command": {"type": "array", "items": {"type": "string"}},
+    "logout_command": {"type": "array", "items": {"type": "string"}},
+    "health_command": {"type": "array", "items": {"type": "string"}}
   }
 }`)
 

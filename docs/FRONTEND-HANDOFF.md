@@ -175,7 +175,10 @@ The backend now accepts accounts with `engine: "custom"`; the full config schema
 [docs/CUSTOM-ENGINES.md](CUSTOM-ENGINES.md). Console work:
 
 1. Add `custom` to the engine choices in `ConnectAccountSheet` (account creation). Auth choices
-   are `none` and `api_key`.
+   are `none`, `api_key`, and `subscription` when the config contains `login_command`; the
+   subscription path reuses the existing interactive login sheet, and `logout_command`/
+   `health_command` make sign-out and Test connection meaningful. The config editor must be shown
+   before starting a custom subscription login so `login_command` is present.
 2. In the account config JSON editor, show a template/help for `command`, `input`, `output`,
    `text_path`, `session_id_path`, `resume_command`, `env`, `api_key_env`, `network` and
    `state_paths`; link to the doc. The existing JSON editor already stores arbitrary config.
@@ -211,7 +214,8 @@ Setup) with:
   Pause polling while the user has scrolled away or the tab is hidden.
 - States: empty ("No logs at this level"), error + retry, and a note that only warnings/errors are
   persisted by default (`GW_LOG_STREAM_LEVEL`).
-- The System runtime-config card already reports `log_stream_level` and `log_retention`.
+- The System runtime-config card should also show `log_stream_level`, `log_retention` and
+  `cli_dir` from `/admin/v1/system.config`.
 
 ## Seventh handoff: engine registry
 

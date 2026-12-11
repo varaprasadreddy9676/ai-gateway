@@ -59,7 +59,9 @@ commands; the operator who can edit accounts can still run any binary available 
 and should be treated as trusted. The container (read-only root, no capabilities, mounted workspace)
 remains the boundary. `network` is `none` by default; `api_key` accounts get the agent network and
 the key is injected only into the configured `api_key_env`. `state_paths` copies only the named
-files, rejecting absolute paths, `..`, and symlinks. See [CUSTOM-ENGINES.md](CUSTOM-ENGINES.md).
+files, rejecting absolute paths, `..`, and symlinks. A custom subscription account's
+`login_command`, `logout_command` and `health_command` run in the account volume with the agent
+network and a TTY; they are admin-supplied argv, never shell-interpreted. See [CUSTOM-ENGINES.md](CUSTOM-ENGINES.md).
 
 ## Agent execution policy
 

@@ -35,10 +35,10 @@ func TestParseCustomConfig(t *testing.T) {
 }
 
 func TestCustomCommandSubstitution(t *testing.T) {
-	custom := CustomConfig{Command: []string{"agent", "--model", "{model}", "--effort={effort}", "--state", "{state}"}}
-	spec := Spec{Model: "m1", Effort: "high", Custom: custom}
+	custom := CustomConfig{Command: []string{"agent", "--model", "{model}", "--effort={effort}", "--speed", "{speed}", "--state", "{state}"}}
+	spec := Spec{Model: "m1", Effort: "high", Speed: "fast", Custom: custom}
 	got := strings.Join((Custom{}).Command(spec), " ")
-	if got != "agent --model m1 --effort=high --state /state" {
+	if got != "agent --model m1 --effort=high --speed fast --state /state" {
 		t.Fatalf("command = %q", got)
 	}
 	custom.Input = "arg"
@@ -79,6 +79,16 @@ func TestCustomParseShapes(t *testing.T) {
 	got, err = (Custom{Config: jsonl}).Parse([]byte("{\"message\":\"one\"}\n{\"message\":\"two\",\"session\":\"s2\"}\n"), nil)
 	if err != nil || got.Text != "two" || got.SessionID != "s2" {
 		t.Fatalf("jsonl result=%+v err=%v", got, err)
+	}
+	var deltas []string
+	streaming := CustomConfig{Output: "jsonl", TextPath: "answer", DeltaPath: "delta"}
+	got, err = (Custom{Config: streaming}).Parse([]byte("{\"delta\":\"Hel\"}\n{\"delta\":\"lo\",\"answer\":\"Hello\"}\n"), func(e Event) {
+		if e.Type == "delta" {
+			deltas = append(deltas, e.Data.(string))
+		}
+	})
+	if err != nil || got.Text != "Hello" || !reflect.DeepEqual(deltas, []string{"Hel", "lo"}) {
+		t.Fatalf("streaming result=%+v deltas=%v err=%v", got, deltas, err)
 	}
 	if _, err := (Custom{Config: CustomConfig{Output: "json"}}).Parse([]byte("not json"), nil); err == nil {
 		t.Fatal("invalid JSON accepted")

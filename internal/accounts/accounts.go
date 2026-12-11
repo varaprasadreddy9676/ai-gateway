@@ -48,7 +48,7 @@ func Validate(in Input) (store.Account, error) {
 			}
 		}
 	} else if in.Engine == "custom" {
-		if in.AuthMethod != "none" && in.AuthMethod != "api_key" {
+		if in.AuthMethod != "none" && in.AuthMethod != "api_key" && in.AuthMethod != "subscription" {
 			return store.Account{}, ErrInvalid
 		}
 		cfg, err := engines.ParseCustomConfig(in.Config)
@@ -59,6 +59,13 @@ func Validate(in Input) (store.Account, error) {
 			return store.Account{}, ErrInvalid
 		}
 		if in.AuthMethod == "api_key" && cfg.APIKeyEnv == "" {
+			return store.Account{}, ErrInvalid
+		}
+		if in.AuthMethod == "subscription" && len(cfg.LoginCommand) == 0 {
+			return store.Account{}, ErrInvalid
+		}
+		if in.AuthMethod == "none" && len(cfg.LoginCommand) > 0 {
+			// A login command with no sign-in auth would never run; reject the contradiction.
 			return store.Account{}, ErrInvalid
 		}
 	} else if in.AuthMethod != "subscription" && in.AuthMethod != "api_key" {

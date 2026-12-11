@@ -240,6 +240,11 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		mount.Mount{Type: mount.TypeBind, Source: outDir, Target: "/out"},
 		mount.Mount{Type: mount.TypeVolume, Source: req.StateVolume, Target: config},
 	)
+	if cliDir := strings.TrimSpace(os.Getenv("GW_CLI_DIR")); cliDir != "" {
+		if info, err := os.Stat(cliDir); err == nil && info.IsDir() {
+			mounts = append(mounts, mount.Mount{Type: mount.TypeBind, Source: cliDir, Target: "/opt/gw/cli", ReadOnly: true})
+		}
+	}
 	hostConfig := &containertypes.HostConfig{ReadonlyRootfs: true, NetworkMode: containertypes.NetworkMode(req.Network), CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, Resources: containertypes.Resources{PidsLimit: ptrInt64(256), Memory: req.Memory, NanoCPUs: req.NanoCPUs}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=536870912"}, Mounts: mounts}
 	created, err := r.Docker.ContainerCreate(runCtx, containerConfig, hostConfig, nil, nil, "")
 	if err != nil {

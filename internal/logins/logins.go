@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/secrets"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
@@ -47,8 +48,20 @@ func (s *Service) Start(ctx context.Context, accountID string) (Session, error) 
 	if err != nil {
 		return Session{}, err
 	}
-	if a.AuthMethod != "subscription" || (a.Engine != "codex" && a.Engine != "claude_code") {
+	if a.AuthMethod != "subscription" || (a.Engine != "codex" && a.Engine != "claude_code" && a.Engine != "custom") {
 		return Session{}, errors.New("subscription login is not supported for this account")
+	}
+	if a.Engine == "custom" {
+		var raw []byte
+		if err := s.Store.DB.QueryRow(ctx, `SELECT config FROM accounts WHERE id=$1`, accountID).Scan(&raw); err != nil {
+			return Session{}, err
+		}
+		var config map[string]any
+		_ = json.Unmarshal(raw, &config)
+		cfg, err := engines.ParseCustomConfig(config)
+		if err != nil || len(cfg.LoginCommand) == 0 {
+			return Session{}, errors.New("custom account has no login_command")
+		}
 	}
 	id := randomID()
 	if _, err = s.Store.DB.Exec(ctx, `INSERT INTO login_sessions(id,account_id,status) VALUES($1,$2,'requested')`, id, accountID); err != nil {

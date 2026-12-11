@@ -17,6 +17,7 @@ type CustomConfig struct {
 	Input              string            `json:"input,omitempty"`  // stdin (default) or arg
 	Output             string            `json:"output,omitempty"` // text (default), json, jsonl
 	TextPath           string            `json:"text_path,omitempty"`
+	DeltaPath          string            `json:"delta_path,omitempty"`
 	SessionIDPath      string            `json:"session_id_path,omitempty"`
 	ResumeCommand      []string          `json:"resume_command,omitempty"`
 	UsageInputPath     string            `json:"usage_input_path,omitempty"`
@@ -27,6 +28,9 @@ type CustomConfig struct {
 	Network            string            `json:"network,omitempty"` // none (default) or agent
 	AuthExitCodes      []int             `json:"auth_exit_codes,omitempty"`
 	RateLimitExitCodes []int             `json:"rate_limit_exit_codes,omitempty"`
+	LoginCommand       []string          `json:"login_command,omitempty"`
+	LogoutCommand      []string          `json:"logout_command,omitempty"`
+	HealthCommand      []string          `json:"health_command,omitempty"`
 }
 
 var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -107,6 +111,16 @@ func ParseCustomConfig(raw map[string]any) (CustomConfig, error) {
 			}
 		}
 	}
+	for _, command := range [][]string{cfg.LoginCommand, cfg.LogoutCommand, cfg.HealthCommand} {
+		if len(command) > 64 {
+			return CustomConfig{}, fmt.Errorf("auxiliary command may have at most 64 arguments")
+		}
+		for _, arg := range command {
+			if strings.ContainsRune(arg, 0) || len(arg) > 8192 {
+				return CustomConfig{}, fmt.Errorf("auxiliary command contains an invalid argument")
+			}
+		}
+	}
 	return cfg, nil
 }
 
@@ -141,6 +155,7 @@ func customValues(s Spec) map[string]string {
 	return map[string]string{
 		"model":         s.Model,
 		"effort":        s.Effort,
+		"speed":         s.Speed,
 		"instructions":  s.Instructions,
 		"output_schema": s.OutputSchema,
 		"state":         "/state",
@@ -214,6 +229,11 @@ func (c Custom) Parse(raw []byte, emit func(Event)) (Result, error) {
 				return Result{}, fmt.Errorf("custom engine returned invalid JSONL: %w", err)
 			}
 			next := customResult(cfg, value, out)
+			if cfg.DeltaPath != "" {
+				if delta := stringPath(value, cfg.DeltaPath); delta != "" {
+					emit(Event{"delta", delta})
+				}
+			}
 			if next.Text != out.Text {
 				emit(Event{"message", next.Text})
 			}
