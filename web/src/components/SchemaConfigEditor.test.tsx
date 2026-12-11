@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -50,5 +51,43 @@ describe('SchemaConfigEditor', () => {
       />,
     )
     expect(screen.getByLabelText('Advanced configuration')).toBeTruthy()
+  })
+
+  it('renders a guided sub-form for events mappings and updates nested fields', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const eventsSchema = {
+      type: 'object',
+      properties: {
+        command: { type: 'array', items: { type: 'string' } },
+        events: { type: 'object' },
+      },
+    }
+    function Harness() {
+      const [val, setVal] = useState(
+        JSON.stringify({ command: ['my-agent'], events: { question: 'prompt' } }),
+      )
+      return (
+        <SchemaConfigEditor
+          schema={eventsSchema}
+          value={val}
+          onChange={(next) => {
+            setVal(next)
+            onChange(next)
+          }}
+          textareaId="events-config"
+        />
+      )
+    }
+
+    render(<Harness />)
+
+    expect((screen.getByLabelText('Question path') as HTMLInputElement).value).toBe('prompt')
+    await user.type(screen.getByLabelText('Tool call name path'), 'tool.name')
+    const latest = JSON.parse(onChange.mock.calls.at(-1)![0] as string)
+    expect(latest.events).toEqual({
+      question: 'prompt',
+      tool_call: { name: 'tool.name' },
+    })
   })
 })

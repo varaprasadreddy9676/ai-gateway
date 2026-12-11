@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, Copy, ExternalLink } from 'lucide-react'
+import { AlertTriangle, AudioLines, Copy, Download, ExternalLink, Image as ImageIcon } from 'lucide-react'
 import { createApi, type Account, type Application, type RequestRow } from '../../api'
 import {
   Badge,
@@ -113,15 +113,35 @@ export function RequestDetailSheet({
       : request?.cost_usd
 
   const errorVal = detail.error ?? request?.error
-  const errorMsg = extractErrorMessage(errorVal)
-  const errorType = extractErrorType(errorVal)
+  const errorRec = asRecord(errorVal)
+  const rawStatusNum = typeof errorRec.status === 'number' ? errorRec.status : null
+  const errorMsg =
+    extractErrorMessage(errorVal) ||
+    (rawStatusNum ? `Upstream provider returned HTTP ${rawStatusNum}.` : undefined)
+  const errorType =
+    extractErrorType(errorVal) || (rawStatusNum ? `http_${rawStatusNum}` : undefined)
 
   const requestBody = asRecord(detail.request_body)
   const messages = asArray<Record<string, unknown>>(requestBody.messages)
+  const mediaPrompt = typeof requestBody.prompt === 'string' ? requestBody.prompt : ''
   const hasRequestBody = detail.request_body !== undefined && detail.request_body !== null
 
   const responseBody = asRecord(detail.response_body)
   const responseText = typeof responseBody.text === 'string' ? responseBody.text : ''
+  const responseAudioSrc =
+    typeof responseBody.audio_url === 'string' ? responseBody.audio_url : ''
+  const responseImages = useMemo(() => {
+    return asArray<Record<string, unknown>>(responseBody.data)
+      .map((item, idx) => {
+        const url = typeof item.url === 'string' ? item.url : ''
+        const b64 = typeof item.b64_json === 'string' ? item.b64_json : ''
+        const src = url || (b64 ? (b64.startsWith('data:') ? b64 : `data:image/png;base64,${b64}`) : '')
+        const revised = typeof item.revised_prompt === 'string' ? item.revised_prompt : ''
+        return src ? { idx, src, revised } : null
+      })
+      .filter((x): x is { idx: number; src: string; revised: string } => x !== null)
+  }, [responseBody.data])
+  const isMediaKind = kind === 'image' || kind === 'audio'
   const hasResponseBody = detail.response_body !== undefined && detail.response_body !== null
 
   return (
@@ -184,8 +204,10 @@ export function RequestDetailSheet({
             <div className="g-kv-item">
               <dt>Kind</dt>
               <dd>
-                <Badge size="sm" variant="neutral">
-                  {humanizeToken(kind)}
+                <Badge size="sm" variant={isMediaKind ? 'info' : 'neutral'}>
+                  {kind === 'image' && <ImageIcon size={11} aria-hidden="true" />}
+                  {kind === 'audio' && <AudioLines size={11} aria-hidden="true" />}
+                  <span>{humanizeToken(kind)}</span>
                 </Badge>
               </dd>
             </div>
@@ -282,6 +304,8 @@ export function RequestDetailSheet({
                       </div>
                     ))}
                   </div>
+                ) : mediaPrompt ? (
+                  <div className="g-trace-block">{mediaPrompt}</div>
                 ) : hasRequestBody ? (
                   <CodeBlock
                     label="Request payload"
@@ -289,7 +313,9 @@ export function RequestDetailSheet({
                   />
                 ) : (
                   <p className="g-field-hint">
-                    Request body capture is disabled or unavailable for this record.
+                    {isMediaKind
+                      ? `Direct ${kind} passthrough — prompt/audio payloads are not persisted by the gateway.`
+                      : 'Request body capture is disabled or unavailable for this record.'}
                   </p>
                 )}
               </section>
@@ -309,11 +335,40 @@ export function RequestDetailSheet({
                   )}
                 </div>
 
-                {responseText ? (
-                  <div className="g-trace-block">
-                    <Suspense fallback={<SkeletonList rows={2} rowHeight={24} />}>
-                      <MarkdownAnswer markdown={responseText} />
-                    </Suspense>
+                {responseImages.length > 0 ? (
+                  <div className="g-media-gallery">
+                    {responseImages.map((img) => (
+                      <div key={img.idx} className="g-media-card">
+                        <div className="g-media-preview-wrap">
+                          <img
+                            src={img.src}
+                            alt={img.revised || mediaPrompt || `Generated image ${img.idx + 1}`}
+                            className="g-media-preview-img"
+                          />
+                        </div>
+                        {img.revised && <p className="g-field-hint">{img.revised}</p>}
+                        <a
+                          href={img.src}
+                          download={`image-${request.id}-${img.idx + 1}.png`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="g-inline-link"
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--text-xs)' }}
+                        >
+                          <Download size={12} aria-hidden="true" />
+                          Download
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                ) : responseText ? (
+                  <div className="g-stack-sm">
+                    {responseAudioSrc && <audio controls src={responseAudioSrc} style={{ width: '100%' }} />}
+                    <div className="g-trace-block">
+                      <Suspense fallback={<SkeletonList rows={2} rowHeight={24} />}>
+                        <MarkdownAnswer markdown={responseText} />
+                      </Suspense>
+                    </div>
                   </div>
                 ) : hasResponseBody ? (
                   <CodeBlock
@@ -322,7 +377,9 @@ export function RequestDetailSheet({
                   />
                 ) : (
                   <p className="g-field-hint">
-                    Response body capture is disabled or unavailable for this record.
+                    {isMediaKind
+                      ? `Direct ${kind} passthrough — binary image/audio responses are streamed directly to the client and not stored in Postgres.`
+                      : 'Response body capture is disabled or unavailable for this record.'}
                   </p>
                 )}
               </section>

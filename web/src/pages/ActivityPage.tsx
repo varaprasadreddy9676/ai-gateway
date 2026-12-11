@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { Activity, Clock, Coins, Play, RefreshCw, RotateCcw, Timer } from 'lucide-react'
+import { Activity, AudioLines, Clock, Coins, Image as ImageIcon, Play, RefreshCw, RotateCcw, Timer } from 'lucide-react'
 import {
   createApi,
   type AdminTask,
@@ -49,10 +49,20 @@ const PAGE_SIZE = 50
 const POLL_INTERVAL_MS = 5000
 
 const ACTIVITY_TAB_DESCRIPTIONS: Record<ActivityTab, string> = {
-  requests: 'Fast synchronous calls sent to /v1/chat/completions and /v1/embeddings.',
+  requests:
+    'Synchronous calls sent to /v1/chat/completions, /v1/embeddings, /v1/images/generations, and /v1/audio/transcriptions.',
   tasks: 'Asynchronous multi-step runs submitted to /v1/tasks with full timelines, files, and cancellation.',
   usage: 'Aggregated request counts, failures, and token totals across apps and accounts.',
 }
+
+const KIND_OPTIONS: SelectOption[] = [
+  { value: 'all', label: 'All kinds' },
+  { value: 'chat', label: 'Chat' },
+  { value: 'image', label: 'Images' },
+  { value: 'audio', label: 'Audio' },
+  { value: 'embeddings', label: 'Embeddings' },
+  { value: 'task', label: 'Tasks' },
+]
 
 const ACTIVITY_TABS: TabItem<ActivityTab>[] = [
   { value: 'requests', label: 'Requests' },
@@ -71,6 +81,7 @@ const STATUS_OPTIONS: SelectOption[] = [
 ]
 
 interface ActivityFilters {
+  kind: string
   status: string
   application: string
   account: string
@@ -80,10 +91,11 @@ interface ActivityFilters {
 
 function readFiltersFromLocation(): ActivityFilters {
   if (typeof window === 'undefined') {
-    return { status: 'all', application: 'all', account: 'all', profile: 'all', range: '7d' }
+    return { kind: 'all', status: 'all', application: 'all', account: 'all', profile: 'all', range: '7d' }
   }
   const params = new URLSearchParams(window.location.search)
   return {
+    kind: params.get('kind') || 'all',
     status: params.get('status') || 'all',
     application: params.get('application') || 'all',
     account: params.get('account') || 'all',
@@ -97,6 +109,7 @@ function writeFiltersToUrl(tab: ActivityTab, filters: ActivityFilters): void {
   const params = new URLSearchParams()
   if (tab !== 'requests') params.set('tab', tab)
   if (filters.application !== 'all') params.set('application', filters.application)
+  if (tab === 'requests' && filters.kind !== 'all') params.set('kind', filters.kind)
   if (tab !== 'usage') {
     if (filters.status !== 'all') params.set('status', filters.status)
     if (filters.account !== 'all') params.set('account', filters.account)
@@ -190,7 +203,7 @@ export function ActivityPage() {
     return [{ value: 'all', label: 'All profiles' }, ...base]
   }, [profiles, filters.profile])
 
-  const filterKey = `${tab}:${filters.status}:${filters.application}:${filters.account}:${filters.profile}:${filters.range}`
+  const filterKey = `${tab}:${filters.kind}:${filters.status}:${filters.application}:${filters.account}:${filters.profile}:${filters.range}`
 
   const requestsQuery = useInfiniteQuery({
     queryKey: [
@@ -261,10 +274,11 @@ export function ActivityPage() {
     const combined = pages.flatMap((p) => p.data)
     return combined.filter(
       (r) =>
+        (filters.kind === 'all' || (r.kind || 'chat') === filters.kind) &&
         (filters.status === 'all' || r.status === filters.status) &&
         (filters.profile === 'all' || r.profile === filters.profile),
     )
-  }, [requestsQuery.data, filters.status, filters.profile])
+  }, [requestsQuery.data, filters.kind, filters.status, filters.profile])
 
   const taskRows: AdminTask[] = useMemo(() => {
     const pages = tasksQuery.data?.pages ?? []
@@ -310,6 +324,7 @@ export function ActivityPage() {
   const hasActiveFilters =
     filters.range !== '7d' ||
     filters.application !== 'all' ||
+    (tab === 'requests' && filters.kind !== 'all') ||
     (tab !== 'usage' &&
       (filters.status !== 'all' ||
         filters.account !== 'all' ||
@@ -317,6 +332,7 @@ export function ActivityPage() {
 
   function clearFilters() {
     const next: ActivityFilters = {
+      kind: 'all',
       status: 'all',
       application: 'all',
       account: 'all',
@@ -386,6 +402,16 @@ export function ActivityPage() {
 
       <div className="g-activity-toolbar" role="region" aria-label="Activity filters">
         <div className="g-activity-filters">
+          {tab === 'requests' && (
+            <Select
+              label="Kind filter"
+              className="g-filter-chip"
+              value={filters.kind}
+              onChange={(value) => updateFilters({ kind: value })}
+              options={KIND_OPTIONS}
+            />
+          )}
+
           {tab !== 'usage' && (
             <Select
               label="Status filter"
@@ -520,8 +546,21 @@ export function ActivityPage() {
                               {row.kind ? (
                                 <>
                                   {' '}
-                                  <Badge size="sm" variant="neutral">
-                                    {row.kind}
+                                  <Badge
+                                    size="sm"
+                                    variant={
+                                      row.kind === 'image' || row.kind === 'audio'
+                                        ? 'info'
+                                        : 'neutral'
+                                    }
+                                  >
+                                    {row.kind === 'image' && (
+                                      <ImageIcon size={11} aria-hidden="true" />
+                                    )}
+                                    {row.kind === 'audio' && (
+                                      <AudioLines size={11} aria-hidden="true" />
+                                    )}
+                                    <span>{row.kind}</span>
                                   </Badge>
                                 </>
                               ) : null}
@@ -558,12 +597,30 @@ export function ActivityPage() {
                             )}
                             <span
                               className="g-activity-metric"
-                              title="Input / Output tokens"
+                              title={
+                                row.kind === 'image' || row.kind === 'audio'
+                                  ? 'Media request'
+                                  : 'Input / Output tokens'
+                              }
                             >
-                              <Coins size={12} aria-hidden="true" />
-                              <span className="g-mono">
-                                {formatTokenPair(row.input_tokens, row.output_tokens)}
-                              </span>
+                              {row.kind === 'image' ? (
+                                <>
+                                  <ImageIcon size={12} aria-hidden="true" />
+                                  <span>Image media</span>
+                                </>
+                              ) : row.kind === 'audio' ? (
+                                <>
+                                  <AudioLines size={12} aria-hidden="true" />
+                                  <span>Audio media</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Coins size={12} aria-hidden="true" />
+                                  <span className="g-mono">
+                                    {formatTokenPair(row.input_tokens, row.output_tokens)}
+                                  </span>
+                                </>
+                              )}
                             </span>
                             <span className="g-activity-metric" title="Duration">
                               <Timer size={12} aria-hidden="true" />

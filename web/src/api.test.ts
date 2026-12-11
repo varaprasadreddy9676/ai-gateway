@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createApi } from './api'
+import { createApi, parseProviderError } from './api'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -54,5 +54,28 @@ describe('admin API client', () => {
       ['/admin/v1/accounts/account%2Fone/details', 'GET'],
       ['/admin/v1/applications/app%2Fone/details', 'GET'],
     ])
+  })
+
+  it('parses raw provider error JSON cleanly in parseProviderError', async () => {
+    const openaiErr = await parseProviderError(
+      new Response(
+        JSON.stringify({
+          error: { message: 'Safety system rejection', type: 'invalid_request_error', code: 'content_policy' },
+        }),
+        { status: 400 },
+      ),
+    )
+    expect(openaiErr.message).toBe('Safety system rejection')
+    expect(openaiErr.status).toBe(400)
+    expect(openaiErr.type).toBe('invalid_request_error')
+    expect(openaiErr.details).toMatchObject({
+      provider_error: { error: { code: 'content_policy' } },
+    })
+
+    const detailErr = await parseProviderError(
+      new Response(JSON.stringify({ detail: 'Unsupported audio codec' }), { status: 415 }),
+    )
+    expect(detailErr.message).toBe('Unsupported audio codec')
+    expect(detailErr.status).toBe(415)
   })
 })

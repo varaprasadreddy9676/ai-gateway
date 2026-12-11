@@ -8,6 +8,7 @@ import {
   Copy,
   FileText,
   HelpCircle,
+  Image as ImageIcon,
   KeyRound,
   LoaderCircle,
   MessageSquare,
@@ -42,6 +43,7 @@ import {
 import { getAdminToken } from '../lib/auth'
 import { useTheme } from '../lib/useTheme'
 import { PlaygroundInspector, type PlaygroundEvent } from './playground/PlaygroundInspector'
+import { MediaPanel } from './playground/MediaPanel'
 import {
   clearPreselectedPlaygroundApp,
   clearRememberedAppKey,
@@ -53,7 +55,7 @@ import './apps-profiles-playground.css'
 
 const MarkdownView = lazy(() => import('../components/MarkdownView'))
 
-type PlayMode = 'chat' | 'task'
+type PlayMode = 'chat' | 'task' | 'media'
 
 interface ChatMessage {
   id: string
@@ -921,7 +923,9 @@ export function PlaygroundPage() {
                 hint={
                   mode === 'chat'
                     ? 'Streaming /v1/chat/completions turn'
-                    : 'Async /v1/tasks run with files & trace'
+                    : mode === 'task'
+                      ? 'Async /v1/tasks run with files & trace'
+                      : 'Images (/v1/images/generations) & audio (/v1/audio/transcriptions)'
                 }
               >
                 <SegmentedControl<PlayMode>
@@ -934,6 +938,7 @@ export function PlaygroundPage() {
                   options={[
                     { value: 'chat', label: 'Chat', icon: <MessageSquare size={13} /> },
                     { value: 'task', label: 'Agent task', icon: <Bot size={13} /> },
+                    { value: 'media', label: 'Media', icon: <ImageIcon size={13} /> },
                   ]}
                 />
               </Field>
@@ -1082,6 +1087,29 @@ export function PlaygroundPage() {
           />
         )}
 
+        {mode === 'media' ? (
+          <MediaPanel
+            api={api}
+            appId={appId}
+            effectiveKey={effectiveKey}
+            profile={profile}
+            selectedProfile={selectedProfileObj}
+            onSaveKeyIfTyped={() => {
+              if (keyInput.trim() && keyInput.trim() !== savedKey) {
+                setRememberedAppKey(appId, effectiveKey)
+                setSavedKey(effectiveKey)
+                setKeyInput('')
+                setEditingKey(false)
+              }
+            }}
+            onInspectorUpdate={({ status, busy: mediaBusy, requestId: reqId, elapsedMs: ms }) => {
+              setRunStatus(status)
+              setBusy(mediaBusy)
+              if (reqId !== undefined) setRequestId(reqId)
+              if (ms !== undefined) setElapsedMs(ms)
+            }}
+          />
+        ) : (
         <div className={`g-play-grid${inspectorOpen ? '' : ' no-inspector'}`}>
           {/* Left pane: Conversation */}
           <section className="g-play-main" aria-label="Conversation">
@@ -1394,7 +1422,7 @@ export function PlaygroundPage() {
           {/* Right pane: Inspector */}
           {inspectorOpen && (
             <PlaygroundInspector
-              mode={mode}
+              mode={mode === 'task' ? 'task' : 'chat'}
               appName={selectedAppName}
               profile={profile}
               taskId={taskId}
@@ -1408,6 +1436,7 @@ export function PlaygroundPage() {
             />
           )}
         </div>
+        )}
       </div>
     </>
   )

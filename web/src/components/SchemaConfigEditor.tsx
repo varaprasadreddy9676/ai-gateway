@@ -238,6 +238,163 @@ export function SchemaConfigEditor({
               )
             }
 
+            if (prop.type === 'object' && key === 'events') {
+              const evRec =
+                val && typeof val === 'object' && !Array.isArray(val)
+                  ? ({ ...(val as Record<string, unknown>) } as Record<string, unknown>)
+                  : {}
+              const subObj = (subKey: string) =>
+                evRec[subKey] && typeof evRec[subKey] === 'object' && !Array.isArray(evRec[subKey])
+                  ? ({ ...(evRec[subKey] as Record<string, unknown>) } as Record<string, unknown>)
+                  : {}
+
+              const commitEvents = (nextEvents: Record<string, unknown>) => {
+                const cleaned: Record<string, unknown> = {}
+                for (const [k, v] of Object.entries(nextEvents)) {
+                  if (typeof v === 'string') {
+                    if (v.trim()) cleaned[k] = v.trim()
+                  } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+                    const inner: Record<string, string> = {}
+                    for (const [ik, iv] of Object.entries(v as Record<string, unknown>)) {
+                      if (typeof iv === 'string' && iv.trim()) inner[ik] = iv.trim()
+                    }
+                    if (Object.keys(inner).length > 0) cleaned[k] = inner
+                  }
+                }
+                patchField('events', Object.keys(cleaned).length > 0 ? cleaned : undefined)
+              }
+
+              const patchTopEvent = (field: string, rawVal: string) => {
+                const next = { ...evRec }
+                if (!rawVal.trim()) delete next[field]
+                else next[field] = rawVal
+                commitEvents(next)
+              }
+
+              const patchNestedEvent = (group: string, field: string, rawVal: string) => {
+                const nextGroup = { ...subObj(group) }
+                if (!rawVal.trim()) delete nextGroup[field]
+                else nextGroup[field] = rawVal
+                commitEvents({ ...evRec, [group]: nextGroup })
+              }
+
+              const toolCall = subObj('tool_call')
+              const toolResult = subObj('tool_result')
+              const usage = subObj('usage')
+
+              return (
+                <details key={key} className="g-trace-details" open>
+                  <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 'var(--text-sm)' }}>
+                    Event mapping (<code>events</code>)
+                  </summary>
+                  <div className="g-stack-sm" style={{ marginTop: 'var(--space-2)' }}>
+                    <span className="g-field-hint">{fieldHint}</span>
+                    <div className="g-two-col">
+                      <Field label="Message path" htmlFor={`${fieldId}-message`}>
+                        <TextInput
+                          id={`${fieldId}-message`}
+                          value={typeof evRec.message === 'string' ? evRec.message : ''}
+                          placeholder="result.text"
+                          onChange={(e) => patchTopEvent('message', e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Delta path" htmlFor={`${fieldId}-delta`}>
+                        <TextInput
+                          id={`${fieldId}-delta`}
+                          value={typeof evRec.delta === 'string' ? evRec.delta : ''}
+                          placeholder="delta"
+                          onChange={(e) => patchTopEvent('delta', e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Reasoning path" htmlFor={`${fieldId}-reasoning`}>
+                        <TextInput
+                          id={`${fieldId}-reasoning`}
+                          value={typeof evRec.reasoning === 'string' ? evRec.reasoning : ''}
+                          placeholder="reasoning"
+                          onChange={(e) => patchTopEvent('reasoning', e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Question path" htmlFor={`${fieldId}-question`}>
+                        <TextInput
+                          id={`${fieldId}-question`}
+                          value={typeof evRec.question === 'string' ? evRec.question : ''}
+                          placeholder="question"
+                          onChange={(e) => patchTopEvent('question', e.target.value)}
+                        />
+                      </Field>
+                    </div>
+
+                    <div className="g-two-col">
+                      <Field label="Tool call ID path" htmlFor={`${fieldId}-tc-id`}>
+                        <TextInput
+                          id={`${fieldId}-tc-id`}
+                          value={typeof toolCall.id === 'string' ? toolCall.id : ''}
+                          placeholder="tool.id"
+                          onChange={(e) => patchNestedEvent('tool_call', 'id', e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Tool call name path" htmlFor={`${fieldId}-tc-name`}>
+                        <TextInput
+                          id={`${fieldId}-tc-name`}
+                          value={typeof toolCall.name === 'string' ? toolCall.name : ''}
+                          placeholder="tool.name"
+                          onChange={(e) => patchNestedEvent('tool_call', 'name', e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Tool call input path" htmlFor={`${fieldId}-tc-input`}>
+                        <TextInput
+                          id={`${fieldId}-tc-input`}
+                          value={typeof toolCall.input === 'string' ? toolCall.input : ''}
+                          placeholder="tool.input"
+                          onChange={(e) => patchNestedEvent('tool_call', 'input', e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Tool result ID path" htmlFor={`${fieldId}-tr-id`}>
+                        <TextInput
+                          id={`${fieldId}-tr-id`}
+                          value={typeof toolResult.id === 'string' ? toolResult.id : ''}
+                          placeholder="tool.id"
+                          onChange={(e) => patchNestedEvent('tool_result', 'id', e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Tool result output path" htmlFor={`${fieldId}-tr-output`}>
+                        <TextInput
+                          id={`${fieldId}-tr-output`}
+                          value={typeof toolResult.output === 'string' ? toolResult.output : ''}
+                          placeholder="tool.output"
+                          onChange={(e) => patchNestedEvent('tool_result', 'output', e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Tool result error flag path" htmlFor={`${fieldId}-tr-err`}>
+                        <TextInput
+                          id={`${fieldId}-tr-err`}
+                          value={typeof toolResult.is_error === 'string' ? toolResult.is_error : ''}
+                          placeholder="tool.error"
+                          onChange={(e) => patchNestedEvent('tool_result', 'is_error', e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Input tokens path" htmlFor={`${fieldId}-u-in`}>
+                        <TextInput
+                          id={`${fieldId}-u-in`}
+                          value={typeof usage.input_tokens === 'string' ? usage.input_tokens : ''}
+                          placeholder="usage.input_tokens"
+                          onChange={(e) => patchNestedEvent('usage', 'input_tokens', e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Output tokens path" htmlFor={`${fieldId}-u-out`}>
+                        <TextInput
+                          id={`${fieldId}-u-out`}
+                          value={typeof usage.output_tokens === 'string' ? usage.output_tokens : ''}
+                          placeholder="usage.output_tokens"
+                          onChange={(e) => patchNestedEvent('usage', 'output_tokens', e.target.value)}
+                        />
+                      </Field>
+                    </div>
+                  </div>
+                </details>
+              )
+            }
+
             if (prop.type === 'object') {
               const objText =
                 val && typeof val === 'object' ? JSON.stringify(val, null, 2) : ''

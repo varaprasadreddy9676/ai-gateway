@@ -210,6 +210,9 @@ const DEFAULT_USAGE = {
   duration_ms: 23000,
 }
 
+const TINY_PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
 const DEFAULT_REQUESTS = [
   {
     id: 12,
@@ -224,6 +227,30 @@ const DEFAULT_REQUESTS = [
     status: 'succeeded',
     input_tokens: 22,
     output_tokens: 41,
+  },
+  {
+    id: 13,
+    application_id: 'app-demo',
+    profile: 'media-studio',
+    kind: 'image',
+    engine: 'openai',
+    account_id: 'acct-codex',
+    model: 'gpt-image-1',
+    started_at: '2026-12-10T09:16:00Z',
+    duration_ms: 1420,
+    status: 'succeeded',
+  },
+  {
+    id: 14,
+    application_id: 'app-demo',
+    profile: 'whisper-studio',
+    kind: 'audio',
+    engine: 'openai',
+    account_id: 'acct-codex',
+    model: 'whisper-1',
+    started_at: '2026-12-10T09:17:00Z',
+    duration_ms: 910,
+    status: 'succeeded',
   },
 ]
 
@@ -1017,13 +1044,25 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
     }
 
     if (pathname.startsWith('/admin/v1/requests/')) {
+      const id = Number(pathname.split('/').pop() || '12')
+      const base = DEFAULT_REQUESTS.find((r) => r.id === id) ?? DEFAULT_REQUESTS[0]
       await route.fulfill({
         json: {
-          ...DEFAULT_REQUESTS[0],
+          ...base,
           application: DEFAULT_APP,
           account: DEFAULT_ACCOUNT,
-          request_body: { messages: [{ role: 'user', content: 'Hello' }] },
-          response_body: { text: 'Hi there!' },
+          request_body:
+            base.kind === 'image'
+              ? { prompt: 'Lighthouse at dusk' }
+              : base.kind === 'audio'
+                ? { language: 'en' }
+                : { messages: [{ role: 'user', content: 'Hello' }] },
+          response_body:
+            base.kind === 'image'
+              ? { data: [{ b64_json: TINY_PNG_B64, revised_prompt: 'Warm coastal lighthouse' }] }
+              : base.kind === 'audio'
+                ? { text: 'Archived meeting summary transcript.' }
+                : { text: 'Hi there!' },
         },
       })
       return
@@ -1104,6 +1143,47 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
         'data: {"id":"chatcmpl-test","choices":[{"delta":{"content":"Hello from the mocked stream."}}]}\n\n' +
         'data: {"id":"chatcmpl-test","choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' +
         'data: [DONE]\n\n',
+    }),
+  )
+
+  await page.route('**/v1/images/generations', async (route) => {
+    const body = (route.request().postDataJSON() ?? {}) as { prompt?: string }
+    if (body.prompt === 'trigger-error') {
+      await route.fulfill({
+        status: 400,
+        json: {
+          error: {
+            message: 'Provider rejected prompt content',
+            type: 'invalid_request_error',
+            code: 'content_policy_violation',
+          },
+        },
+      })
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      json: {
+        created: 1765432100,
+        data: [
+          {
+            b64_json: TINY_PNG_B64,
+            revised_prompt: 'A sunlit lighthouse overlooking calm cobalt water',
+          },
+        ],
+      },
+    })
+  })
+
+  await page.route('**/v1/audio/transcriptions', (route) =>
+    route.fulfill({
+      status: 200,
+      json: {
+        text: 'Transcribed meeting summary.',
+        language: 'en',
+        duration: 4.2,
+        segments: [{ id: 0, start: 0, end: 4.2, text: 'Transcribed meeting summary.' }],
+      },
     }),
   )
 
@@ -1496,6 +1576,28 @@ test('6. Playground: sends prompt and shows streamed answer + inspector routing 
   await expect(inspector).toContainText('gpt-5-codex')
   await expect(inspector).toContainText('Personal Codex')
   await expect(inspector).toContainText('4 in / 61 out')
+
+  // Media mode: image generation, provider error passthrough, and audio transcription
+  await page.getByRole('radio', { name: 'Media' }).click()
+  await page.getByLabel('Image prompt').fill('Lighthouse at sunset')
+  await page.getByRole('button', { name: 'Generate image' }).click()
+  await expect(page.getByText(/Revised prompt: A sunlit lighthouse overlooking calm cobalt water/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Download' })).toBeVisible()
+
+  await page.getByLabel('Image prompt').fill('trigger-error')
+  await page.getByRole('button', { name: 'Generate image' }).click()
+  await expect(page.getByText('Provider rejected prompt content', { exact: true })).toBeVisible()
+  await expect(page.getByText('Provider error payload')).toBeVisible()
+
+  await page.getByRole('radio', { name: 'Audio transcription' }).click()
+  await page.getByLabel('Audio file').setInputFiles({
+    name: 'standup.wav',
+    mimeType: 'audio/wav',
+    buffer: Buffer.from('RIFFdemoWAVEfmt '),
+  })
+  await page.getByRole('button', { name: 'Transcribe audio' }).click()
+  await expect(page.getByText('Transcribed meeting summary.', { exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copy transcript' })).toBeVisible()
 })
 
 test('7. Activity: filter chips update query params and row opens task trace with Request, Timeline, Response', async ({
@@ -1503,6 +1605,16 @@ test('7. Activity: filter chips update query params and row opens task trace wit
 }) => {
   const state = await mockApi(page)
   await page.goto('/console/activity')
+
+  // Requests kind filter: Images -> inspect thumbnail in detail sheet
+  await page.getByRole('combobox', { name: 'Kind filter' }).click()
+  await page.getByRole('option', { name: 'Images' }).click()
+  await expect(page.getByRole('button', { name: /media-studio request/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /chat-fast request/ })).not.toBeVisible()
+  await page.getByRole('button', { name: /media-studio request/ }).click()
+  const reqDialog = page.getByRole('dialog')
+  await expect(reqDialog.getByText('Warm coastal lighthouse')).toBeVisible()
+  await reqDialog.getByRole('button', { name: 'Close' }).click()
 
   await page.getByRole('tab', { name: 'Agent tasks' }).click()
   await page.getByRole('combobox', { name: 'Status filter' }).click()

@@ -81,6 +81,35 @@ export type LogEntry = {
   attrs?: unknown
 }
 export type LogsResponse = { logs: LogEntry[]; limit: number }
+export type ImageGenerationRequest = {
+  model: string
+  prompt: string
+  n?: number
+  size?: string
+  response_format?: 'url' | 'b64_json'
+  quality?: string
+}
+export type ImageGenerationItem = {
+  url?: string
+  b64_json?: string
+  revised_prompt?: string
+}
+export type ImageGenerationResponse = {
+  created?: number
+  data?: ImageGenerationItem[]
+}
+export type TranscriptionSegment = {
+  id?: number
+  start?: number
+  end?: number
+  text?: string
+}
+export type TranscriptionResponse = {
+  text?: string
+  language?: string
+  duration?: number
+  segments?: TranscriptionSegment[]
+}
 export type ApiErrorBody = { type: string; message: string; request_id: string; details?: unknown }
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly type = 'request_failed', readonly requestId?: string, readonly details?: unknown) { super(message); this.name = 'ApiError' }
@@ -89,6 +118,43 @@ export class ApiError extends Error {
 export function normalizeError(status: number, statusText: string, body: unknown, requestId?: string): ApiError {
   const envelope = body && typeof body === 'object' && 'error' in body ? (body as { error?: Partial<ApiErrorBody> }).error : undefined
   return new ApiError(envelope?.message || `${status} ${statusText}`, status, envelope?.type || 'request_failed', envelope?.request_id || requestId, envelope?.details)
+}
+
+export async function parseProviderError(response: Response): Promise<ApiError> {
+  const requestId = response.headers.get('X-Request-ID') || undefined
+  const rawText = await response.text().catch(() => '')
+  if (!rawText.trim()) {
+    return new ApiError(`${response.status} ${response.statusText}`, response.status, 'provider_error', requestId)
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawText)
+  } catch {
+    return new ApiError(rawText.slice(0, 400), response.status, 'provider_error', requestId, { raw: rawText })
+  }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const rec = parsed as Record<string, unknown>
+    if (rec.error && typeof rec.error === 'object' && !Array.isArray(rec.error)) {
+      const inner = rec.error as Record<string, unknown>
+      const msg = typeof inner.message === 'string' && inner.message.trim()
+        ? inner.message
+        : `${response.status} ${response.statusText}`
+      const errType =
+        (typeof inner.type === 'string' && inner.type) ||
+        (typeof inner.code === 'string' && inner.code) ||
+        'provider_error'
+      const rid = (typeof inner.request_id === 'string' && inner.request_id) || requestId
+      const details = inner.details ?? { provider_error: rec }
+      return new ApiError(msg, response.status, errType, rid, details)
+    }
+    const msg =
+      (typeof rec.message === 'string' && rec.message) ||
+      (typeof rec.detail === 'string' && rec.detail) ||
+      (typeof rec.error === 'string' && rec.error) ||
+      `${response.status} ${response.statusText}`
+    return new ApiError(msg, response.status, 'provider_error', requestId, { provider_error: rec })
+  }
+  return new ApiError(String(parsed), response.status, 'provider_error', requestId, { provider_error: parsed })
 }
 
 export function createApi(token: string, base = '') {
@@ -176,6 +242,20 @@ export function createApi(token: string, base = '') {
     accountDetails: (id: string, signal?: AbortSignal) => request<Record<string, unknown>>(admin(`/accounts/${encodeURIComponent(id)}/details`), { signal }),
     applicationDetails: (id: string, signal?: AbortSignal) => request<Record<string, unknown>>(admin(`/applications/${encodeURIComponent(id)}/details`), { signal }),
     chat: (key: string, data: unknown, signal?: AbortSignal) => fetch(`${base}/v1/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal }),
+    generateImage: (key: string, data: ImageGenerationRequest, signal?: AbortSignal) =>
+      fetch(`${base}/v1/images/generations`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+        signal,
+      }),
+    transcribeAudio: (key: string, formData: FormData, signal?: AbortSignal) =>
+      fetch(`${base}/v1/audio/transcriptions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}` },
+        body: formData,
+        signal,
+      }),
     task: (key: string, profile: string, instructions: string, signal?: AbortSignal, files: { name: string; text: string }[] = []) => fetch(`${base}/v1/tasks`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ profile, input: { instructions, files } }), signal }),
     taskEvents: (key: string, id: string, signal: AbortSignal) => fetch(`${base}/v1/tasks/${encodeURIComponent(id)}/events`, { headers: { Authorization: `Bearer ${key}`, Accept: 'text/event-stream' }, signal }),
     getTask: (key: string, id: string, signal?: AbortSignal) => fetch(`${base}/v1/tasks/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${key}` }, signal }),
