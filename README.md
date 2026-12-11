@@ -33,6 +33,7 @@ It is **not** a way to get free AI. Each subscription stays with its owner's acc
 - **Isolation** — CLI tasks run in a hardened per-task container (read-only root, no capabilities, workspace mounts, artifact caps); the gateway is a static Go service.
 - **Control plane** — a React console for accounts, sign-in, applications, keys, profiles, playground, activity, usage, sessions, logs and runtime configuration.
 - **Extensibility** — a declarative custom CLI engine (input/output mapping, sessions, state, sign-in, tool events, interactive input) and an engine registry.
+- **Stable app boundary** — apps own their adapters, prompts, schemas and workspaces; adding or changing an app is data/configuration, not a gateway code change.
 
 ## See it in action
 
@@ -91,6 +92,16 @@ docker compose -f compose.yaml -f models.yaml up -d --build --wait
 
 See [MODELS.md](docs/MODELS.md).
 
+## One stable gateway
+
+The gateway is deliberately generic. Applications integrate through the versioned `/v1` API with an
+app key and profile; their prompts, schemas, checkouts, adapters and deployment stay in their own
+repositories.
+
+Adding an app, or changing an app, should not require a gateway change. Gateway code changes are
+reserved for generic capabilities, security, reliability and new engines/providers. See
+[**App integration**](docs/APP-INTEGRATION.md).
+
 ## Documentation
 
 | Document | What it covers |
@@ -108,7 +119,7 @@ See [MODELS.md](docs/MODELS.md).
 | [Frontend](docs/FRONTEND.md) | Console structure and conventions |
 | [Plugin architecture](docs/PLUGIN-ARCHITECTURE.md) | Engine registry and the phased extensibility plan |
 | [DSH evaluation](docs/DSH-EVALUATION.md) | How DeepSeek Harness was evaluated |
-| [Argus integration](docs/ARGUS-INTEGRATION.md) | Separating Argus's review app from agent execution and routing it through the gateway |
+| [App integration](docs/APP-INTEGRATION.md) | Stable boundary: how apps integrate and change without touching gateway code |
 
 Run `./scripts/e2e.sh` for the end-to-end API flow (it starts and removes its own Compose stack). Run `go test ./...` for the backend; Docker/PostgreSQL-backed tests start their own containers.
 
