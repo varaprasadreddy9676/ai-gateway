@@ -22,6 +22,25 @@ function describeError(error: unknown): { message: string; requestId?: string } 
         requestId: error.requestId,
       }
     }
+    if (error.status === 429 || error.type === 'rate_limited') {
+      const details =
+        error.details && typeof error.details === 'object'
+          ? (error.details as Record<string, unknown>)
+          : undefined
+      const parts: string[] = []
+      if (typeof details?.limit === 'number') {
+        const win = typeof details.window === 'string' && details.window ? ` / ${details.window}` : ''
+        parts.push(`limit ${details.limit.toLocaleString()}${win}`)
+      }
+      if (typeof details?.retry_after_seconds === 'number') {
+        parts.push(`retry in ${details.retry_after_seconds}s`)
+      }
+      const suffix = parts.length > 0 ? ` (${parts.join(' · ')})` : ''
+      return {
+        message: `${error.message}${suffix}`,
+        requestId: error.requestId,
+      }
+    }
     return { message: error.message, requestId: error.requestId }
   }
   if (error instanceof Error) {

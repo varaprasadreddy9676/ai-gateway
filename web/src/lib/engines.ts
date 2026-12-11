@@ -63,6 +63,13 @@ const ENGINES: Record<string, EngineMeta> = {
     color: '#94a3b8',
     bg: 'rgba(148, 163, 184, 0.14)',
   },
+  custom: {
+    id: 'custom',
+    label: 'Custom CLI',
+    shortName: 'CU',
+    color: '#64748b',
+    bg: 'rgba(100, 116, 139, 0.14)',
+  },
 }
 
 export function getEngineMeta(engine?: string | null): EngineMeta {
@@ -81,6 +88,33 @@ export function getEngineMeta(engine?: string | null): EngineMeta {
 
 export function engineLabel(engine?: string | null): string {
   return getEngineMeta(engine).label
+}
+
+/**
+ * Starter template and field reference for custom CLI accounts (`engine: "custom"`).
+ */
+export const CUSTOM_ENGINE_DOC_URL =
+  'https://github.com/varaprasadreddy9676/ai-gateway/blob/main/docs/CUSTOM-ENGINES.md'
+
+export const CUSTOM_ENGINE_FIELDS_HINT =
+  'Config fields: command, input, output, text_path, session_id_path, resume_command, env, api_key_env, network, state_paths.'
+
+export function customEngineTemplate(authMethod: 'none' | 'api_key' | string = 'api_key'): string {
+  const base: Record<string, unknown> = {
+    command: ['my-agent', 'run', '--json'],
+    input: 'stdin',
+    output: 'json',
+    text_path: 'result.text',
+    session_id_path: 'result.session_id',
+    resume_command: ['my-agent', 'run', '--json', '--resume', '{session_id}'],
+    env: { MY_AGENT_HOME: '{state}' },
+    network: authMethod === 'api_key' ? 'agent' : 'none',
+    state_paths: ['.config/my-agent/auth.json'],
+  }
+  if (authMethod === 'api_key') {
+    base.api_key_env = 'MY_AGENT_API_KEY'
+  }
+  return JSON.stringify(base, null, 2)
 }
 
 /**

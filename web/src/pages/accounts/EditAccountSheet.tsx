@@ -3,6 +3,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import type { Account } from '../../api'
 import { Button, ErrorCard, Field, Select, Sheet, Switch, TextInput } from '../../components'
+import {
+  CUSTOM_ENGINE_DOC_URL,
+  CUSTOM_ENGINE_FIELDS_HINT,
+  customEngineTemplate,
+} from '../../lib/engines'
 import { useApi } from '../system/shared'
 
 export interface EditAccountSheetProps {
@@ -196,13 +201,38 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
         )}
 
         <Field
-          label="Advanced configuration"
+          label={account.engine === 'custom' ? 'Custom CLI configuration (JSON)' : 'Advanced configuration'}
           htmlFor="edit-account-config"
-          hint="JSON forwarded to the engine or Bifrost. Common keys: base_url, prompt_cache, memory_bytes, nano_cpus, fakecli_auth_failure."
+          hint={
+            account.engine === 'custom' ? (
+              <>
+                {CUSTOM_ENGINE_FIELDS_HINT}{' '}
+                <a
+                  href={CUSTOM_ENGINE_DOC_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="g-inline-link"
+                >
+                  Read CUSTOM-ENGINES.md
+                </a>
+                {' · '}
+                <button
+                  type="button"
+                  className="g-inline-link"
+                  style={{ border: 0, background: 'transparent', padding: 0, cursor: 'pointer' }}
+                  onClick={() => setConfigText(customEngineTemplate(authMethod))}
+                >
+                  Load template
+                </button>
+              </>
+            ) : (
+              'JSON forwarded to the engine or Bifrost. Common keys: base_url, prompt_cache, memory_bytes, nano_cpus, fakecli_auth_failure.'
+            )
+          }
         >
           <textarea
             id="edit-account-config"
-            className="g-textarea"
+            className="g-textarea is-mono"
             rows={10}
             spellCheck={false}
             value={configText}
@@ -240,6 +270,11 @@ function authOptionsFor(engine: string): { value: string; label: string }[] {
       ]
     case 'ollama':
     case 'openai_compatible':
+      return [
+        { value: 'none', label: 'No authentication' },
+        { value: 'api_key', label: 'API key' },
+      ]
+    case 'custom':
       return [
         { value: 'none', label: 'No authentication' },
         { value: 'api_key', label: 'API key' },

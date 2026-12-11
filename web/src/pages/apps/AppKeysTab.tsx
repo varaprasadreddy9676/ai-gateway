@@ -1,18 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Check, Copy, KeyRound, Plus, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Edit3, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Api } from '../../api'
 import {
+  Badge,
   Button,
   Card,
   ConfirmDialog,
   Dialog,
   EmptyState,
   ErrorCard,
+  Field,
   StatusPill,
+  TextInput,
 } from '../../components'
 import { absoluteTime, relativeTime } from '../../lib/format'
+import { formatKeyRateLimit, MAX_KEY_RATE_LIMIT, parseRateLimitInput } from './rateLimit'
 import type { AdminAppKeyRecord } from './types'
 
 export interface AppKeysTabProps {
@@ -24,9 +28,20 @@ export interface AppKeysTabProps {
 
 export function AppKeysTab({ appId, appName, keys, api }: AppKeysTabProps) {
   const queryClient = useQueryClient()
-  const [revealedKey, setRevealedKey] = useState<{ key: string; prefix: string } | null>(null)
+  const [revealedKey, setRevealedKey] = useState<{
+    key: string
+    prefix: string
+    rate_limit_per_minute?: number
+  } | null>(null)
+  const [rateLimitInput, setRateLimitInput] = useState('0')
+  const [editingKey, setEditingKey] = useState<AdminAppKeyRecord | null>(null)
+  const [editLimitInput, setEditLimitInput] = useState('0')
+  const [editError, setEditError] = useState<unknown>(null)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<unknown>(null)
+
+  const parsedCreateLimit = parseRateLimitInput(rateLimitInput)
+  const parsedEditLimit = parseRateLimitInput(editLimitInput)
 
   useEffect(() => {
     if (!copied) return
@@ -35,11 +50,22 @@ export function AppKeysTab({ appId, appName, keys, api }: AppKeysTabProps) {
   }, [copied])
 
   const createKeyMutation = useMutation({
-    mutationFn: () => api.createKey(appId),
+    mutationFn: () => {
+      if (!parsedCreateLimit.valid) {
+        throw new Error(parsedCreateLimit.error)
+      }
+      return api.createKey(appId, parsedCreateLimit.value)
+    },
     onSuccess: async (created) => {
       setError(null)
       setCopied(false)
-      setRevealedKey({ key: created.key, prefix: created.prefix })
+      setRevealedKey({
+        key: created.key,
+        prefix: created.prefix,
+        rate_limit_per_minute:
+          created.rate_limit_per_minute ?? (parsedCreateLimit.valid ? parsedCreateLimit.value : 0),
+      })
+      setRateLimitInput('0')
       await queryClient.invalidateQueries({ queryKey: ['application-details', appId] })
       await queryClient.invalidateQueries({ queryKey: ['keys', appId] })
       toast.success('API key created')
@@ -49,6 +75,39 @@ export function AppKeysTab({ appId, appName, keys, api }: AppKeysTabProps) {
       toast.error(err instanceof Error ? err.message : 'Could not create API key')
     },
   })
+
+  const updateLimitMutation = useMutation({
+    mutationFn: async () => {
+      if (!editingKey) return
+      if (!parsedEditLimit.valid) {
+        throw new Error(parsedEditLimit.error)
+      }
+      return api.updateKey(editingKey.id, parsedEditLimit.value)
+    },
+    onSuccess: async () => {
+      setEditError(null)
+      setEditingKey(null)
+      await queryClient.invalidateQueries({ queryKey: ['application-details', appId] })
+      await queryClient.invalidateQueries({ queryKey: ['keys', appId] })
+      toast.success('Key rate limit updated')
+    },
+    onError: (err) => {
+      setEditError(err)
+      toast.error(err instanceof Error ? err.message : 'Could not update key rate limit')
+    },
+  })
+
+  function openEditLimit(k: AdminAppKeyRecord) {
+    setEditingKey(k)
+    setEditLimitInput(String(k.rate_limit_per_minute ?? 0))
+    setEditError(null)
+  }
+
+  function handleEditSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (!parsedEditLimit.valid || updateLimitMutation.isPending) return
+    updateLimitMutation.mutate()
+  }
 
   async function handleRevoke(keyId: string) {
     try {
@@ -83,6 +142,7 @@ export function AppKeysTab({ appId, appName, keys, api }: AppKeysTabProps) {
           <Button
             variant="primary"
             icon={<Plus size={15} />}
+            disabled={!parsedCreateLimit.valid}
             loading={createKeyMutation.isPending}
             onClick={() => createKeyMutation.mutate()}
           >
@@ -100,6 +160,26 @@ export function AppKeysTab({ appId, appName, keys, api }: AppKeysTabProps) {
               }}
             />
           )}
+
+          <div style={{ maxWidth: 280 }}>
+            <Field
+              label="Requests per minute"
+              htmlFor="create-key-rate-limit"
+              error={!parsedCreateLimit.valid ? parsedCreateLimit.error : undefined}
+              hint="0 = unlimited (max 1,000,000) for newly created keys"
+            >
+              <TextInput
+                id="create-key-rate-limit"
+                type="number"
+                min={0}
+                max={MAX_KEY_RATE_LIMIT}
+                step={1}
+                value={rateLimitInput}
+                invalid={!parsedCreateLimit.valid}
+                onChange={(e) => setRateLimitInput(e.target.value)}
+              />
+            </Field>
+          </div>
 
           {keys.length === 0 ? (
             <EmptyState
@@ -140,25 +220,44 @@ export function AppKeysTab({ appId, appName, keys, api }: AppKeysTabProps) {
                     </div>
 
                     <div className="g-list-row-end">
+                      {!revoked && (
+                        <Badge
+                          size="sm"
+                          variant={k.rate_limit_per_minute && k.rate_limit_per_minute > 0 ? 'info' : 'neutral'}
+                        >
+                          {formatKeyRateLimit(k.rate_limit_per_minute)}
+                        </Badge>
+                      )}
                       <StatusPill
                         status={revoked ? 'disabled' : 'connected'}
                         label={revoked ? 'Revoked' : 'Active'}
                       />
                       {!revoked && (
-                        <ConfirmDialog
-                          title={`Revoke key ${k.prefix}••••?`}
-                          description="Any service or script using this key will immediately stop working."
-                          trigger={
-                            <>
-                              <Trash2 size={13} aria-hidden="true" />
-                              Revoke
-                            </>
-                          }
-                          triggerVariant="danger"
-                          triggerSize="sm"
-                          confirmLabel="Revoke key"
-                          onConfirm={() => handleRevoke(k.id)}
-                        />
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<Edit3 size={13} aria-hidden="true" />}
+                            aria-label={`Edit rate limit for ${k.prefix}••••`}
+                            onClick={() => openEditLimit(k)}
+                          >
+                            Edit limit
+                          </Button>
+                          <ConfirmDialog
+                            title={`Revoke key ${k.prefix}••••?`}
+                            description="Any service or script using this key will immediately stop working."
+                            trigger={
+                              <>
+                                <Trash2 size={13} aria-hidden="true" />
+                                Revoke
+                              </>
+                            }
+                            triggerVariant="danger"
+                            triggerSize="sm"
+                            confirmLabel="Revoke key"
+                            onConfirm={() => handleRevoke(k.id)}
+                          />
+                        </>
                       )}
                     </div>
                   </div>
@@ -206,8 +305,73 @@ export function AppKeysTab({ appId, appName, keys, api }: AppKeysTabProps) {
             <div className="g-key-once-value" aria-label="Generated API key">
               {revealedKey.key}
             </div>
+            <span className="g-field-hint">
+              Rate limit: <strong>{formatKeyRateLimit(revealedKey.rate_limit_per_minute)}</strong>
+            </span>
           </div>
         )}
+      </Dialog>
+
+      <Dialog
+        open={Boolean(editingKey)}
+        onOpenChange={(open) => {
+          if (!open && !updateLimitMutation.isPending) setEditingKey(null)
+        }}
+        size="sm"
+        title={editingKey ? `Edit limit for ${editingKey.prefix}••••` : 'Edit key rate limit'}
+        description="Limit requests per minute for this key. Set to 0 for unlimited requests."
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              disabled={updateLimitMutation.isPending}
+              onClick={() => setEditingKey(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="edit-key-limit-form"
+              variant="primary"
+              disabled={!parsedEditLimit.valid || updateLimitMutation.isPending}
+              loading={updateLimitMutation.isPending}
+            >
+              Save limit
+            </Button>
+          </>
+        }
+      >
+        <form id="edit-key-limit-form" className="g-form-stack" onSubmit={handleEditSubmit}>
+          {Boolean(editError) && (
+            <ErrorCard
+              title="Could not update limit"
+              error={editError}
+              onRetry={() => {
+                if (parsedEditLimit.valid && !updateLimitMutation.isPending) {
+                  updateLimitMutation.mutate()
+                }
+              }}
+            />
+          )}
+          <Field
+            label="Requests per minute"
+            htmlFor="edit-key-rate-limit"
+            error={!parsedEditLimit.valid ? parsedEditLimit.error : undefined}
+            hint="0 = unlimited (max 1,000,000)"
+          >
+            <TextInput
+              id="edit-key-rate-limit"
+              type="number"
+              min={0}
+              max={MAX_KEY_RATE_LIMIT}
+              step={1}
+              autoFocus
+              value={editLimitInput}
+              invalid={!parsedEditLimit.valid}
+              onChange={(e) => setEditLimitInput(e.target.value)}
+            />
+          </Field>
+        </form>
       </Dialog>
     </>
   )

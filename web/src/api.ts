@@ -110,8 +110,20 @@ export function createApi(token: string, base = '') {
       ),
     deleteApplicationWebhook: (id: string) =>
       request<void>(admin(`/applications/${encodeURIComponent(id)}/webhook`), json('DELETE')),
-    createKey: (id: string) => request<{ id: string; key: string; prefix: string }>(admin(`/applications/${encodeURIComponent(id)}/keys`), json('POST', {})),
-    applicationKeys: (id: string) => request<{ id: string; prefix: string }[]>(admin(`/applications/${encodeURIComponent(id)}/keys`)),
+    createKey: (id: string, rate_limit_per_minute = 0) =>
+      request<{ id: string; key: string; prefix: string; rate_limit_per_minute?: number }>(
+        admin(`/applications/${encodeURIComponent(id)}/keys`),
+        json('POST', { rate_limit_per_minute }),
+      ),
+    applicationKeys: (id: string) =>
+      request<{ id: string; prefix: string; rate_limit_per_minute?: number }[]>(
+        admin(`/applications/${encodeURIComponent(id)}/keys`),
+      ),
+    updateKey: (id: string, rate_limit_per_minute: number) =>
+      request<{ id: string; rate_limit_per_minute: number }>(
+        admin(`/keys/${encodeURIComponent(id)}`),
+        json('PATCH', { rate_limit_per_minute }),
+      ),
     revokeKey: (id: string) => request<void>(admin(`/keys/${encodeURIComponent(id)}`), json('DELETE')),
     applicationAccounts: async (id: string) => (await request<{ account_ids: string[] }>(admin(`/applications/${encodeURIComponent(id)}/accounts`))).account_ids,
     allowAccounts: (id: string, ids: string[]) => request<{ account_ids: string[] }>(admin(`/applications/${encodeURIComponent(id)}/accounts`), json('PUT', ids)),

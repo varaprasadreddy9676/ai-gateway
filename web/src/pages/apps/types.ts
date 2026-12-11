@@ -3,6 +3,7 @@ import type { Account, Application, Usage } from '../../api'
 export interface AdminAppKeyRecord {
   id: string
   prefix: string
+  rate_limit_per_minute?: number
   created_at?: string | null
   last_used_at?: string | null
   revoked_at?: string | null

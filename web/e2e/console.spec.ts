@@ -52,6 +52,7 @@ interface MockState {
     {
       id: string
       prefix: string
+      rate_limit_per_minute?: number
       created_at: string
       last_used_at?: string | null
       revoked_at?: string | null
@@ -174,6 +175,30 @@ const DEFAULT_TASK_DETAILS = {
     },
     {
       id: 2,
+      type: 'reasoning',
+      attempt: 1,
+      timestamp: '2026-12-10T09:00:02Z',
+      offset_ms: 2000,
+      data: { text: 'Inspecting working tree before summarizing' },
+    },
+    {
+      id: 3,
+      type: 'tool_call',
+      attempt: 1,
+      timestamp: '2026-12-10T09:00:02.500Z',
+      offset_ms: 2500,
+      data: { id: 'call_1', name: 'Bash', input: { command: 'ls -la' } },
+    },
+    {
+      id: 4,
+      type: 'tool_result',
+      attempt: 1,
+      timestamp: '2026-12-10T09:00:03Z',
+      offset_ms: 3000,
+      data: { id: 'call_1', name: 'Bash', output: 'README.md\n(truncated)', exit_code: 0, is_error: false },
+    },
+    {
+      id: 5,
       type: 'result',
       attempt: 1,
       timestamp: '2026-12-10T09:00:04Z',
@@ -524,9 +549,17 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
         const list = state.keysByApp.get(appId) ?? []
         if (method === 'POST') {
           keyCounter += 1
+          let body: { rate_limit_per_minute?: number } = {}
+          try {
+            body = (req.postDataJSON() as { rate_limit_per_minute?: number }) ?? {}
+          } catch {
+            body = {}
+          }
+          const rateLimit = Number(body.rate_limit_per_minute ?? 0)
           const key = {
             id: `key-${keyCounter}`,
             prefix: 'gwk_demo',
+            rate_limit_per_minute: rateLimit,
             created_at: '2026-12-10T09:00:00Z',
             last_used_at: null,
             revoked_at: null,
@@ -535,7 +568,12 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
           state.keysByApp.set(appId, list)
           await route.fulfill({
             status: 201,
-            json: { id: key.id, prefix: key.prefix, key: 'gwk_demo_once' },
+            json: {
+              id: key.id,
+              prefix: key.prefix,
+              key: 'gwk_demo_once',
+              rate_limit_per_minute: rateLimit,
+            },
           })
           return
         }
@@ -600,9 +638,20 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
       }
     }
 
-    const keyDeleteMatch = pathname.match(/^\/admin\/v1\/keys\/([^/]+)$/)
-    if (keyDeleteMatch && method === 'DELETE') {
-      const keyId = decodeURIComponent(keyDeleteMatch[1])
+    const keyMatch = pathname.match(/^\/admin\/v1\/keys\/([^/]+)$/)
+    if (keyMatch && method === 'PATCH') {
+      const keyId = decodeURIComponent(keyMatch[1])
+      const body = req.postDataJSON() as { rate_limit_per_minute?: number }
+      const rateLimit = Number(body.rate_limit_per_minute ?? 0)
+      for (const list of state.keysByApp.values()) {
+        const target = list.find((k) => k.id === keyId)
+        if (target) target.rate_limit_per_minute = rateLimit
+      }
+      await route.fulfill({ json: { id: keyId, rate_limit_per_minute: rateLimit } })
+      return
+    }
+    if (keyMatch && method === 'DELETE') {
+      const keyId = decodeURIComponent(keyMatch[1])
       state.revokedKeys.push(keyId)
       for (const list of state.keysByApp.values()) {
         const target = list.find((k) => k.id === keyId)
@@ -949,6 +998,40 @@ test('2b. Accounts: cancel at sign-in step cancels login and deletes pending acc
   await expect(page.getByRole('link', { name: /Abandoned Codex/ })).toHaveCount(0)
 })
 
+test('2c. Accounts: connects Custom CLI account with No authentication and custom profile target', async ({
+  page,
+}) => {
+  const state = await mockApi(page)
+  await page.goto('/console/accounts')
+  await page.getByRole('button', { name: 'Connect account' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: /API key providers/ }).click()
+  await dialog.getByRole('button', { name: /Custom CLI/ }).click()
+
+  await dialog.getByLabel(/Account name/).fill('My Local CLI')
+  await dialog.getByRole('radio', { name: 'No authentication' }).click()
+  await expect(dialog.getByLabel(/Configuration \(JSON\)/)).toBeVisible()
+  await dialog.getByRole('button', { name: 'Continue' }).click()
+
+  await expect(dialog.getByRole('heading', { name: 'Account connected' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByRole('link', { name: /My Local CLI/ })).toBeVisible()
+  expect(
+    state.accounts.some((a) => a.name === 'My Local CLI' && a.engine === 'custom' && a.auth_method === 'none'),
+  ).toBe(true)
+
+  // Verify custom engine in Profile target allows free-form model label
+  await page.goto('/console/profiles')
+  await page.getByRole('button', { name: 'New profile' }).click()
+  const sheet = page.getByRole('dialog', { name: 'New profile' })
+  await sheet.getByLabel(/Profile name/).fill('custom-agent')
+  await sheet.getByRole('combobox', { name: 'Target 1 engine' }).click()
+  await page.getByRole('option', { name: 'Custom CLI' }).click()
+  await sheet.getByLabel(/Model/).fill('my-agent-v1')
+  await sheet.getByRole('button', { name: 'Save profile' }).click()
+  await expect(page.getByRole('heading', { level: 2, name: 'custom-agent' })).toBeVisible()
+})
+
 test('3. Account detail: models list, refresh models, and remove via confirm dialog', async ({
   page,
 }) => {
@@ -986,18 +1069,28 @@ test('4. Apps: create app, single-reveal key, reload masks prefix, revoke, and a
   await expect(page).toHaveURL(/\/console\/apps\/app-new-1$/)
   await expect(page.getByRole('heading', { level: 1, name: 'Support bot' })).toBeVisible()
 
-  // Keys tab: create key shows full key once
+  // Keys tab: create key with rate limit shows full key once + limit badge, then edit limit
   await page.getByRole('tab', { name: /Keys/ }).click()
+  await page.getByLabel('Requests per minute').fill('60')
   await page.getByRole('button', { name: 'Create key' }).first().click()
   const keyDialog = page.getByRole('dialog', { name: 'Copy your new API key' })
   await expect(keyDialog.getByText('gwk_demo_once')).toBeVisible()
+  await expect(keyDialog.getByText('60/min')).toBeVisible()
   await keyDialog.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByText('60/min')).toBeVisible()
+
+  await page.getByRole('button', { name: /Edit rate limit for/ }).click()
+  const editLimitDialog = page.getByRole('dialog', { name: /Edit limit for/ })
+  await editLimitDialog.getByLabel('Requests per minute').fill('120')
+  await editLimitDialog.getByRole('button', { name: 'Save limit' }).click()
+  await expect(page.getByText('120/min')).toBeVisible()
 
   // After reload, only masked prefix is visible
   await page.reload()
   await page.getByRole('tab', { name: /Keys/ }).click()
   await expect(page.getByText('gwk_demo_once')).toHaveCount(0)
   await expect(page.getByText('gwk_demo••••')).toBeVisible()
+  await expect(page.getByText('120/min')).toBeVisible()
 
   // Revoke via confirm dialog
   await page.getByRole('button', { name: 'Revoke' }).click()
@@ -1178,6 +1271,12 @@ test('7. Activity: filter chips update query params and row opens task trace wit
   await expect(page.getByText('high effort')).toBeVisible()
   await expect(page.getByText('Fast', { exact: true })).toBeVisible()
   await expect(page.getByText('+1.0 s')).toBeVisible()
+  await expect(page.getByText('Tool call · Bash')).toBeVisible()
+  await expect(page.getByText('ls -la', { exact: true })).toBeVisible()
+  await expect(page.getByText('Tool result · Bash')).toBeVisible()
+  await expect(page.getByText('exit 0')).toBeVisible()
+  await expect(page.getByText(/README\.md/).first()).toBeVisible()
+  await expect(page.getByText('Reasoning').first()).toBeVisible()
 
   await expect(page.getByRole('heading', { name: 'Response' })).toBeVisible()
   await expect(page.getByText('The final answer is 42.')).toBeVisible()

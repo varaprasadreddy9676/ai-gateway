@@ -3,13 +3,16 @@ import {
   Activity,
   AlertTriangle,
   Ban,
+  Brain,
   CheckCircle2,
   Coins,
   ExternalLink,
   MessageSquare,
   Play,
   RotateCcw,
+  Terminal,
   Timer,
+  Wrench,
   XCircle,
 } from 'lucide-react'
 import type { Account } from '../../api'
@@ -26,6 +29,7 @@ import {
 } from '../../components'
 import { engineLabel } from '../../lib/engines'
 import { compactNumber, duration } from '../../lib/format'
+import { summarizeToolCallInput } from '../activity/toolEvents'
 
 export interface PlaygroundEvent {
   id: string
@@ -68,6 +72,12 @@ function EventIcon({ type }: { type: string }) {
     case 'delta':
     case 'message':
       return <MessageSquare size={13} className="g-play-timeline-icon" aria-hidden="true" />
+    case 'tool_call':
+      return <Wrench size={13} className="g-play-timeline-icon" aria-hidden="true" />
+    case 'tool_result':
+      return <Terminal size={13} className="g-play-timeline-icon" aria-hidden="true" />
+    case 'reasoning':
+      return <Brain size={13} className="g-play-timeline-icon" aria-hidden="true" />
     case 'usage':
       return <Coins size={13} className="g-play-timeline-icon" aria-hidden="true" />
     case 'requeued':
@@ -152,6 +162,15 @@ function buildDisplayTimeline(
       ]
         .filter(Boolean)
         .join(' · ')
+    } else if (ev.type === 'tool_call' && d) {
+      const name = typeof d.name === 'string' && d.name ? d.name : 'tool'
+      const summary = summarizeToolCallInput(d.input)
+      line = summary ? `Tool call · ${name} (${summary})` : `Tool call · ${name}`
+    } else if (ev.type === 'tool_result' && d) {
+      const name = typeof d.name === 'string' && d.name ? d.name : 'tool'
+      line = d.is_error === true ? `Tool error · ${name}` : `Tool result · ${name}`
+    } else if (ev.type === 'reasoning') {
+      line = 'Reasoning step'
     } else if (ev.type === 'usage' && d) {
       const inTok = d.input_tokens ?? d.prompt_tokens
       const outTok = d.output_tokens ?? d.completion_tokens

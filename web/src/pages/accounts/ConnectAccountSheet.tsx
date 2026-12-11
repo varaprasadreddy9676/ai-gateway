@@ -26,7 +26,12 @@ import {
   TextInput,
   ThinkingOrb,
 } from '../../components'
-import { engineLabel } from '../../lib/engines'
+import {
+  CUSTOM_ENGINE_DOC_URL,
+  CUSTOM_ENGINE_FIELDS_HINT,
+  customEngineTemplate,
+  engineLabel,
+} from '../../lib/engines'
 import { authMethodLabel, useApi } from '../system/shared'
 
 export interface ConnectAccountSheetProps {
@@ -37,7 +42,7 @@ export interface ConnectAccountSheetProps {
 
 type ProviderDef = {
   engine: string
-  defaultAuth: 'subscription' | 'api_key'
+  defaultAuth: 'subscription' | 'api_key' | 'none'
   signInNote: string
   badge?: string
 }
@@ -89,6 +94,12 @@ const API_KEY_PROVIDERS: ProviderDef[] = [
     defaultAuth: 'api_key',
     signInNote: 'Connect any OpenAI-compatible API endpoint with a key.',
   },
+  {
+    engine: 'custom',
+    defaultAuth: 'api_key',
+    signInNote: 'Run an operator-supplied CLI inside the task container (auth none or api_key).',
+    badge: 'Custom CLI',
+  },
 ]
 
 const TERMINAL_LOGIN_STATUSES = new Set([
@@ -125,11 +136,12 @@ export function ConnectAccountSheet({
   const [apiProvidersOpen, setApiProvidersOpen] = useState(false)
 
   const [engine, setEngine] = useState('codex')
-  const [authMethod, setAuthMethod] = useState<'subscription' | 'api_key'>('subscription')
+  const [authMethod, setAuthMethod] = useState<'subscription' | 'api_key' | 'none'>('subscription')
   const [name, setName] = useState('')
   const [group, setGroup] = useState('')
   const [concurrency, setConcurrency] = useState('1')
   const [baseUrl, setBaseUrl] = useState('')
+  const [customConfigText, setCustomConfigText] = useState(() => customEngineTemplate('api_key'))
   const [apiKey, setApiKey] = useState('')
 
   const [createdAccount, setCreatedAccount] = useState<Account | null>(null)
@@ -161,6 +173,7 @@ export function ConnectAccountSheet({
     setGroup('')
     setConcurrency('1')
     setBaseUrl('')
+    setCustomConfigText(customEngineTemplate('api_key'))
     setApiKey('')
     setCreatedAccount(null)
     setSession(null)
@@ -257,8 +270,27 @@ export function ConnectAccountSheet({
   function selectProvider(provider: ProviderDef) {
     setEngine(provider.engine)
     setAuthMethod(provider.defaultAuth)
+    if (provider.engine === 'custom') {
+      setCustomConfigText(customEngineTemplate(provider.defaultAuth))
+    }
     setError(null)
     setStep(2)
+  }
+
+  function parseCustomConfigOrError(): Record<string, unknown> | null {
+    try {
+      const parsed = JSON.parse(customConfigText.trim() || '{}') as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        setError('Custom CLI configuration must be a JSON object.')
+        return null
+      }
+      return parsed as Record<string, unknown>
+    } catch (err) {
+      setError(
+        `Invalid custom CLI config JSON: ${err instanceof Error ? err.message : String(err)}`,
+      )
+      return null
+    }
   }
 
   async function startSubscriptionLogin() {
@@ -269,8 +301,42 @@ export function ConnectAccountSheet({
     }
     setError(null)
 
+    let customConfig: Record<string, unknown> = {}
+    if (engine === 'custom') {
+      const parsed = parseCustomConfigOrError()
+      if (!parsed) return
+      customConfig = parsed
+    }
+
     if (authMethod === 'api_key') {
       setStep(3)
+      return
+    }
+
+    if (authMethod === 'none') {
+      setBusy(true)
+      try {
+        const account =
+          createdAccount ??
+          (await api.createAccount({
+            name: trimmedName,
+            engine,
+            auth_method: 'none',
+            enabled: true,
+            max_concurrency: Math.max(1, Math.min(100, Number(concurrency) || 1)),
+            group_name: group.trim() || undefined,
+            config: customConfig,
+          }))
+        setCreatedAccount(account)
+        await queryClient.invalidateQueries({ queryKey: ['accounts'] })
+        setDone(true)
+        toast.success('Account connected')
+        onConnected?.(account)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not create account.')
+      } finally {
+        setBusy(false)
+      }
       return
     }
 
@@ -364,8 +430,17 @@ export function ConnectAccountSheet({
     setError(null)
     try {
       const effectiveMethod = !trimmedKey && isOllama ? 'none' : 'api_key'
-      const config: Record<string, unknown> = {}
-      if (baseUrl.trim()) config.base_url = baseUrl.trim()
+      let config: Record<string, unknown> = {}
+      if (engine === 'custom') {
+        const parsed = parseCustomConfigOrError()
+        if (!parsed) {
+          setBusy(false)
+          return
+        }
+        config = parsed
+      } else if (baseUrl.trim()) {
+        config.base_url = baseUrl.trim()
+      }
 
       const account =
         createdAccount ??
@@ -697,6 +772,7 @@ export function ConnectAccountSheet({
                     <div className="g-provider-tile-body">
                       <span className="g-provider-tile-title">
                         <span>{engineLabel(provider.engine)}</span>
+                        {provider.badge && <Badge size="sm">{provider.badge}</Badge>}
                       </span>
                       <span className="g-provider-tile-desc">{provider.signInNote}</span>
                     </div>
@@ -752,7 +828,7 @@ export function ConnectAccountSheet({
               <span className="g-field-label">Sign-in method</span>
               <SegmentedControl<'subscription' | 'api_key'>
                 ariaLabel="Sign-in method"
-                value={authMethod}
+                value={authMethod === 'subscription' ? 'subscription' : 'api_key'}
                 onChange={setAuthMethod}
                 options={[
                   { value: 'subscription', label: 'Official sign-in' },
@@ -760,6 +836,62 @@ export function ConnectAccountSheet({
                 ]}
               />
             </div>
+          )}
+
+          {engine === 'custom' && (
+            <>
+              <div className="g-field">
+                <span className="g-field-label">Authentication method</span>
+                <SegmentedControl<'none' | 'api_key'>
+                  ariaLabel="Authentication method"
+                  value={authMethod === 'none' ? 'none' : 'api_key'}
+                  onChange={(next) => {
+                    setAuthMethod(next)
+                    setCustomConfigText(customEngineTemplate(next))
+                  }}
+                  options={[
+                    { value: 'api_key', label: 'API key' },
+                    { value: 'none', label: 'No authentication' },
+                  ]}
+                />
+              </div>
+
+              <Field
+                label="Configuration (JSON)"
+                htmlFor="connect-account-custom-config"
+                hint={
+                  <>
+                    {CUSTOM_ENGINE_FIELDS_HINT}{' '}
+                    <a
+                      href={CUSTOM_ENGINE_DOC_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="g-inline-link"
+                    >
+                      CUSTOM-ENGINES.md
+                    </a>
+                    {' · '}
+                    <button
+                      type="button"
+                      className="g-inline-link"
+                      style={{ border: 0, background: 'transparent', padding: 0, cursor: 'pointer' }}
+                      onClick={() => setCustomConfigText(customEngineTemplate(authMethod))}
+                    >
+                      Load template
+                    </button>
+                  </>
+                }
+              >
+                <textarea
+                  id="connect-account-custom-config"
+                  className="g-textarea is-mono"
+                  rows={10}
+                  spellCheck={false}
+                  value={customConfigText}
+                  onChange={(e) => setCustomConfigText(e.target.value)}
+                />
+              </Field>
+            </>
           )}
 
           {(engine === 'ollama' || engine === 'openai_compatible') && (

@@ -29,6 +29,7 @@ export const SUPPORTED_ENGINES = [
   'codex',
   'claude_code',
   'agy',
+  'custom',
   'openai',
   'anthropic',
   'gemini',
@@ -80,16 +81,19 @@ export function TargetEditorCard({
   const queryClient = useQueryClient()
   const [refreshing, setRefreshing] = useState(false)
 
+  const isCustomEngine = target.engine === 'custom'
+
   const modelsQuery = useQuery({
     queryKey: ['models', target.engine],
     queryFn: ({ signal }) => api.models(target.engine, signal),
+    enabled: !isCustomEngine,
     retry: false,
   })
 
-  const choices = modelsQuery.data ?? []
+  const choices = isCustomEngine ? [] : (modelsQuery.data ?? [])
   const selectedModel = choices.find((m) => m.model === target.model)
   const isClaudeCode = target.engine === 'claude_code'
-  const customMode = Boolean(target.allow_custom_model && isClaudeCode)
+  const customMode = isCustomEngine || Boolean(target.allow_custom_model && isClaudeCode)
 
   const engineAccounts = accounts.filter((a) => a.engine === target.engine)
   const pinnedFallbackAccount =
@@ -288,9 +292,13 @@ export function TargetEditorCard({
             label="Model"
             htmlFor={`target-model-${target._key}`}
             required
-            hint={selectedModel?.description || undefined}
+            hint={
+              isCustomEngine
+                ? 'Free-form model label passed as {model} when the custom CLI command uses that placeholder.'
+                : selectedModel?.description || undefined
+            }
           >
-            {modelsQuery.isLoading ? (
+            {!isCustomEngine && modelsQuery.isLoading ? (
               <Skeleton height={38} />
             ) : choices.length > 0 && !customMode ? (
               <Select
@@ -307,9 +315,11 @@ export function TargetEditorCard({
                 value={target.model}
                 onChange={(e) => onChange({ model: e.target.value })}
                 placeholder={
-                  isClaudeCode
-                    ? 'e.g. sonnet, opus, or full model slug'
-                    : 'Enter model slug'
+                  isCustomEngine
+                    ? 'e.g. my-agent or model label'
+                    : isClaudeCode
+                      ? 'e.g. sonnet, opus, or full model slug'
+                      : 'Enter model slug'
                 }
                 autoComplete="off"
                 invalid={!target.model.trim() || Boolean(apiError)}
@@ -321,7 +331,7 @@ export function TargetEditorCard({
         {isClaudeCode && (
           <div className="g-target-span-2">
             <Switch
-              checked={customMode}
+              checked={Boolean(target.allow_custom_model)}
               onCheckedChange={(checked) => onChange({ allow_custom_model: checked })}
               label="Custom model name"
               description="Enter a full Claude Code model name outside the discovered catalog."
@@ -330,7 +340,7 @@ export function TargetEditorCard({
           </div>
         )}
 
-        {!modelsQuery.isLoading && choices.length === 0 && !customMode && (
+        {!isCustomEngine && !modelsQuery.isLoading && choices.length === 0 && !customMode && (
           <div className="g-target-span-2 g-notice-inline is-warn">
             <span className="g-notice-lead">
               <AlertTriangle size={14} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />

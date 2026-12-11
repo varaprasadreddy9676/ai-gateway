@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Ban,
+  Brain,
   CircleCheck,
   CircleHelp,
   CircleX,
@@ -18,7 +19,9 @@ import {
   MessageSquare,
   Play,
   RotateCcw,
+  Terminal,
   Timer,
+  Wrench,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { createApi } from '../api'
@@ -57,6 +60,7 @@ import {
   normalizeAdminTask,
   openOrDownloadTaskFile,
 } from './activity/format'
+import { formatToolOutput, summarizeToolCallInput } from './activity/toolEvents'
 import './activity.css'
 
 const MarkdownAnswer = lazy(() => import('./activity/MarkdownAnswer'))
@@ -73,6 +77,9 @@ function TimelineEventIcon({ type }: { type: string }) {
   if (type === 'attempt_started') return <Play size={12} aria-hidden="true" />
   if (type === 'delta' || type === 'message')
     return <MessageSquare size={12} aria-hidden="true" />
+  if (type === 'tool_call') return <Wrench size={12} aria-hidden="true" />
+  if (type === 'tool_result') return <Terminal size={12} aria-hidden="true" />
+  if (type === 'reasoning') return <Brain size={12} aria-hidden="true" />
   if (type === 'usage') return <Coins size={12} aria-hidden="true" />
   if (type === 'requeued') return <RotateCcw size={12} aria-hidden="true" />
   if (type === 'result' || type === 'succeeded')
@@ -85,11 +92,15 @@ function TimelineEventIcon({ type }: { type: string }) {
   return <CircleHelp size={12} aria-hidden="true" />
 }
 
-function timelineTone(type: string): 'info' | 'success' | 'danger' | 'warn' | 'neutral' {
+function timelineTone(
+  type: string,
+  data?: Record<string, unknown>,
+): 'info' | 'success' | 'danger' | 'warn' | 'neutral' {
   if (type === 'attempt_started') return 'info'
   if (type === 'result' || type === 'succeeded') return 'success'
   if (type === 'attempt_failed' || type === 'failed' || type === 'timed_out')
     return 'danger'
+  if (type === 'tool_result' && data?.is_error === true) return 'danger'
   if (type === 'requeued') return 'warn'
   return 'neutral'
 }
@@ -145,21 +156,41 @@ function buildTaskSpans(
     const tokIn = typeof data.input_tokens === 'number' ? data.input_tokens : 0
     const tokOut = typeof data.output_tokens === 'number' ? data.output_tokens : 0
     const spanTokens = tokIn + tokOut > 0 ? tokIn + tokOut : undefined
+    const toolName = typeof data.name === 'string' && data.name ? data.name : ''
     const child: TraceSpan = {
       id: `ev-${type}-${idx}`,
       name:
         type === 'delta'
           ? 'Stream response'
-          : type === 'usage'
-            ? 'Token accounting'
-            : type === 'result'
-              ? 'Complete task'
-              : humanizeToken(type),
-      kind: type === 'delta' || type === 'message' || type === 'result' ? 'llm' : 'tool',
+          : type === 'tool_call'
+            ? toolName || 'Tool call'
+            : type === 'tool_result'
+              ? toolName
+                ? `${toolName} result`
+                : 'Tool result'
+              : type === 'reasoning'
+                ? 'Reasoning'
+                : type === 'usage'
+                  ? 'Token accounting'
+                  : type === 'result'
+                    ? 'Complete task'
+                    : humanizeToken(type),
+      kind:
+        type === 'delta' || type === 'message' || type === 'result' || type === 'reasoning'
+          ? 'llm'
+          : 'tool',
       start,
       duration: segDur,
       tokens: spanTokens,
-      output: extractErrorMessage(data.error) || (typeof data.text === 'string' ? data.text.slice(0, 120) : undefined),
+      output:
+        extractErrorMessage(data.error) ||
+        (type === 'tool_call'
+          ? summarizeToolCallInput(data.input) || undefined
+          : type === 'tool_result'
+            ? formatToolOutput(data.output).slice(0, 120) || undefined
+            : typeof data.text === 'string'
+              ? data.text.slice(0, 120)
+              : undefined),
     }
 
     if (currentAttempt?.children) {
@@ -744,8 +775,21 @@ export function TaskDetailPage() {
                 {timeline.map((event, idx) => {
                   const type = typeof event.type === 'string' ? event.type : 'event'
                   const data = asRecord(event.data)
-                  const tone = timelineTone(type)
+                  const tone = timelineTone(type, data)
                   const isDanger = tone === 'danger'
+                  const isToolError = type === 'tool_result' && data.is_error === true
+                  const toolName =
+                    typeof data.name === 'string' && data.name ? data.name : ''
+                  const toolSummary =
+                    type === 'tool_call' ? summarizeToolCallInput(data.input) : ''
+                  const toolExitCode =
+                    typeof data.exit_code === 'number' ? data.exit_code : null
+                  const toolOutputText =
+                    type === 'tool_result' ? formatToolOutput(data.output) : ''
+                  const reasoningText =
+                    type === 'reasoning' && typeof data.text === 'string'
+                      ? data.text
+                      : ''
 
                   const offsetMs =
                     typeof event.offset_ms === 'number' ? event.offset_ms : null
@@ -847,6 +891,34 @@ export function TaskDetailPage() {
                     summaryNode = 'Task completed'
                   } else if (type === 'requeued') {
                     summaryNode = 'Task requeued'
+                  } else if (type === 'tool_call') {
+                    summaryNode = (
+                      <>
+                        <span>Tool call · {toolName || 'tool'}</span>
+                        {toolSummary && (
+                          <code className="g-mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-2)' }}>
+                            {toolSummary}
+                          </code>
+                        )}
+                      </>
+                    )
+                  } else if (type === 'tool_result') {
+                    summaryNode = (
+                      <>
+                        <span>
+                          {isToolError
+                            ? `Tool error${toolName ? ` · ${toolName}` : ''}`
+                            : `Tool result${toolName ? ` · ${toolName}` : ''}`}
+                        </span>
+                        {toolExitCode !== null && (
+                          <Badge size="sm" variant={isToolError ? 'danger' : 'neutral'}>
+                            exit {toolExitCode}
+                          </Badge>
+                        )}
+                      </>
+                    )
+                  } else if (type === 'reasoning') {
+                    summaryNode = <span style={{ color: 'var(--text-3)' }}>Reasoning</span>
                   } else if (type === 'message') {
                     summaryNode = streamedText ? 'Message emitted' : 'Message'
                   }
@@ -883,7 +955,7 @@ export function TaskDetailPage() {
                           </div>
                         </div>
 
-                        {isDanger && (
+                        {isDanger && type !== 'tool_result' && (
                           <div className="g-trace-timeline-failure-box">
                             <span>{failureCause}</span>
                             {retryingOn && (
@@ -892,6 +964,38 @@ export function TaskDetailPage() {
                               </span>
                             )}
                           </div>
+                        )}
+
+                        {type === 'tool_call' && data.input !== undefined && data.input !== null && (
+                          <details className="g-trace-details">
+                            <summary>Tool input</summary>
+                            <div className="g-trace-details-body">
+                              <CodeBlock
+                                label="Tool input JSON"
+                                code={JSON.stringify(data.input, null, 2)}
+                              />
+                            </div>
+                          </details>
+                        )}
+
+                        {type === 'tool_result' && toolOutputText && (
+                          <pre
+                            className={`g-trace-block g-mono${isToolError ? ' g-trace-timeline-failure-box' : ''}`}
+                            style={{ margin: 0 }}
+                          >
+                            {toolOutputText}
+                          </pre>
+                        )}
+
+                        {type === 'reasoning' && reasoningText && (
+                          <details className="g-trace-details">
+                            <summary>Reasoning</summary>
+                            <div className="g-trace-details-body">
+                              <pre className="g-trace-block g-mono" style={{ color: 'var(--text-2)', margin: 0 }}>
+                                {reasoningText}
+                              </pre>
+                            </div>
+                          </details>
                         )}
 
                         {(type === 'delta' || type === 'message') && streamedText && (

@@ -88,31 +88,6 @@
   color: var(--text);
 }
 
-.g-textarea {
-  width: 100%;
-  min-height: 92px;
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-field);
-  background: var(--surface-1);
-  color: var(--text);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-  resize: vertical;
-  transition: border-color var(--dur-fast) var(--ease-out);
-}
-
-.g-textarea:focus {
-  outline: none;
-  border-color: var(--border-strong);
-  box-shadow: none;
-}
-
-.g-textarea.is-mono {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
 /* ==========================================================================
    Apps List (/apps)
    ========================================================================== */
