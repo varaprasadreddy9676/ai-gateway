@@ -70,6 +70,7 @@ Tasks run instructions against a named routing profile, either asynchronously or
 | `GET` | `/v1/tasks/{id}` | Fetch task status, result, or error | `200 OK` |
 | `GET` | `/v1/tasks/{id}/artifacts` | List files saved from the task's `/out` directory | `200 OK` |
 | `GET` | `/v1/tasks/{id}/events` | Stream Server-Sent Events (`Last-Event-ID` supported) | `200 OK` |
+| `POST` | `/v1/tasks/{id}/input` | Send `{"text":"..."}` to a running interactive custom task | `202 Accepted` |
 | `DELETE` | `/v1/tasks/{id}` | Cancel a `queued` or `running` task | `200 OK` |
 
 ### Request body (`POST /v1/tasks`)
@@ -89,10 +90,11 @@ Tasks run instructions against a named routing profile, either asynchronously or
 - **Workspace copy mode:** `workspace_copy` resolves the source under the read-only root (falling back to `GW_WORKSPACE_RW_ROOT`), copies it into a task-owned directory, mounts the copy writable, and after the run writes `changes.diff` (unified diff for text files) and `changes.txt` (status and path) to `/out`. `.git` is excluded from the diff. The host directory is never writable.
 - **Admission:** an application's `max_inflight` caps queued plus running tasks. At the cap, submission returns `429 rate_limited` with `Retry-After`; idempotent replays still return their existing task.
 - **Idempotency:** Passing `Idempotency-Key` scopes deduplication to `(application_id, idempotency_key)`. Reusing the same key with an identical body returns the existing task (`200 OK`, or `202 Accepted` if `?wait=` expires while still active). Reusing the key with a different body returns `409 idempotency_conflict`.
-- **Events (`GET /v1/tasks/{id}/events`):** Streams `queued`, `attempt_started`, `delta`, `message`, `reasoning`, `tool_call`, `tool_result`, `usage`, `attempt_failed`, `requeued`, `result`, `failed`, `timed_out`, and `cancelled` events until the client disconnects.
+- **Events (`GET /v1/tasks/{id}/events`):** Streams `queued`, `attempt_started`, `delta`, `message`, `reasoning`, `tool_call`, `tool_result`, `question`, `input`, `usage`, `attempt_failed`, `requeued`, `result`, `failed`, `timed_out`, and `cancelled` events until the client disconnects.
   - `tool_call` data is `{"id","name","input"}`; `input` depends on the engine (Codex `command_execution`/`mcp_tool_call`/`web_search`/`file_change`, Claude Code tool name and arguments).
   - `tool_result` data is `{"id","name","input","output","exit_code"?,"is_error"?}` for Codex, or `{"id","output","is_error"?}` for Claude Code.
-  - `reasoning` data is `{"text"}`. Tool input/output and reasoning text are capped at 4 KiB (with a `(truncated)` suffix) and credential-redacted before storage. `attempt_failed` carries `error` and a classified `kind`: `auth`, `rate_limited`, `timeout`, `invalid_request`, `engine`, or `unknown`. Only `auth` and `rate_limited` cool the account down and try the next candidate.
+  - `reasoning` data is `{"text"}`.
+  - `question` data is `{"text"}`; answer it with `POST /v1/tasks/{id}/input` when the profile uses an interactive custom CLI. `input` records the accepted text. Tool input/output and reasoning text are capped at 4 KiB (with a `(truncated)` suffix) and credential-redacted before storage. `attempt_failed` carries `error` and a classified `kind`: `auth`, `rate_limited`, `timeout`, `invalid_request`, `engine`, or `unknown`. Only `auth` and `rate_limited` cool the account down and try the next candidate.
 - `result.files` lists `{ "name", "size" }` items written under `/out`; `GET /v1/tasks/{id}/artifacts` returns stored artifact metadata, and each artifact can be downloaded through `GET /v1/files/{id}/content`.
 
 ```sh

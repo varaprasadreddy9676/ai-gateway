@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/tasks/{id}", s.getTask)
 		r.Get("/tasks/{id}/artifacts", s.TaskArtifacts)
 		r.Get("/tasks/{id}/events", s.events)
+		r.Post("/tasks/{id}/input", s.taskInput)
 		r.Delete("/tasks/{id}", s.cancelTask)
 		r.Post("/chat/completions", s.chatCompletions)
 		r.Post("/embeddings", s.embeddings)

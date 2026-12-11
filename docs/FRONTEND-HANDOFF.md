@@ -230,6 +230,21 @@ profile target editors and `engineLabel` with this response:
 - Show `display_name` in selects and keep `name` as the stored value. Unknown engines returned by
   an older/newer backend should still be selectable if already stored on an account.
 
+## Eighth handoff: interactive tasks and custom event maps
+
+1. **TaskDetailPage**: when a `question` event arrives on a running task, show an input box and send
+   `POST /v1/tasks/{id}/input` with `{"text": ...}`; render the `input` event as the answer.
+   Disable the box when the task is no longer running; show the 409 messages (`not_interactive`,
+   `task_not_running`).
+2. **Timeline**: custom CLIs can emit the same `reasoning`, `tool_call`, `tool_result` events as
+   built-ins through the account's `events` map; the existing renderers apply unchanged.
+3. **Account editor**: expose `interactive`, `events`, `version_command`/`version_regex`,
+   `login_command`/`logout_command`/`health_command` in the custom config form/help text.
+4. **Account detail**: show the persisted `engine_version` for custom accounts (it comes from the
+   version command on Test connection).
+5. Task files are already available to custom CLIs at `/inputs`/`/workspace`; no UI change is
+   needed beyond the existing file upload.
+
 ## Notes
 
 - The console already has sessions, runtime configuration, budgets/alerts, webhooks, workspace

@@ -17,6 +17,9 @@ type Spec struct {
 	Instructions string
 	Policy       Policy
 	Custom       CustomConfig
+	InputFiles   []string
+	InputDir     string
+	WorkspaceDir string
 }
 
 // Policy is an optional execution policy for CLI agents. Sandbox applies to Codex; AllowedTools

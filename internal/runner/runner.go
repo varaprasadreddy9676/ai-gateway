@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -55,6 +56,8 @@ type Request struct {
 	Network                    string
 	FakeCLIAuthFailureDisabled bool
 	ResumeSessionID            string
+	Interactive                bool
+	Input                      <-chan string
 	SaveArtifacts              func(string, int, int64) error
 }
 type Artifact struct {
@@ -198,7 +201,28 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	if err != nil {
 		return result, err
 	}
-	spec := engines.Spec{Model: req.Model, Effort: req.Effort, Speed: req.Speed, Instructions: req.Instructions, Policy: req.Policy, Custom: req.Custom}
+	spec := engines.Spec{Model: req.Model, Effort: req.Effort, Speed: req.Speed, Instructions: req.Instructions, Policy: req.Policy, Custom: req.Custom, InputDir: filesMountTarget, WorkspaceDir: "/workspace"}
+	for _, f := range req.Files {
+		spec.InputFiles = append(spec.InputFiles, path.Join(filesMountTarget, f.Name))
+	}
+	if req.Engine == "custom" && len(spec.InputFiles) > 0 {
+		if !strings.Contains(spec.Instructions, "{files}") {
+			var manifest strings.Builder
+			manifest.WriteString(strings.TrimRight(spec.Instructions, "\n"))
+			manifest.WriteString("\n\nInput files are available at:\n")
+			for _, p := range spec.InputFiles {
+				manifest.WriteString("- " + p + "\n")
+			}
+			spec.Instructions = manifest.String()
+		}
+	}
+	if req.Engine == "custom" {
+		spec.Instructions = strings.NewReplacer(
+			"{input_dir}", spec.InputDir,
+			"{workspace}", spec.WorkspaceDir,
+			"{files}", strings.Join(spec.InputFiles, " "),
+		).Replace(spec.Instructions)
+	}
 	if len(req.OutputSchema) > 0 {
 		schemaPath := filepath.Join(filesDir, ".gw-output-schema.json")
 		if err = os.WriteFile(schemaPath, req.OutputSchema, 0644); err != nil {
@@ -222,9 +246,9 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		args = adapter.Resume(spec, req.ResumeSessionID)
 	}
 	containerConfig := &containertypes.Config{Image: r.Image, Cmd: args, Env: env, WorkingDir: "/workspace", User: "1000:1000", Labels: map[string]string{"gw.task": req.TaskID, "gw.attempt": fmt.Sprint(req.Attempt), "gw.instance": r.Instance}}
-	if usesStdin(req) {
+	if usesStdin(req) || req.Interactive {
 		containerConfig.OpenStdin = true
-		containerConfig.StdinOnce = true
+		containerConfig.StdinOnce = !req.Interactive
 	}
 	// The workspace is read-only unless the task explicitly asked to write it (in place or in
 	// a copy). With no workspace, this mount is the temporary input directory and stays read-only.
@@ -258,7 +282,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		defer cancel()
 		_ = r.Docker.ContainerRemove(rmCtx, created.ID, containertypes.RemoveOptions{Force: true, RemoveVolumes: false})
 	}()
-	attach, err := r.Docker.ContainerAttach(runCtx, created.ID, containertypes.AttachOptions{Stream: true, Stdout: true, Stderr: true, Stdin: usesStdin(req)})
+	attach, err := r.Docker.ContainerAttach(runCtx, created.ID, containertypes.AttachOptions{Stream: true, Stdout: true, Stderr: true, Stdin: usesStdin(req) || req.Interactive})
 	if err != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			return result, ErrTimeout
@@ -273,9 +297,30 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		return result, fmt.Errorf("start runner container: %w", err)
 	}
 	if usesStdin(req) {
-		_, _ = io.WriteString(attach.Conn, req.Instructions)
+		instructions := req.Instructions
+		if req.Engine == "custom" {
+			instructions = spec.Instructions
+		}
+		_, _ = io.WriteString(attach.Conn, instructions)
 		_, _ = io.WriteString(attach.Conn, "\n")
-		_ = attach.CloseWrite()
+		if req.Interactive {
+			go func() {
+				for {
+					select {
+					case text, ok := <-req.Input:
+						if !ok {
+							_ = attach.CloseWrite()
+							return
+						}
+						_, _ = io.WriteString(attach.Conn, text+"\n")
+					case <-runCtx.Done():
+						return
+					}
+				}
+			}()
+		} else {
+			_ = attach.CloseWrite()
+		}
 	}
 	stdout := &eventStreamWriter{adapter: adapter, emit: emit, limit: req.MaxStdoutBytes}
 	stderr := &tailBuffer{limit: req.MaxStderrBytes}

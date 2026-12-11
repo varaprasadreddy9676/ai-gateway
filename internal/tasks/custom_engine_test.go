@@ -50,3 +50,20 @@ func TestCustomEngineRunsAndResumes(t *testing.T) {
 		t.Fatalf("resumed custom result = %s", text)
 	}
 }
+
+func TestCustomEngineReceivesFiles(t *testing.T) {
+	s := seed(t, 20)
+	customSeed(t, s)
+	startWorker(t)
+	code, out := submitWorkspaceTask(t, s, "READ_INPUT notes.txt", "", "", "", 0, map[string]any{
+		"files": []map[string]any{{"name": "notes.txt", "text": "custom-file-content"}},
+	})
+	if code != http.StatusAccepted {
+		t.Fatalf("submit status=%d body=%v", code, out)
+	}
+	id := taskID(t, out)
+	waitStatus(t, id, "succeeded", 15*time.Second)
+	if text := taskResultText(t, id); !strings.Contains(text, "FILE_CONTENT=custom-file-content") {
+		t.Fatalf("custom file input = %s", text)
+	}
+}

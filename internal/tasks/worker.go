@@ -377,7 +377,13 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			network = envOr("GW_AGENT_NETWORK", "gw-agents")
 		}
 		policy, _ := profiles.ParsePolicy(w.profilePolicy(ctx, profile))
-		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Custom: custom, APIKey: apiKey, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
+		interactive := engine == "custom" && custom.Interactive
+		var inputCh chan string
+		if interactive {
+			inputCh = make(chan string, 16)
+			go w.pumpTaskInputs(ctx, id, attempt, inputCh)
+		}
+		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Custom: custom, APIKey: apiKey, Interactive: interactive, Input: inputCh, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
 			fs, storeErr := w.fileStore()
 			if storeErr != nil {
 				return storeErr
@@ -546,6 +552,47 @@ func (w *Worker) event(ctx context.Context, id string, attempt int, typ string, 
 	}
 	_, err = w.db.Exec(ctx, `INSERT INTO task_events(task_id,type,data) SELECT $1,$3,$4 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND attempt=$2 AND status='running')`, id, attempt, typ, raw)
 	return err
+}
+
+// pumpTaskInputs forwards queued user input to a running interactive task and marks each row
+// delivered only after it is written to the process stdin channel.
+func (w *Worker) pumpTaskInputs(ctx context.Context, id string, attempt int, out chan<- string) {
+	defer close(out)
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			rows, err := w.db.Query(ctx, `SELECT i.id, i.text FROM task_inputs i JOIN tasks t ON t.id=i.task_id
+				WHERE i.task_id=$1 AND i.delivered_at IS NULL AND t.attempt=$2 AND t.status='running'
+				ORDER BY i.id LIMIT 10`, id, attempt)
+			if err != nil {
+				continue
+			}
+			type pending struct {
+				id   int64
+				text string
+			}
+			var items []pending
+			for rows.Next() {
+				var item pending
+				if rows.Scan(&item.id, &item.text) == nil {
+					items = append(items, item)
+				}
+			}
+			rows.Close()
+			for _, item := range items {
+				select {
+				case out <- item.text:
+					_, _ = w.db.Exec(ctx, `UPDATE task_inputs SET delivered_at=now() WHERE id=$1`, item.id)
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}
 }
 
 // profilePolicy returns the profile's stored agent policy, or an empty object.

@@ -104,7 +104,22 @@ var customConfigSchema = json.RawMessage(`{
     "rate_limit_exit_codes": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 255}},
     "login_command": {"type": "array", "items": {"type": "string"}},
     "logout_command": {"type": "array", "items": {"type": "string"}},
-    "health_command": {"type": "array", "items": {"type": "string"}}
+    "health_command": {"type": "array", "items": {"type": "string"}},
+    "version_command": {"type": "array", "items": {"type": "string"}},
+    "version_regex": {"type": "string"},
+    "interactive": {"type": "boolean", "default": false},
+    "events": {
+      "type": "object",
+      "properties": {
+        "message": {"type": "string"},
+        "delta": {"type": "string"},
+        "reasoning": {"type": "string"},
+        "question": {"type": "string"},
+        "tool_call": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "id": {"type": "string"}, "input": {"type": "string"}}},
+        "tool_result": {"type": "object", "required": ["output"], "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "output": {"type": "string"}, "is_error": {"type": "string"}}},
+        "usage": {"type": "object", "properties": {"input_tokens": {"type": "string"}, "output_tokens": {"type": "string"}}}
+      }
+    }
   }
 }`)
 

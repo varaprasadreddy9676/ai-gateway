@@ -36,6 +36,18 @@ Create an account with `engine: "custom"` and a `config` object:
   "login_command": ["my-agent", "login", "--state", "{state}"],
   "logout_command": ["my-agent", "logout"],
   "health_command": ["my-agent", "status"],
+  "version_command": ["my-agent", "--version"],
+  "version_regex": "([0-9]+\\.[0-9]+\\.[0-9]+)",
+  "interactive": false,
+  "events": {
+    "message": "result.text",
+    "delta": "delta",
+    "reasoning": "reasoning",
+    "question": "question",
+    "tool_call": {"name": "tool.name", "id": "tool.id", "input": "tool.input"},
+    "tool_result": {"id": "tool.id", "output": "tool.output", "is_error": "tool.error"},
+    "usage": {"input_tokens": "usage.input_tokens", "output_tokens": "usage.output_tokens"}
+  },
   "auth_exit_codes": [3],
   "rate_limit_exit_codes": [4]
 }
@@ -78,6 +90,10 @@ Point a profile target at the account with `"engine":"custom"` and any `"model"`
 | `login_command` | no | Interactive sign-in argv for `auth_method: subscription`; runs in the account volume with a TTY, agent network and `/state` home. Supports `{state}`. |
 | `logout_command` | no | Runs on sign-out for a custom subscription account. Without it, sign-out only marks the account unknown. |
 | `health_command` | no | Runs on account test and after successful sign-in; exit 0 means healthy. Without it, custom accounts are marked configured/up without a probe. |
+| `version_command` | no | Runs on account test and stores `<engine> --version` output (or the `version_regex` capture) as the account's engine version. |
+| `version_regex` | no | Regular expression for `version_command`; the first capture group (or the whole match) becomes the version. |
+| `interactive` | no | Keeps task stdin open so the CLI can ask questions mid-run; requires `input: "stdin"`. |
+| `events` | no | Maps JSON/JSONL fields to gateway events: `message`, `delta`, `reasoning`, `question`, `tool_call`, `tool_result`, `usage`. Paths are dotted. |
 | `auth_exit_codes`, `rate_limit_exit_codes` | no | Exit codes that should trigger account fallback/cooldown instead of a plain engine failure. |
 
 ## Placeholders
@@ -114,6 +130,49 @@ streamed as `message` events as lines arrive. Invalid JSON/JSONL fails the task.
 
 The account test button runs `health_command` (when set) in the account volume with the agent
 network and updates `health`/`health_detail`; sign-out runs `logout_command`.
+
+## Tool events, reasoning and questions
+
+`events` maps an arbitrary CLI's JSON shape onto the gateway's event model. For JSONL, each line is
+decoded and mapped independently; for JSON, the single object is mapped once. The built-in
+event types then appear in the task timeline:
+
+```json
+{
+  "events": {
+    "message": "result.text",
+    "reasoning": "reasoning",
+    "question": "question",
+    "tool_call": {"name": "tool.name", "id": "tool.id", "input": "tool.input"},
+    "tool_result": {"id": "tool.id", "output": "tool.output", "is_error": "tool.error"}
+  }
+}
+```
+
+`message` overrides `text_path`; `delta` overrides `delta_path`; tool input/output are clipped and
+credential-redacted like the built-in engines.
+
+## Interactive tasks
+
+With `interactive: true` (and `input: "stdin"`), the task keeps stdin open. A CLI can emit a
+`question` event and wait; the application answers with:
+
+```sh
+curl -fsS -X POST http://localhost:8080/v1/tasks/$TASK_ID/input \
+  -H "Authorization: Bearer gwk_app_xxxx" -H "Content-Type: application/json" \
+  -d '{"text":"yes, continue"}'
+```
+
+The worker forwards queued lines to stdin and marks them delivered; the task remains `running`
+until the CLI exits. Non-interactive tasks return `409 not_interactive`; finished tasks return
+`409 task_not_running`.
+
+## Files
+
+Task files (inline text, uploads and images) are staged under `/inputs` when a workspace is mounted,
+otherwise under `/workspace`. A custom command can use `{files}` (space-separated paths),
+`{input_dir}` and `{workspace}`; the instruction also receives an `Input files are available at:`
+manifest when files are present and `{files}` is not used.
 
 ## Multi-turn sessions
 

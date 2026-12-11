@@ -56,6 +56,10 @@ func TestCustomCommandSubstitution(t *testing.T) {
 	if env["AGENT_HOME"] != "/state" || env["HOME"] != "/custom" {
 		t.Fatalf("env = %v", env)
 	}
+	fileSpec := Spec{Custom: CustomConfig{Command: []string{"agent", "{files}", "{input_dir}", "{workspace}"}}, InputFiles: []string{"/inputs/a.txt", "/inputs/b.txt"}, InputDir: "/inputs", WorkspaceDir: "/workspace"}
+	if got := strings.Join((Custom{}).Command(fileSpec), " "); got != "agent /inputs/a.txt /inputs/b.txt /inputs /workspace" {
+		t.Fatalf("file placeholders = %q", got)
+	}
 }
 
 func TestCustomParseShapes(t *testing.T) {
@@ -95,6 +99,52 @@ func TestCustomParseShapes(t *testing.T) {
 	}
 	if _, err := (Custom{}).Parse(nil, nil); err == nil {
 		t.Fatal("empty output accepted")
+	}
+}
+
+func TestCustomEventMap(t *testing.T) {
+	cfg := CustomConfig{
+		Output: "jsonl",
+		Events: &CustomEventMap{
+			Message: "msg", Delta: "d", Reasoning: "think", Question: "ask",
+			ToolCall:   &CustomToolCallMap{Name: "tool.name", ID: "tool.id", Input: "tool.input"},
+			ToolResult: &CustomToolResultMap{ID: "tool.id", Name: "tool.name", Output: "tool.output", IsError: "tool.error"},
+			Usage:      &CustomUsageMap{InputTokens: "u.in", OutputTokens: "u.out"},
+		},
+	}
+	raw := strings.Join([]string{
+		`{"d":"he","msg":"he"}`,
+		`{"d":"llo","msg":"hello","think":"plan","ask":"Continue?","tool":{"id":"t1","name":"Read","input":{"path":"a"},"output":"body","error":false},"u":{"in":7,"out":8}}`,
+	}, "\n")
+	var events []Event
+	got, err := (Custom{Config: cfg}).Parse([]byte(raw), func(e Event) { events = append(events, e) })
+	if err != nil || got.Text != "hello" || got.InputTokens != 7 || got.OutputTokens != 8 {
+		t.Fatalf("result=%+v err=%v", got, err)
+	}
+	seen := map[string]any{}
+	for _, event := range events {
+		seen[event.Type] = event.Data
+	}
+	if seen["question"] == nil || seen["reasoning"] == nil || seen["tool_call"] == nil || seen["tool_result"] == nil {
+		t.Fatalf("events = %v", seen)
+	}
+	call, _ := seen["tool_call"].(map[string]any)
+	if call["name"] != "Read" || call["id"] != "t1" {
+		t.Fatalf("tool call = %v", call)
+	}
+	result, _ := seen["tool_result"].(map[string]any)
+	if result["output"] != "body" || result["id"] != "t1" {
+		t.Fatalf("tool result = %v", result)
+	}
+}
+
+func TestCustomInteractiveRequiresStdin(t *testing.T) {
+	_, err := ParseCustomConfig(map[string]any{"command": []string{"agent"}, "interactive": true, "input": "arg"})
+	if err == nil {
+		t.Fatal("interactive with arg input accepted")
+	}
+	if _, err := ParseCustomConfig(map[string]any{"command": []string{"agent"}, "interactive": true}); err != nil {
+		t.Fatalf("interactive stdin rejected: %v", err)
 	}
 }
 

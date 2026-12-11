@@ -31,3 +31,15 @@ func TestCustomLoginAndHealthCommands(t *testing.T) {
 		t.Fatalf("default health cmd=%v", cmd)
 	}
 }
+
+func TestParseVersion(t *testing.T) {
+	if got := parseVersion("agent 1.2.3\nbuild abc", ""); got != "agent 1.2.3" {
+		t.Fatalf("plain version = %q", got)
+	}
+	if got := parseVersion("myagent version 4.5.6 extra", `(?i)version\s+([0-9.]+)`); got != "4.5.6" {
+		t.Fatalf("regex version = %q", got)
+	}
+	if got := parseVersion("\n\n agent v9 \n", ""); got != "agent v9" {
+		t.Fatalf("trimmed version = %q", got)
+	}
+}

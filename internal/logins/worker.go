@@ -682,6 +682,17 @@ func (w *Worker) checkAccount(ctx context.Context, id string) error {
 	if err := w.Service.Store.DB.QueryRow(ctx, `SELECT engine,auth_method,state_volume,secret_enc IS NOT NULL,config FROM accounts WHERE id=$1`, id).Scan(&eng, &auth, &volume, &secret, &configRaw); err != nil {
 		return err
 	}
+	if eng == "custom" {
+		cfg := customConfig(configRaw)
+		if len(cfg.VersionCommand) > 0 {
+			cmd, env, dest := customAuxCommand(cfg.VersionCommand, cfg), customAuxEnv(cfg), "/state"
+			if output, ok := w.runCapture(ctx, volume, cmd, env, dest, "gw-agents"); ok {
+				if version := parseVersion(output, cfg.VersionRegex); version != "" {
+					_ = w.Service.Store.UpdateAccountVersion(ctx, id, version)
+				}
+			}
+		}
+	}
 	if auth == "api_key" {
 		h, d := "up", "configured"
 		if !secret {
@@ -723,6 +734,73 @@ func healthCommand(eng string, configRaw []byte) ([]string, []string, string) {
 	}
 	return []string{"codex", "login", "status"}, []string{"CODEX_HOME=/home/agent/.codex", "CODEX_CLI_AUTH_CREDENTIALS_STORE=file"}, "/home/agent/.codex"
 }
+
+// runCapture runs one command in the account volume and returns its combined output.
+func (w *Worker) runCapture(parent context.Context, volume string, cmd, env []string, dest, network string) (string, bool) {
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	defer cancel()
+	workingDir := ""
+	if dest == "/state" {
+		workingDir = "/state"
+	}
+	c, err := w.Docker.ContainerCreate(ctx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", WorkingDir: workingDir, AttachStdout: true, AttachStderr: true}, loginHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}, network, false), nil, nil, "")
+	if err != nil {
+		return "", false
+	}
+	defer w.Docker.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+	attach, err := w.Docker.ContainerAttach(ctx, c.ID, container.AttachOptions{Stream: true, Stdout: true, Stderr: true})
+	if err != nil {
+		return "", false
+	}
+	defer attach.Close()
+	if err = w.Docker.ContainerStart(ctx, c.ID, container.StartOptions{}); err != nil {
+		return "", false
+	}
+	var out bytes.Buffer
+	done := make(chan struct{})
+	go func() { _, _ = stdcopy.StdCopy(&out, &out, attach.Reader); close(done) }()
+	wait, errs := w.Docker.ContainerWait(ctx, c.ID, container.WaitConditionNotRunning)
+	select {
+	case result := <-wait:
+		<-done
+		return out.String(), result.Error == nil && result.StatusCode == 0
+	case <-errs:
+		return out.String(), false
+	case <-ctx.Done():
+		stopTimeout := 0
+		_ = w.Docker.ContainerStop(context.Background(), c.ID, container.StopOptions{Timeout: &stopTimeout})
+		return out.String(), false
+	}
+}
+
+// parseVersion extracts a short version string from a version_command's output.
+func parseVersion(output, pattern string) string {
+	output = stripANSI(output)
+	if pattern != "" {
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return ""
+		}
+		match := re.FindStringSubmatch(output)
+		if len(match) > 1 {
+			return strings.TrimSpace(match[1])
+		}
+		if len(match) == 1 {
+			return strings.TrimSpace(match[0])
+		}
+		return ""
+	}
+	for _, line := range strings.Split(output, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			if len(line) > 120 {
+				line = line[:120]
+			}
+			return line
+		}
+	}
+	return ""
+}
+
 func (w *Worker) runOne(ctx context.Context, volume string, cmd, env []string, dest, network string) (bool, string, *time.Time) {
 	workingDir := ""
 	if dest == "/state" {

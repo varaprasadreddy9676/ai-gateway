@@ -88,6 +88,13 @@ errors are stored by default (`GW_LOG_STREAM_LEVEL`), because INFO request lines
 Do not log credentials or request bodies at these levels; attributes are stored as structured JSON.
 The queue drops records under pressure instead of blocking the service.
 
+## Interactive task input
+
+`POST /v1/tasks/{id}/input` accepts at most 4000 characters, stores the text in `task_inputs` for
+delivery and records an `input` task event. The text is visible to the application's task trace and
+the admin console; do not use it to pass long-lived credentials. A task only accepts input when
+its account is a custom CLI with `interactive: true` and the task is still running.
+
 ## Task event payloads
 
 `tool_call`, `tool_result`, and `reasoning` events carry agent commands, tool arguments and output.

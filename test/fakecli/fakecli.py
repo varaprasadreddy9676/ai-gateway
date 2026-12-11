@@ -8,9 +8,15 @@ import time
 name=os.path.basename(sys.argv[0])
 args=sys.argv[1:]
 prompt=" ".join(args)
-if name in ("codex", "custom"):
+if name in ("codex", "custom") and not (name == "custom" and "--interactive" in args):
     try: prompt += " " + sys.stdin.read()
     except Exception: pass
+if name == "custom" and "--interactive" in args:
+    first = sys.stdin.readline().strip()
+    print(json.dumps({"question": "Need input", "seen": first}), flush=True)
+    answer = sys.stdin.readline().strip()
+    print(json.dumps({"text": "INTERACTIVE ANSWER: " + answer}), flush=True)
+    sys.exit(0)
 if "READ_FILE" in prompt:
     requested = prompt.split("READ_FILE", 1)[1].strip().split()[0]
     try:
@@ -87,6 +93,12 @@ elif name == "custom":
     session = "custom-session"
     if "--resume" in args and args.index("--resume") + 1 < len(args):
         session = args[args.index("--resume") + 1]
+    if "READ_INPUT" in prompt:
+        try:
+            with open("/workspace/notes.txt", encoding="utf-8") as input_file:
+                prompt += " FILE_CONTENT=" + input_file.read()
+        except OSError:
+            prompt += " FILE_CONTENT=<unreadable>"
     text = "CUSTOM ANSWER: " + prompt.replace("--json", "").strip()
     if "--json" in args:
         print(json.dumps({"result": {"text": text, "session_id": session}, "usage": {"input_tokens": 4, "output_tokens": 5}}))

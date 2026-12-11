@@ -63,6 +63,7 @@ type Account struct {
 	GroupName      *string         `json:"group_name"`
 	CooldownUntil  any             `json:"cooldown_until"`
 	CreatedAt      any             `json:"created_at"`
+	EngineVersion  *string         `json:"engine_version,omitempty"`
 }
 
 type Application struct {
@@ -156,7 +157,7 @@ type RequestRow struct {
 }
 
 func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id,name,engine,auth_method,config,state_volume,enabled,max_concurrency,health,health_detail,cooldown_until,group_name,created_at,login_expires_at FROM accounts ORDER BY created_at`)
+	rows, err := s.DB.Query(ctx, `SELECT id,name,engine,auth_method,config,state_volume,enabled,max_concurrency,health,health_detail,cooldown_until,group_name,created_at,login_expires_at,engine_version FROM accounts ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -164,13 +165,20 @@ func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
 	out := []Account{}
 	for rows.Next() {
 		var a Account
-		if err := rows.Scan(&a.ID, &a.Name, &a.Engine, &a.AuthMethod, &a.Config, &a.StateVolume, &a.Enabled, &a.MaxConcurrency, &a.Health, &a.HealthDetail, &a.CooldownUntil, &a.GroupName, &a.CreatedAt, &a.LoginExpiresAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Engine, &a.AuthMethod, &a.Config, &a.StateVolume, &a.Enabled, &a.MaxConcurrency, &a.Health, &a.HealthDetail, &a.CooldownUntil, &a.GroupName, &a.CreatedAt, &a.LoginExpiresAt, &a.EngineVersion); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
 	}
 	return out, rows.Err()
 }
+
+// UpdateAccountVersion stores the version reported by a custom CLI's version_command.
+func (s *Store) UpdateAccountVersion(ctx context.Context, id, version string) error {
+	_, err := s.DB.Exec(ctx, `UPDATE accounts SET engine_version=NULLIF($2,'') WHERE id=$1`, id, version)
+	return err
+}
+
 func (s *Store) CreateAccount(ctx context.Context, a Account) error {
 	_, err := s.DB.Exec(ctx, `INSERT INTO accounts(id,name,engine,auth_method,config,state_volume,enabled,max_concurrency,group_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''))`, a.ID, a.Name, a.Engine, a.AuthMethod, a.Config, a.StateVolume, a.Enabled, a.MaxConcurrency, value(a.GroupName))
 	return err

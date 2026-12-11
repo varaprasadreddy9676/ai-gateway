@@ -297,7 +297,7 @@ func (s *Store) ActivitySeries(ctx context.Context, from, to time.Time, bucket s
 
 func (s *Store) AccountDetails(ctx context.Context, id string) (Account, []Application, []AdminRecentRequest, []AdminTask, *time.Time, string, error) {
 	var a Account
-	err := s.DB.QueryRow(ctx, `SELECT id,name,engine,auth_method,config,state_volume,enabled,max_concurrency,health,health_detail,cooldown_until,group_name,created_at,login_expires_at FROM accounts WHERE id=$1`, id).Scan(&a.ID, &a.Name, &a.Engine, &a.AuthMethod, &a.Config, &a.StateVolume, &a.Enabled, &a.MaxConcurrency, &a.Health, &a.HealthDetail, &a.CooldownUntil, &a.GroupName, &a.CreatedAt, &a.LoginExpiresAt)
+	err := s.DB.QueryRow(ctx, `SELECT id,name,engine,auth_method,config,state_volume,enabled,max_concurrency,health,health_detail,cooldown_until,group_name,created_at,login_expires_at,engine_version FROM accounts WHERE id=$1`, id).Scan(&a.ID, &a.Name, &a.Engine, &a.AuthMethod, &a.Config, &a.StateVolume, &a.Enabled, &a.MaxConcurrency, &a.Health, &a.HealthDetail, &a.CooldownUntil, &a.GroupName, &a.CreatedAt, &a.LoginExpiresAt, &a.EngineVersion)
 	if err != nil {
 		return a, nil, nil, nil, nil, "", err
 	}
@@ -359,6 +359,9 @@ func (s *Store) AccountDetails(ctx context.Context, id string) (Account, []Appli
 	_ = s.DB.QueryRow(ctx, `SELECT updated_at FROM account_jobs WHERE account_id=$1 AND kind='check' ORDER BY updated_at DESC LIMIT 1`, id).Scan(&lastCheck)
 	var engineVersion string
 	_ = s.DB.QueryRow(ctx, `SELECT version FROM engine_versions WHERE engine=$1`, a.Engine).Scan(&engineVersion)
+	if engineVersion == "" && a.EngineVersion != nil {
+		engineVersion = *a.EngineVersion
+	}
 	return a, assigned, recent, active, lastCheck, engineVersion, nil
 }
 
@@ -368,14 +371,14 @@ func (s *Store) ApplicationDetails(ctx context.Context, id string) (Application,
 	if err != nil {
 		return app, nil, nil, UsageSummary{}, nil, err
 	}
-	rows, err := s.DB.Query(ctx, `SELECT a.id,a.name,a.engine,a.auth_method,a.config,a.state_volume,a.enabled,a.max_concurrency,a.health,a.health_detail,a.cooldown_until,a.group_name,a.created_at,a.login_expires_at FROM accounts a JOIN application_accounts aa ON aa.account_id=a.id WHERE aa.application_id=$1 ORDER BY a.name,a.id`, id)
+	rows, err := s.DB.Query(ctx, `SELECT a.id,a.name,a.engine,a.auth_method,a.config,a.state_volume,a.enabled,a.max_concurrency,a.health,a.health_detail,a.cooldown_until,a.group_name,a.created_at,a.login_expires_at,a.engine_version FROM accounts a JOIN application_accounts aa ON aa.account_id=a.id WHERE aa.application_id=$1 ORDER BY a.name,a.id`, id)
 	if err != nil {
 		return app, nil, nil, UsageSummary{}, nil, err
 	}
 	accounts := []Account{}
 	for rows.Next() {
 		var v Account
-		if err := rows.Scan(&v.ID, &v.Name, &v.Engine, &v.AuthMethod, &v.Config, &v.StateVolume, &v.Enabled, &v.MaxConcurrency, &v.Health, &v.HealthDetail, &v.CooldownUntil, &v.GroupName, &v.CreatedAt, &v.LoginExpiresAt); err != nil {
+		if err := rows.Scan(&v.ID, &v.Name, &v.Engine, &v.AuthMethod, &v.Config, &v.StateVolume, &v.Enabled, &v.MaxConcurrency, &v.Health, &v.HealthDetail, &v.CooldownUntil, &v.GroupName, &v.CreatedAt, &v.LoginExpiresAt, &v.EngineVersion); err != nil {
 			rows.Close()
 			return app, nil, nil, UsageSummary{}, nil, err
 		}
