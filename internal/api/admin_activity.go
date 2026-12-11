@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/auth"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 )
 
@@ -77,7 +78,11 @@ func (s *Server) adminTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	filter := store.AdminTaskFilter{Status: q.Get("status"), Application: q.Get("application"), Account: q.Get("account"), Profile: q.Get("profile")}
+	scopedApp, ok := resolveAppOwnerFilter(w, r, q.Get("application"))
+	if !ok {
+		return
+	}
+	filter := store.AdminTaskFilter{Status: q.Get("status"), Application: scopedApp, Account: q.Get("account"), Profile: q.Get("profile")}
 	if q.Get("from") != "" {
 		filter.From = from.Format(time.RFC3339Nano)
 	}
@@ -88,6 +93,16 @@ func (s *Server) adminTasks(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		internalError(w, r)
 		return
+	}
+	if id, ok := auth.IdentityFrom(r.Context()); ok && id.Role == auth.RoleAppOwner && filter.Application == "" {
+		filtered := out[:0]
+		for _, row := range out {
+			var taskAppID string
+			if err := s.Store.DB.QueryRow(r.Context(), `SELECT application_id FROM tasks WHERE id=$1`, row.ID).Scan(&taskAppID); err == nil && id.CanAccessApp(taskAppID) {
+				filtered = append(filtered, row)
+			}
+		}
+		out = filtered
 	}
 	writeJSON(w, 200, map[string]any{"data": out, "limit": limit, "offset": offset})
 }
@@ -106,6 +121,9 @@ func (s *Server) adminTaskDetails(w http.ResponseWriter, r *http.Request) {
 	trace, err := s.Store.AdminTaskTrace(r.Context(), id)
 	if err != nil {
 		internalError(w, r)
+		return
+	}
+	if trace.ApplicationID == nil || !checkAppAccess(w, r, *trace.ApplicationID) {
 		return
 	}
 	events, err := s.Store.AdminTaskAllEvents(r.Context(), id)
@@ -220,7 +238,13 @@ func (s *Server) profileUsage(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_filter", err.Error(), nil)
 		return
 	}
-	rows, err := s.Store.ProfileUsage(r.Context(), usageFilter(r), from, to)
+	filter := usageFilter(r)
+	scopedApp, ok := resolveAppOwnerFilter(w, r, filter.Application)
+	if !ok {
+		return
+	}
+	filter.Application = scopedApp
+	rows, err := s.Store.ProfileUsage(r.Context(), filter, from, to)
 	if err != nil {
 		internalError(w, r)
 		return
@@ -239,8 +263,12 @@ func (s *Server) adminRequestDetails(w http.ResponseWriter, r *http.Request) {
 	var started time.Time
 	var duration int64
 	var errorData, requestBody, responseBody []byte
-	var inputTokens, outputTokens, cachedRead, cachedWrite *int64
-	err = s.Store.DB.QueryRow(r.Context(), `SELECT q.application_id,a.name,q.profile,q.kind,q.engine,q.account_id,c.name,q.model,q.task_id,q.started_at,q.duration_ms,q.status,q.error,q.input_tokens,q.output_tokens,q.cached_read_tokens,q.cached_write_tokens,q.request_body,q.response_body FROM requests q LEFT JOIN applications a ON a.id=q.application_id LEFT JOIN accounts c ON c.id=q.account_id WHERE q.id=$1`, id).Scan(&appID, &appName, &profile, &kind, &engine, &accountID, &accountName, &model, &taskID, &started, &duration, &status, &errorData, &inputTokens, &outputTokens, &cachedRead, &cachedWrite, &requestBody, &responseBody)
+	var inputTokens, outputTokens, cachedRead, cachedWrite, cachedInput, reasoningTokens *int64
+	var costMicros *int64
+	var costUSD *float64
+	var costBasis, usageSource string
+	var reportedAt *time.Time
+	err = s.Store.DB.QueryRow(r.Context(), `SELECT q.application_id,a.name,q.profile,q.kind,q.engine,q.account_id,c.name,q.model,q.task_id,q.started_at,q.duration_ms,q.status,q.error,q.input_tokens,q.output_tokens,q.cached_read_tokens,q.cached_write_tokens,COALESCE(q.cached_input_tokens,q.cached_read_tokens),q.reasoning_tokens,q.cost_micros,q.cost_usd,q.cost_basis,q.usage_source,q.reported_at,q.request_body,q.response_body FROM requests q LEFT JOIN applications a ON a.id=q.application_id LEFT JOIN accounts c ON c.id=q.account_id WHERE q.id=$1`, id).Scan(&appID, &appName, &profile, &kind, &engine, &accountID, &accountName, &model, &taskID, &started, &duration, &status, &errorData, &inputTokens, &outputTokens, &cachedRead, &cachedWrite, &cachedInput, &reasoningTokens, &costMicros, &costUSD, &costBasis, &usageSource, &reportedAt, &requestBody, &responseBody)
 	if err == store.ErrNotFound {
 		fail(w, r, 404, "not_found", "request not found", nil)
 		return
@@ -249,7 +277,14 @@ func (s *Server) adminRequestDetails(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	out := map[string]any{"id": id, "application": map[string]any{"id": appID, "name": appName}, "profile": profile, "kind": kind, "engine": engine, "account": map[string]any{"id": accountID, "name": accountName}, "model": model, "task_id": taskID, "started_at": started, "duration_ms": duration, "status": status, "error": redactEvent(errorData), "usage": map[string]any{"input_tokens": inputTokens, "output_tokens": outputTokens, "cached_read_tokens": cachedRead, "cached_write_tokens": cachedWrite}}
+	if appID == nil || !checkAppAccess(w, r, *appID) {
+		return
+	}
+	if costUSD == nil && costMicros != nil {
+		usd := float64(*costMicros) / 1_000_000.0
+		costUSD = &usd
+	}
+	out := map[string]any{"id": id, "application": map[string]any{"id": appID, "name": appName}, "profile": profile, "kind": kind, "engine": engine, "account": map[string]any{"id": accountID, "name": accountName}, "model": model, "task_id": taskID, "started_at": started, "duration_ms": duration, "status": status, "error": redactEvent(errorData), "usage": map[string]any{"input_tokens": inputTokens, "output_tokens": outputTokens, "cached_read_tokens": cachedRead, "cached_write_tokens": cachedWrite, "cached_input_tokens": cachedInput, "reasoning_tokens": reasoningTokens, "cost_micros": costMicros, "cost_usd": costUSD, "cost_basis": costBasis, "usage_source": usageSource, "reported_at": reportedAt}}
 	if gatewayBodiesEnabled() {
 		var request, response any
 		if len(requestBody) > 0 {
@@ -507,6 +542,9 @@ func (s *Server) accountDetails(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) applicationDetails(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	if !checkAppAccess(w, r, id) {
+		return
+	}
 	app, accounts, keys, volume, last, err := s.Store.ApplicationDetails(r.Context(), id)
 	if err == store.ErrNotFound {
 		fail(w, r, 404, "not_found", "application not found", nil)
@@ -520,20 +558,31 @@ func (s *Server) applicationDetails(w http.ResponseWriter, r *http.Request) {
 	if last != nil {
 		lastActivity = *last
 	}
-	spent, err := s.Store.ApplicationMonthSpend(r.Context(), id)
+	spend, err := s.Store.ApplicationMonthSpendDetailed(r.Context(), id)
 	if err != nil {
 		internalError(w, r)
 		return
 	}
 	var remaining any
 	if app.BudgetUSD > 0 {
-		left := app.BudgetUSD - spent
+		left := app.BudgetUSD - spend.SpentUSD
 		if left < 0 {
 			left = 0
 		}
 		remaining = left
 	}
-	writeJSON(w, 200, map[string]any{"application": app, "allowed_accounts": accounts, "keys": keys, "request_volume_7d": volume, "last_activity": lastActivity, "budget_spent_usd": spent, "budget_remaining_usd": remaining})
+	writeJSON(w, 200, map[string]any{
+		"application":               app,
+		"allowed_accounts":          accounts,
+		"keys":                      keys,
+		"request_volume_7d":         volume,
+		"last_activity":             lastActivity,
+		"budget_spent_usd":          spend.SpentUSD,
+		"budget_spend_micros":       spend.SpentMicros,
+		"budget_basis":              spend.Basis,
+		"budget_included_estimated": spend.IncludedEstimated,
+		"budget_remaining_usd":      remaining,
+	})
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {

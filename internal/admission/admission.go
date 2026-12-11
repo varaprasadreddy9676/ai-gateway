@@ -27,9 +27,12 @@ func (e *LimitError) Error() string {
 
 // BudgetError means the application has spent its monthly budget.
 type BudgetError struct {
-	BudgetUSD float64
-	SpentUSD  float64
-	Period    string
+	BudgetUSD         float64
+	SpentUSD          float64
+	SpentMicros       int64
+	Basis             string
+	IncludedEstimated bool
+	Period            string
 }
 
 func (e *BudgetError) Error() string {
@@ -43,18 +46,34 @@ func (e *BudgetError) Error() string {
 func Admit(ctx context.Context, tx pgx.Tx, applicationID string) (int, error) {
 	var maxInflight, priority int
 	var budgetUSD float64
-	if err := tx.QueryRow(ctx, `SELECT max_inflight, priority, budget_usd FROM applications WHERE id=$1`, applicationID).
-		Scan(&maxInflight, &priority, &budgetUSD); err != nil {
+	var basis string
+	if err := tx.QueryRow(ctx, `SELECT max_inflight, priority, budget_usd, COALESCE(NULLIF(budget_basis,''),'reported_only') FROM applications WHERE id=$1`, applicationID).
+		Scan(&maxInflight, &priority, &budgetUSD, &basis); err != nil {
 		return 0, err
 	}
 	if budgetUSD > 0 {
-		var spent float64
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(cost_usd),0) FROM requests
-			WHERE application_id=$1 AND started_at >= date_trunc('month', now())`, applicationID).Scan(&spent); err != nil {
+		var spentMicros, estimatedCount int64
+		if err := tx.QueryRow(ctx, `SELECT
+			COALESCE(SUM(COALESCE(cost_micros, ROUND(COALESCE(cost_usd, 0) * 1000000)::bigint))
+				FILTER (WHERE cost_basis = 'provider_reported'
+					OR ($2 = 'include_estimated' AND cost_basis = 'computed')
+					OR (cost_basis = 'unknown' AND cost_usd IS NOT NULL)), 0),
+			COUNT(*) FILTER (WHERE $2 = 'include_estimated' AND cost_basis = 'computed')
+			FROM requests
+			WHERE application_id=$1 AND started_at >= date_trunc('month', now())`, applicationID, basis).
+			Scan(&spentMicros, &estimatedCount); err != nil {
 			return 0, err
 		}
+		spent := float64(spentMicros) / 1_000_000.0
 		if spent >= budgetUSD {
-			return priority, &BudgetError{BudgetUSD: budgetUSD, SpentUSD: spent, Period: time.Now().UTC().Format("2006-01")}
+			return priority, &BudgetError{
+				BudgetUSD:         budgetUSD,
+				SpentUSD:          spent,
+				SpentMicros:       spentMicros,
+				Basis:             basis,
+				IncludedEstimated: basis == "include_estimated" && estimatedCount > 0,
+				Period:            time.Now().UTC().Format("2006-01"),
+			}
 		}
 	}
 	if effectiveLimit(maxInflight) <= 0 {

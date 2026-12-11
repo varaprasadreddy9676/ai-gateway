@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { createApi, type EngineDescriptor } from '../api'
+import { useAuth } from '../app/AuthContext'
 import { getAdminToken } from './auth'
 
 export type EngineMeta = {
@@ -173,12 +174,13 @@ export function engineLabel(
 }
 
 export function useEngineRegistry() {
+  const { identity } = useAuth()
   const token = getAdminToken()
   const api = useMemo(() => createApi(token), [token])
   const query = useQuery({
     queryKey: ['engines'],
     queryFn: ({ signal }) => api.engines(signal),
-    enabled: Boolean(token),
+    enabled: Boolean(token) || Boolean(identity),
     staleTime: 5 * 60_000,
     retry: false,
   })

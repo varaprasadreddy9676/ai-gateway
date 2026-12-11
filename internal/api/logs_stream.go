@@ -36,6 +36,8 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	service := strings.TrimSpace(r.URL.Query().Get("service"))
 	level := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("level")))
+	taskID := strings.TrimSpace(r.URL.Query().Get("task_id"))
+	requestID := strings.TrimSpace(r.URL.Query().Get("request_id"))
 
 	poll := time.NewTicker(500 * time.Millisecond)
 	defer poll.Stop()
@@ -58,6 +60,14 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 			if level != "" {
 				args = append(args, level)
 				where = append(where, "level=$"+strconv.Itoa(len(args)))
+			}
+			if taskID != "" {
+				args = append(args, taskID)
+				where = append(where, "attrs->>'task_id'=$"+strconv.Itoa(len(args)))
+			}
+			if requestID != "" {
+				args = append(args, requestID)
+				where = append(where, "attrs->>'request_id'=$"+strconv.Itoa(len(args)))
 			}
 			query := `SELECT id, at, level, service, message, attrs FROM log_events WHERE ` +
 				strings.Join(where, " AND ") + ` ORDER BY id LIMIT 200`

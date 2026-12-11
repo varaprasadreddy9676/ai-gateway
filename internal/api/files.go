@@ -175,6 +175,9 @@ func (s *Server) adminTaskFileContent(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 404, "not_found", "file not found", nil)
 		return
 	}
+	if !checkAppAccess(w, r, applicationID) {
+		return
+	}
 	fs, err := s.fileStore()
 	if err != nil {
 		internalError(w, r)

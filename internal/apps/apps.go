@@ -19,7 +19,10 @@ var (
 	ErrMaxInflight     = fmt.Errorf("%w: max_inflight cannot be negative", ErrInvalid)
 	ErrBudget          = fmt.Errorf("%w: budget_usd cannot be negative", ErrInvalid)
 	ErrBudgetAlert     = fmt.Errorf("%w: budget_alert_pct must be between 1 and 100", ErrInvalid)
+	ErrBudgetBasis     = fmt.Errorf("%w: budget_basis must be reported_only or include_estimated", ErrInvalid)
 	ErrWorkspaceWrites = fmt.Errorf("%w: allow_workspace_writes requires allow_workspaces", ErrInvalid)
+	ErrWorkspaceAccess = fmt.Errorf("%w: workspace_access_mode must be none, acl_read, or acl_write", ErrInvalid)
+	ErrRunnerID        = fmt.Errorf("%w: workspace runner UID/GID must be non-negative", ErrInvalid)
 	ErrRateLimit       = fmt.Errorf("%w: rate_limit_per_minute must be between 0 and 1000000", ErrInvalid)
 )
 
@@ -66,6 +69,24 @@ func normalize(a *store.Application) error {
 	}
 	if a.BudgetUSD < 0 {
 		return ErrBudget
+	}
+	if a.BudgetBasis == "" {
+		a.BudgetBasis = "reported_only"
+	}
+	if a.BudgetBasis != "reported_only" && a.BudgetBasis != "include_estimated" {
+		return ErrBudgetBasis
+	}
+	if a.WorkspaceAccessMode == "" {
+		a.WorkspaceAccessMode = "none"
+	}
+	if a.WorkspaceAccessMode != "none" && a.WorkspaceAccessMode != "acl_read" && a.WorkspaceAccessMode != "acl_write" {
+		return ErrWorkspaceAccess
+	}
+	if a.WorkspaceRunnerUID < 0 || a.WorkspaceRunnerGID < 0 {
+		return ErrRunnerID
+	}
+	if a.WorkspaceRunnerUID == 0 && a.WorkspaceRunnerGID == 0 && a.WorkspaceAccessMode == "none" {
+		// Preserve 1000/1000 default unless explicitly configured.
 	}
 	if a.BudgetAlertPct == 0 {
 		a.BudgetAlertPct = 80

@@ -26,6 +26,12 @@ const indexRoute = createRoute({
   component: lazyRouteComponent(loadHome, 'HomePage'),
 })
 
+const loginRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/login',
+  component: () => null,
+})
+
 const accountsRoute = createRoute({
   getParentRoute: () => root,
   path: '/accounts',
@@ -44,8 +50,8 @@ const appsRoute = createRoute({
   component: lazyRouteComponent(loadApps, 'AppsPage'),
 })
 
-function parseAppDetailTab(raw: unknown): 'quickstart' | 'keys' | 'access' | 'activity' | 'settings' | undefined {
-  return raw === 'quickstart' || raw === 'keys' || raw === 'access' || raw === 'activity' || raw === 'settings'
+function parseAppDetailTab(raw: unknown): 'quickstart' | 'keys' | 'access' | 'activity' | 'webhooks' | 'settings' | undefined {
+  return raw === 'quickstart' || raw === 'keys' || raw === 'access' || raw === 'activity' || raw === 'webhooks' || raw === 'settings'
     ? raw
     : undefined
 }
@@ -94,7 +100,12 @@ const taskDetailRoute = createRoute({
 })
 
 function parseSystemTab(raw: unknown): SystemTab {
-  return raw === 'sessions' || raw === 'logs' || raw === 'settings' || raw === 'setup'
+  return raw === 'sessions' ||
+    raw === 'logs' ||
+    raw === 'observability' ||
+    raw === 'audit' ||
+    raw === 'settings' ||
+    raw === 'setup'
     ? raw
     : 'services'
 }
@@ -160,6 +171,7 @@ const legacySetupRoute = createRoute({
 export const router = createRouter({
   routeTree: root.addChildren([
     indexRoute,
+    loginRoute,
     accountsRoute,
     accountDetailRoute,
     appsRoute,

@@ -23,6 +23,7 @@ import {
   TextInput,
   type SegmentedOption,
 } from '../../components'
+import { effectiveEngineCapabilities, missingCapabilities } from '../../lib/capabilities'
 import { engineLabel, useEngineRegistry } from '../../lib/engines'
 
 export const SUPPORTED_ENGINES = [
@@ -47,6 +48,7 @@ export interface TargetEditorCardProps {
   target: TargetDraft
   accounts: Account[]
   accountsLoading: boolean
+  requiredCapabilities?: string[]
   api: Api
   apiError?: string
   isDragging: boolean
@@ -66,6 +68,7 @@ export function TargetEditorCard({
   target,
   accounts,
   accountsLoading,
+  requiredCapabilities = [],
   api,
   apiError,
   isDragging,
@@ -198,14 +201,27 @@ export function TargetEditorCard({
     .filter(Boolean)
     .join(' ')
 
+  const targetCaps = effectiveEngineCapabilities(
+    target.engine,
+    registryEngines,
+    selectedModel?.capabilities,
+  )
+  const missingTargetCaps = missingCapabilities(targetCaps, requiredCapabilities)
+
   const modelOptions = [
     ...(target.model && !selectedModel
       ? [{ value: target.model, label: `${target.model} (not in catalog)` }]
       : []),
-    ...choices.map((m) => ({
-      value: m.model,
-      label: m.label && m.label !== m.model ? `${m.label} · ${m.model}` : m.model,
-    })),
+    ...choices.map((m) => {
+      const mCaps = effectiveEngineCapabilities(target.engine, registryEngines, m.capabilities)
+      const mMissing = missingCapabilities(mCaps, requiredCapabilities)
+      const baseLabel = m.label && m.label !== m.model ? `${m.label} · ${m.model}` : m.model
+      return {
+        value: m.model,
+        disabled: mMissing.length > 0,
+        label: mMissing.length > 0 ? `${baseLabel} (missing ${mMissing.join(', ')})` : baseLabel,
+      }
+    }),
   ]
 
   const accountOptions = [
@@ -415,6 +431,18 @@ export function TargetEditorCard({
           </div>
         )}
       </div>
+
+      {missingTargetCaps.length > 0 && (
+        <div className="g-notice-inline is-warn">
+          <span className="g-notice-lead">
+            <AlertTriangle size={14} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+            <span>
+              Missing required capabilities for {target.engine}:{' '}
+              <strong>{missingTargetCaps.join(', ')}</strong>
+            </span>
+          </span>
+        </div>
+      )}
 
       {!accountsLoading && !healthyAccountExists && (
         <div className="g-notice-inline is-warn">

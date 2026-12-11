@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/telemetry"
 )
 
 const (
@@ -99,7 +100,7 @@ func (h *handler) Enabled(ctx context.Context, level slog.Level) bool {
 
 func (h *handler) Handle(ctx context.Context, record slog.Record) error {
 	if record.Level >= h.sink.minLevel {
-		h.sink.enqueue(entryFor(record, h.pre, h.groups, h.sink.service))
+		h.sink.enqueue(entryFor(ctx, record, h.pre, h.groups, h.sink.service))
 	}
 	return h.base.Handle(ctx, record)
 }
@@ -130,12 +131,16 @@ func cloneAttrs(src map[string]any) map[string]any {
 	return out
 }
 
-func entryFor(record slog.Record, pre map[string]any, groups []string, service string) Entry {
+func entryFor(ctx context.Context, record slog.Record, pre map[string]any, groups []string, service string) Entry {
 	at := record.Time
 	if at.IsZero() {
 		at = time.Now()
 	}
 	attrs := cloneAttrs(pre)
+	if traceID, spanID := telemetry.TraceIDs(ctx); traceID != "" {
+		attrs["trace_id"] = traceID
+		attrs["span_id"] = spanID
+	}
 	record.Attrs(func(attr slog.Attr) bool {
 		addAttr(attrs, groups, attr)
 		return true

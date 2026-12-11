@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/accounts"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/apps"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/audit"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/auth"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/profiles"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/usage"
@@ -44,7 +47,25 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 	if in.MaxConcurrency == 0 {
 		in.MaxConcurrency = 1
 	}
-	a, err := accounts.Create(r.Context(), s.Store, accounts.Input{ID: randomID(), Name: strings.TrimSpace(in.Name), Engine: in.Engine, AuthMethod: in.AuthMethod, Config: in.Config, Enabled: enabled, MaxConcurrency: in.MaxConcurrency, GroupName: in.GroupName})
+	var a store.Account
+	err := s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
+		created, err := accounts.Create(txCtx, s.Store, accounts.Input{ID: randomID(), Name: strings.TrimSpace(in.Name), Engine: in.Engine, AuthMethod: in.AuthMethod, Config: in.Config, Enabled: enabled, MaxConcurrency: in.MaxConcurrency, GroupName: in.GroupName})
+		if err != nil {
+			return err
+		}
+		a = created
+		return s.writeAuditTx(txCtx, r, audit.Entry{
+			Action:       "account.create",
+			ResourceType: "account",
+			ResourceID:   a.ID,
+			Summary:      "Created account " + a.Name,
+			After:        audit.AccountSnapshot(a),
+		})
+	})
+	if isAuditFail(err) {
+		fail(w, r, 500, "audit_failed", "audit log write failed", nil)
+		return
+	}
 	if errors.Is(err, accounts.ErrInvalid) {
 		fail(w, r, 400, "invalid_account", "invalid account fields", nil)
 		return
@@ -65,6 +86,15 @@ func (s *Server) listApps(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
+	if id, ok := auth.IdentityFrom(r.Context()); ok && id.Role == auth.RoleAppOwner {
+		filtered := make([]store.Application, 0, len(out))
+		for _, app := range out {
+			if id.CanAccessApp(app.ID) {
+				filtered = append(filtered, app)
+			}
+		}
+		out = filtered
+	}
 	writeJSON(w, 200, out)
 }
 
@@ -81,8 +111,14 @@ func applicationErrorMessage(err error, fallback string) string {
 		return "budget_usd cannot be negative"
 	case errors.Is(err, apps.ErrBudgetAlert):
 		return "budget_alert_pct must be between 1 and 100"
+	case errors.Is(err, apps.ErrBudgetBasis):
+		return "budget_basis must be reported_only or include_estimated"
 	case errors.Is(err, apps.ErrWorkspaceWrites):
 		return "allow_workspace_writes requires allow_workspaces"
+	case errors.Is(err, apps.ErrWorkspaceAccess):
+		return "workspace_access_mode must be none, acl_read, or acl_write"
+	case errors.Is(err, apps.ErrRunnerID):
+		return "workspace_runner_uid and workspace_runner_gid must be non-negative"
 	}
 	return fallback
 }
@@ -98,15 +134,47 @@ func (s *Server) createApp(w http.ResponseWriter, r *http.Request) {
 		Priority             int     `json:"priority"`
 		BudgetUSD            float64 `json:"budget_usd"`
 		BudgetAlertPct       int     `json:"budget_alert_pct"`
+		BudgetBasis          string  `json:"budget_basis"`
+		WorkspaceAccessMode  string  `json:"workspace_access_mode"`
+		WorkspaceRunnerUID   *int    `json:"workspace_runner_uid"`
+		WorkspaceRunnerGID   *int    `json:"workspace_runner_gid"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	a := store.Application{ID: randomID(), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces, AllowWorkspaceWrites: in.AllowWorkspaceWrites, MaxInflight: in.MaxInflight, Priority: in.Priority, BudgetUSD: in.BudgetUSD, BudgetAlertPct: in.BudgetAlertPct}
+	if !isAdminRole(r) && (in.BudgetUSD != 0 || in.BudgetAlertPct != 0 || in.BudgetBasis != "") {
+		fail(w, r, 403, "forbidden", "admin role required to configure budgets", nil)
+		return
+	}
+	wsUID, wsGID := 1000, 1000
+	if in.WorkspaceRunnerUID != nil {
+		wsUID = *in.WorkspaceRunnerUID
+	}
+	if in.WorkspaceRunnerGID != nil {
+		wsGID = *in.WorkspaceRunnerGID
+	}
+	a := store.Application{ID: randomID(), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces, AllowWorkspaceWrites: in.AllowWorkspaceWrites, WorkspaceAccessMode: in.WorkspaceAccessMode, WorkspaceRunnerUID: wsUID, WorkspaceRunnerGID: wsGID, MaxInflight: in.MaxInflight, Priority: in.Priority, BudgetUSD: in.BudgetUSD, BudgetAlertPct: in.BudgetAlertPct, BudgetBasis: in.BudgetBasis}
 	if in.GroupName != "" {
 		a.GroupName = &in.GroupName
 	}
-	if err := apps.Create(r.Context(), s.Store, &a); err != nil {
+	err := s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
+		if err := apps.Create(txCtx, s.Store, &a); err != nil {
+			return err
+		}
+		return s.writeAuditTx(txCtx, r, audit.Entry{
+			Action:       "application.create",
+			ResourceType: "application",
+			ResourceID:   a.ID,
+			AppID:        a.ID,
+			Summary:      "Created application " + a.Name,
+			After:        audit.ApplicationSnapshot(a),
+		})
+	})
+	if isAuditFail(err) {
+		fail(w, r, 500, "audit_failed", "audit log write failed", nil)
+		return
+	}
+	if err != nil {
 		fail(w, r, 400, "invalid_application", applicationErrorMessage(err, "application could not be created"), nil)
 		return
 	}
@@ -124,7 +192,30 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	k, err := apps.CreateKey(r.Context(), s.Store, chi.URLParam(r, "id"), in.RateLimitPerMinute)
+	appID := chi.URLParam(r, "id")
+	if !checkAppAccess(w, r, appID) {
+		return
+	}
+	var k apps.CreatedKey
+	err := s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
+		created, err := apps.CreateKey(txCtx, s.Store, appID, in.RateLimitPerMinute)
+		if err != nil {
+			return err
+		}
+		k = created
+		return s.writeAuditTx(txCtx, r, audit.Entry{
+			Action:       "app_key.create",
+			ResourceType: "app_key",
+			ResourceID:   k.ID,
+			AppID:        appID,
+			Summary:      "Issued API key " + k.Prefix,
+			After:        audit.AppKeySnapshot(k.ID, appID, k.Prefix, k.RateLimit, false),
+		})
+	})
+	if isAuditFail(err) {
+		fail(w, r, 500, "audit_failed", "audit log write failed", nil)
+		return
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		fail(w, r, 404, "not_found", "application not found", nil)
 		return
@@ -141,6 +232,9 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
 	app := chi.URLParam(r, "id")
+	if !checkAppAccess(w, r, app) {
+		return
+	}
 	exists, err := s.Store.ApplicationExists(r.Context(), app)
 	if err != nil {
 		internalError(w, r)
@@ -183,25 +277,103 @@ func (s *Server) updateKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_key", "rate_limit_per_minute must be between 0 and 1000000", nil)
 		return
 	}
-	ok, err := s.Store.SetAppKeyRateLimit(r.Context(), chi.URLParam(r, "id"), *in.RateLimitPerMinute)
+	keyID := chi.URLParam(r, "id")
+	if id, ok := auth.IdentityFrom(r.Context()); ok && id.Role == auth.RoleAppOwner {
+		var ownerAppID string
+		err := s.Store.DB.QueryRow(r.Context(), `SELECT application_id FROM app_keys WHERE id=$1 AND revoked_at IS NULL`, keyID).Scan(&ownerAppID)
+		if err != nil {
+			fail(w, r, 404, "not_found", "active key not found", nil)
+			return
+		}
+		if !id.CanAccessApp(ownerAppID) {
+			fail(w, r, 403, "forbidden", "access denied for application", nil)
+			return
+		}
+	}
+	var notFound bool
+	err := s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
+		var appID, prefix string
+		var oldLimit int
+		_ = s.Store.Conn(txCtx).QueryRow(txCtx, `SELECT application_id, prefix, rate_limit_per_minute FROM app_keys WHERE id=$1 AND revoked_at IS NULL`, keyID).Scan(&appID, &prefix, &oldLimit)
+		ok, err := s.Store.SetAppKeyRateLimit(txCtx, keyID, *in.RateLimitPerMinute)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			notFound = true
+			return nil
+		}
+		return s.writeAuditTx(txCtx, r, audit.Entry{
+			Action:       "app_key.update",
+			ResourceType: "app_key",
+			ResourceID:   keyID,
+			AppID:        appID,
+			Summary:      "Updated API key rate limit for " + prefix,
+			Before:       audit.AppKeySnapshot(keyID, appID, prefix, oldLimit, false),
+			After:        audit.AppKeySnapshot(keyID, appID, prefix, *in.RateLimitPerMinute, false),
+		})
+	})
+	if isAuditFail(err) {
+		fail(w, r, 500, "audit_failed", "audit log write failed", nil)
+		return
+	}
 	if err != nil {
 		internalError(w, r)
 		return
 	}
-	if !ok {
+	if notFound {
 		fail(w, r, 404, "not_found", "active key not found", nil)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"id": chi.URLParam(r, "id"), "rate_limit_per_minute": *in.RateLimitPerMinute})
+	writeJSON(w, 200, map[string]any{"id": keyID, "rate_limit_per_minute": *in.RateLimitPerMinute})
 }
 
 func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
-	ok, err := s.Store.RevokeAppKey(r.Context(), chi.URLParam(r, "id"))
+	keyID := chi.URLParam(r, "id")
+	if id, ok := auth.IdentityFrom(r.Context()); ok && id.Role == auth.RoleAppOwner {
+		var ownerAppID string
+		err := s.Store.DB.QueryRow(r.Context(), `SELECT application_id FROM app_keys WHERE id=$1 AND revoked_at IS NULL`, keyID).Scan(&ownerAppID)
+		if err != nil {
+			fail(w, r, 404, "not_found", "active key not found", nil)
+			return
+		}
+		if !id.CanAccessApp(ownerAppID) {
+			fail(w, r, 403, "forbidden", "access denied for application", nil)
+			return
+		}
+	}
+	var notFound bool
+	err := s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
+		var appID, prefix string
+		var oldLimit int
+		_ = s.Store.Conn(txCtx).QueryRow(txCtx, `SELECT application_id, prefix, rate_limit_per_minute FROM app_keys WHERE id=$1 AND revoked_at IS NULL`, keyID).Scan(&appID, &prefix, &oldLimit)
+		ok, err := s.Store.RevokeAppKey(txCtx, keyID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			notFound = true
+			return nil
+		}
+		return s.writeAuditTx(txCtx, r, audit.Entry{
+			Action:       "app_key.revoke",
+			ResourceType: "app_key",
+			ResourceID:   keyID,
+			AppID:        appID,
+			Summary:      "Revoked API key " + prefix,
+			Before:       audit.AppKeySnapshot(keyID, appID, prefix, oldLimit, false),
+			After:        audit.AppKeySnapshot(keyID, appID, prefix, oldLimit, true),
+		})
+	})
+	if isAuditFail(err) {
+		fail(w, r, 500, "audit_failed", "audit log write failed", nil)
+		return
+	}
 	if err != nil {
 		internalError(w, r)
 		return
 	}
-	if !ok {
+	if notFound {
 		fail(w, r, 404, "not_found", "active key not found", nil)
 		return
 	}
@@ -235,16 +407,52 @@ func (s *Server) allowAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app := chi.URLParam(r, "id")
-	exists, err := s.Store.ApplicationExists(r.Context(), app)
-	if err != nil {
-		internalError(w, r)
+	if !checkAppAccess(w, r, app) {
 		return
 	}
-	if !exists {
+	var notFound bool
+	err := s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
+		exists, err := s.Store.ApplicationExists(txCtx, app)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			notFound = true
+			return nil
+		}
+		var prevIDs []string
+		rows, qErr := s.Store.Conn(txCtx).Query(txCtx, `SELECT account_id FROM application_accounts WHERE application_id=$1 ORDER BY account_id`, app)
+		if qErr == nil {
+			for rows.Next() {
+				var id string
+				if rows.Scan(&id) == nil {
+					prevIDs = append(prevIDs, id)
+				}
+			}
+			rows.Close()
+		}
+		if err = s.Store.SetApplicationAccounts(txCtx, app, ids); err != nil {
+			return err
+		}
+		return s.writeAuditTx(txCtx, r, audit.Entry{
+			Action:       "application.accounts.update",
+			ResourceType: "application",
+			ResourceID:   app,
+			AppID:        app,
+			Summary:      "Updated allowed accounts for application " + app,
+			Before:       audit.AccountListSnapshot(app, prevIDs),
+			After:        audit.AccountListSnapshot(app, ids),
+		})
+	})
+	if isAuditFail(err) {
+		fail(w, r, 500, "audit_failed", "audit log write failed", nil)
+		return
+	}
+	if notFound {
 		fail(w, r, 404, "not_found", "application not found", nil)
 		return
 	}
-	if err = s.Store.SetApplicationAccounts(r.Context(), app, ids); err != nil {
+	if err != nil {
 		fail(w, r, 400, "invalid_accounts", "allowed accounts update failed", nil)
 		return
 	}
@@ -256,7 +464,23 @@ func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.ID = randomID()
-	if err := profiles.Save(r.Context(), s.Store, p, true); err != nil {
+	err := s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
+		if err := profiles.Save(txCtx, s.Store, p, true); err != nil {
+			return err
+		}
+		return s.writeAuditTx(txCtx, r, audit.Entry{
+			Action:       "profile.create",
+			ResourceType: "profile",
+			ResourceID:   p.ID,
+			Summary:      "Created profile " + p.Name,
+			After:        audit.ProfileSnapshot(p),
+		})
+	})
+	if isAuditFail(err) {
+		fail(w, r, 500, "audit_failed", "audit log write failed", nil)
+		return
+	}
+	if err != nil {
 		profileError(w, r, err)
 		return
 	}
@@ -276,15 +500,34 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.ID = chi.URLParam(r, "id")
-	// An omitted policy keeps the stored one, so an older client cannot silently widen the
-	// agent's execution policy back to the defaults.
-	if p.Policy == nil {
-		var existing []byte
-		if err := s.Store.DB.QueryRow(r.Context(), `SELECT policy FROM profiles WHERE id=$1`, p.ID).Scan(&existing); err == nil {
-			p.Policy = existing
+	err := s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
+		_, beforeSnap := s.loadProfileSnapshot(txCtx, p.ID)
+		// An omitted policy keeps the stored one, so an older client cannot silently widen the
+		// agent's execution policy back to the defaults.
+		if p.Policy == nil {
+			var existing []byte
+			if err := s.Store.Conn(txCtx).QueryRow(txCtx, `SELECT policy FROM profiles WHERE id=$1`, p.ID).Scan(&existing); err == nil {
+				p.Policy = existing
+			}
 		}
+		if err := profiles.Save(txCtx, s.Store, p, false); err != nil {
+			return err
+		}
+		_, afterSnap := s.loadProfileSnapshot(txCtx, p.ID)
+		return s.writeAuditTx(txCtx, r, audit.Entry{
+			Action:       "profile.update",
+			ResourceType: "profile",
+			ResourceID:   p.ID,
+			Summary:      "Updated profile " + p.Name,
+			Before:       beforeSnap,
+			After:        afterSnap,
+		})
+	})
+	if isAuditFail(err) {
+		fail(w, r, 500, "audit_failed", "audit log write failed", nil)
+		return
 	}
-	if err := profiles.Save(r.Context(), s.Store, p, false); err != nil {
+	if err != nil {
 		profileError(w, r, err)
 		return
 	}
@@ -292,13 +535,14 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 }
 func decodeProfile(w http.ResponseWriter, r *http.Request) (store.Profile, bool) {
 	var in struct {
-		Name       string          `json:"name"`
-		Kind       string          `json:"kind"`
-		Capability string          `json:"capability"`
-		Defaults   json.RawMessage `json:"defaults"`
-		Policy     json.RawMessage `json:"policy"`
-		Timeout    int             `json:"timeout_s"`
-		Targets    []store.Target  `json:"targets"`
+		Name                 string          `json:"name"`
+		Kind                 string          `json:"kind"`
+		Capability           string          `json:"capability"`
+		RequiredCapabilities []string        `json:"required_capabilities"`
+		Defaults             json.RawMessage `json:"defaults"`
+		Policy               json.RawMessage `json:"policy"`
+		Timeout              int             `json:"timeout_s"`
+		Targets              []store.Target  `json:"targets"`
 	}
 	if !decode(w, r, &in) {
 		return store.Profile{}, false
@@ -314,7 +558,7 @@ func decodeProfile(w http.ResponseWriter, r *http.Request) (store.Profile, bool)
 		fail(w, r, 400, "invalid_profile", "invalid capability", nil)
 		return store.Profile{}, false
 	}
-	return store.Profile{Name: strings.TrimSpace(in.Name), Kind: in.Kind, Capability: optionalString(in.Capability), Defaults: in.Defaults, Policy: in.Policy, TimeoutS: in.Timeout, Targets: in.Targets}, true
+	return store.Profile{Name: strings.TrimSpace(in.Name), Kind: in.Kind, Capability: optionalString(in.Capability), RequiredCapabilities: in.RequiredCapabilities, Defaults: in.Defaults, Policy: in.Policy, TimeoutS: in.Timeout, Targets: in.Targets}, true
 }
 func profileError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, profiles.ErrInvalid) {
@@ -332,7 +576,13 @@ func profileError(w http.ResponseWriter, r *http.Request, err error) {
 	fail(w, r, 400, "invalid_profile", "profile could not be saved", nil)
 }
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
-	out, err := usage.Summary(r.Context(), s.Store, usageFilter(r))
+	filter := usageFilter(r)
+	scopedApp, ok := resolveAppOwnerFilter(w, r, filter.Application)
+	if !ok {
+		return
+	}
+	filter.Application = scopedApp
+	out, err := usage.Summary(r.Context(), s.Store, filter)
 	if err != nil {
 		fail(w, r, 400, "invalid_filter", "usage filters are invalid", nil)
 		return
@@ -340,6 +590,12 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 func (s *Server) listRequests(w http.ResponseWriter, r *http.Request) {
+	filter := usageFilter(r)
+	scopedApp, ok := resolveAppOwnerFilter(w, r, filter.Application)
+	if !ok {
+		return
+	}
+	filter.Application = scopedApp
 	limit, offset := 100, 0
 	var err error
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -356,16 +612,25 @@ func (s *Server) listRequests(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	out, err := usage.Requests(r.Context(), s.Store, usageFilter(r), limit, offset)
+	out, err := usage.Requests(r.Context(), s.Store, filter, limit, offset)
 	if err != nil {
 		fail(w, r, 400, "invalid_filter", "request filters are invalid", nil)
 		return
+	}
+	if id, ok := auth.IdentityFrom(r.Context()); ok && id.Role == auth.RoleAppOwner {
+		filtered := out[:0]
+		for _, row := range out {
+			if row.ApplicationID != nil && id.CanAccessApp(*row.ApplicationID) {
+				filtered = append(filtered, row)
+			}
+		}
+		out = filtered
 	}
 	writeJSON(w, 200, map[string]any{"data": out, "limit": limit, "offset": offset})
 }
 func usageFilter(r *http.Request) store.UsageFilter {
 	q := r.URL.Query()
-	return store.UsageFilter{Application: q.Get("application"), Account: q.Get("account"), Engine: q.Get("engine"), Profile: q.Get("profile"), From: q.Get("from"), To: q.Get("to")}
+	return store.UsageFilter{Application: q.Get("application"), Account: q.Get("account"), Engine: q.Get("engine"), Profile: q.Get("profile"), From: q.Get("from"), To: q.Get("to"), CostBasis: q.Get("cost_basis")}
 }
 func optionalString(v string) *string {
 	if v == "" {

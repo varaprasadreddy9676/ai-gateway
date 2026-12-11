@@ -33,9 +33,12 @@ func budgetFailure(w http.ResponseWriter, r *http.Request, err error) bool {
 		return false
 	}
 	fail(w, r, http.StatusTooManyRequests, "budget_exceeded", "the application's monthly budget is exhausted", map[string]any{
-		"budget_usd": budget.BudgetUSD,
-		"spent_usd":  budget.SpentUSD,
-		"period":     budget.Period,
+		"budget_usd":                budget.BudgetUSD,
+		"spent_usd":                 budget.SpentUSD,
+		"budget_spend_micros":       budget.SpentMicros,
+		"budget_basis":              budget.Basis,
+		"budget_included_estimated": budget.IncludedEstimated,
+		"period":                    budget.Period,
 	})
 	return true
 }

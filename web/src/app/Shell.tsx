@@ -21,11 +21,19 @@ import {
   UserCheck,
   type LucideIcon,
 } from 'lucide-react'
-import { ApiError, createApi, type SystemInfo } from '../api'
-import { Button, IconButton, Kbd, SegmentedControl, Sheet, StatusPill } from '../components'
+import {
+  ApiError,
+  createApi,
+  registerSessionExpiredHandler,
+  setMemoryCSRFToken,
+  type AuthMe,
+  type SystemInfo,
+} from '../api'
+import { Banner, Badge, Button, Card, IconButton, Kbd, SegmentedControl, Sheet, StatusPill } from '../components'
 import { clearAdminToken, getAdminToken } from '../lib/auth'
 import { useTheme, type ThemeMode } from '../lib/useTheme'
 import { AdminGate } from './AdminGate'
+import { AuthContext, buildAuthState } from './AuthContext'
 import { CommandPalette } from './CommandPalette'
 
 const SIDEBAR_STORAGE_KEY = 'gateway.sidebarCollapsed'
@@ -71,7 +79,10 @@ function getSystemHealth(data?: SystemInfo, isError?: boolean, isLoading?: boole
 
 export function Shell() {
   const [token, setToken] = useState<string>(getAdminToken)
+  const [identityOverride, setIdentityOverride] = useState<AuthMe | null>(null)
   const [authNotice, setAuthNotice] = useState<string | undefined>(undefined)
+  const [sessionExpired, setSessionExpired] = useState(false)
+  const [reauthOpen, setReauthOpen] = useState(false)
   const [collapsed, setCollapsed] = useState<boolean>(
     () => localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'true',
   )
@@ -86,27 +97,73 @@ export function Shell() {
   const { theme, setTheme } = useTheme()
 
   const activePath = location.pathname.replace(/^\/console/, '') || '/'
-  const pageTitle = resolvePageTitle(activePath)
+  const pageTitle = activePath === '/login' ? 'Sign in' : resolvePageTitle(activePath)
   const api = useMemo(() => createApi(token), [token])
 
   useEffect(() => {
     document.title = `${pageTitle} | gateway console`
   }, [pageTitle])
 
+  const authCfgQuery = useQuery({
+    queryKey: ['auth-config'],
+    queryFn: ({ signal }) => api.authConfig(signal),
+    retry: false,
+    staleTime: 60_000,
+  })
+
+  const meQuery = useQuery({
+    queryKey: ['me', token],
+    queryFn: async ({ signal }) => {
+      try {
+        const res = await api.me(signal)
+        if (res.csrf_token) setMemoryCSRFToken(res.csrf_token)
+        return res
+      } catch (err) {
+        if (token && err instanceof ApiError && err.status === 404) {
+          return {
+            subject: 'admin',
+            email: '',
+            name: 'Admin',
+            role: 'admin',
+            auth_method: 'token',
+          } satisfies AuthMe
+        }
+        throw err
+      }
+    },
+    retry: false,
+  })
+
+  const activeIdentity = identityOverride ?? meQuery.data ?? null
+  const authState = useMemo(() => buildAuthState(activeIdentity), [activeIdentity])
+  const isAuthenticated = Boolean(activeIdentity)
+
+  useEffect(() => {
+    registerSessionExpiredHandler(() => {
+      setSessionExpired(true)
+      setAuthNotice('Your session expired. Sign in again to keep editing without losing your place.')
+    })
+    return () => registerSessionExpiredHandler(null)
+  }, [])
+
   const system = useQuery({
-    queryKey: ['system', token],
+    queryKey: ['system', token, activeIdentity?.subject],
     queryFn: ({ signal }) => api.system(signal),
-    enabled: Boolean(token),
+    enabled: isAuthenticated && !authState.isAppOwner,
     retry: false,
   })
 
   useEffect(() => {
     if (system.error instanceof ApiError && system.error.status === 401) {
-      clearAdminToken()
-      setToken('')
-      setAuthNotice('Your admin token was rejected or expired. Sign in again to continue.')
+      if (activeIdentity) {
+        setSessionExpired(true)
+        setAuthNotice('Your session expired. Sign in again to continue.')
+      } else {
+        clearAdminToken()
+        setToken('')
+      }
     }
-  }, [system.error])
+  }, [system.error, activeIdentity])
 
   useEffect(() => {
     if (!adminMenuOpen) return
@@ -132,26 +189,75 @@ export function Shell() {
     })
   }
 
-  function handleSignOut() {
+  async function handleSignOut() {
+    try {
+      await api.logout()
+    } catch {
+      // Clear local session state even if server already expired it.
+    }
     clearAdminToken()
+    setMemoryCSRFToken('')
     setToken('')
+    setIdentityOverride(null)
+    setSessionExpired(false)
+    setReauthOpen(false)
     setAdminMenuOpen(false)
     setMoreOpen(false)
     setAuthNotice(undefined)
     queryClient.clear()
   }
 
-  function handleAuthenticated(nextToken: string) {
+  function handleAuthenticated(nextToken: string, identity?: AuthMe) {
     setAuthNotice(undefined)
+    setSessionExpired(false)
+    setReauthOpen(false)
+    if (identity) {
+      setIdentityOverride(identity)
+      queryClient.setQueryData(['me', nextToken], identity)
+    }
     setToken(nextToken)
+    void queryClient.invalidateQueries({ queryKey: ['me'] })
     void queryClient.invalidateQueries({ queryKey: ['system'] })
+    if (activePath === '/login') {
+      void navigate({ to: identity?.role === 'app-owner' ? '/apps' : '/' })
+    }
   }
 
-  if (!token) {
-    return <AdminGate notice={authNotice} onAuthenticated={handleAuthenticated} />
+  if (meQuery.isPending && !identityOverride) {
+    return (
+      <div className="g-gate">
+        <Card variant="plain" className="g-gate-card">
+          <div className="g-muted">Checking session…</div>
+        </Card>
+      </div>
+    )
   }
 
-  const health = getSystemHealth(system.data, system.isError, system.isLoading)
+  if (!isAuthenticated || activePath === '/login') {
+    if (isAuthenticated && activePath === '/login') {
+      void navigate({ to: authState.isAppOwner ? '/apps' : '/' })
+    }
+    return (
+      <AdminGate
+        notice={authNotice}
+        authConfig={authCfgQuery.data}
+        onAuthenticated={handleAuthenticated}
+      />
+    )
+  }
+
+  const visibleNavItems = authState.isAppOwner
+    ? NAV_ITEMS.filter((item) => item.to === '/apps' || item.to === '/activity')
+    : NAV_ITEMS
+
+  const routeForbidden =
+    authState.isAppOwner &&
+    !activePath.startsWith('/apps') &&
+    !activePath.startsWith('/activity')
+
+  const health = authState.isAppOwner
+    ? { status: 'connected' as const, label: 'Scoped' }
+    : getSystemHealth(system.data, system.isError, system.isLoading)
   const gatewayVersion =
     system.data?.services.find((s) => s.version)?.version ?? 'v1'
 
@@ -164,9 +270,13 @@ export function Shell() {
   const ThemeIcon = theme === 'light' ? Sun : theme === 'dark' ? Moon : Laptop
   const nextTheme: ThemeMode = theme === 'system' ? 'dark' : theme === 'dark' ? 'light' : 'system'
 
-  const mobilePrimaryItems = NAV_ITEMS.filter((item) => MOBILE_PRIMARY_PATHS.includes(item.to))
+  const mobilePrimaryItems = visibleNavItems.filter((item) => MOBILE_PRIMARY_PATHS.includes(item.to))
+
+  const userDisplay = activeIdentity?.name || activeIdentity?.email || activeIdentity?.subject || 'Admin'
+  const userSub = activeIdentity?.email && activeIdentity.email !== userDisplay ? activeIdentity.email : activeIdentity?.auth_method === 'oidc' ? 'SSO session' : 'Break-glass token'
 
   return (
+    <AuthContext.Provider value={authState}>
     <div className="g-shell">
       <a href="#main-content" className="g-skip-link">
         Skip to content
@@ -202,47 +312,60 @@ export function Shell() {
             <ThemeIcon size={15} aria-hidden="true" />
           </IconButton>
 
-          <Link to="/system" aria-label={`Gateway status: ${health.label}`}>
-            <StatusPill status={health.status} label={health.label} />
-          </Link>
-
-          <div className="g-menu-wrap" ref={menuRef}>
-            <IconButton
-              aria-label="Admin menu"
-              aria-expanded={adminMenuOpen}
-              aria-haspopup="menu"
-              variant="secondary"
-              size="sm"
-              onClick={() => setAdminMenuOpen((prev) => !prev)}
-            >
-              <UserCheck size={15} aria-hidden="true" />
-            </IconButton>
-            {adminMenuOpen && (
-              <div className="g-menu-popover" role="menu" aria-label="Admin actions">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="g-menu-item"
-                  onClick={() => {
-                    setAdminMenuOpen(false)
-                    void navigate({ to: '/system', search: { tab: 'settings' } as never })
-                  }}
-                >
-                  <Settings2 size={14} aria-hidden="true" />
-                  <span>System & settings</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="g-menu-item is-danger"
-                  onClick={handleSignOut}
-                >
-                  <LogOut size={14} aria-hidden="true" />
-                  <span>Sign out</span>
-                </button>
-              </div>
+            {!authState.isAppOwner && (
+              <Link to="/system" aria-label={`Gateway status: ${health.label}`}>
+                <StatusPill status={health.status} label={health.label} />
+              </Link>
             )}
-          </div>
+
+            <div className="g-menu-wrap" ref={menuRef}>
+              <IconButton
+                aria-label="Admin menu"
+                aria-expanded={adminMenuOpen}
+                aria-haspopup="menu"
+                variant="secondary"
+                size="sm"
+                onClick={() => setAdminMenuOpen((prev) => !prev)}
+              >
+                <UserCheck size={15} aria-hidden="true" />
+              </IconButton>
+              {adminMenuOpen && (
+                <div className="g-menu-popover" role="menu" aria-label="Admin actions">
+                  <div style={{ padding: 'var(--space-2) var(--space-3)', borderBottom: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
+                      <strong style={{ fontSize: 'var(--text-xs)' }}>{userDisplay}</strong>
+                      <Badge variant={authState.isAdmin ? 'accent' : authState.isViewer ? 'neutral' : 'info'}>
+                        {activeIdentity?.role}
+                      </Badge>
+                    </div>
+                    <span className="g-muted" style={{ fontSize: 11 }}>{userSub}</span>
+                  </div>
+                  {!authState.isAppOwner && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="g-menu-item"
+                      onClick={() => {
+                        setAdminMenuOpen(false)
+                        void navigate({ to: '/system', search: { tab: 'settings' } as never })
+                      }}
+                    >
+                      <Settings2 size={14} aria-hidden="true" />
+                      <span>System & settings</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="g-menu-item is-danger"
+                    onClick={() => void handleSignOut()}
+                  >
+                    <LogOut size={14} aria-hidden="true" />
+                    <span>Sign out</span>
+                  </button>
+                </div>
+              )}
+            </div>
         </div>
       </header>
 
@@ -269,7 +392,7 @@ export function Shell() {
           </div>
 
           <nav className="g-nav-list" aria-label="Primary">
-            {NAV_ITEMS.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon
               const active = isNavActive(activePath, item.to)
               return (
@@ -324,7 +447,33 @@ export function Shell() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
           >
-            <Outlet />
+            {sessionExpired && (
+              <div style={{ marginBottom: 'var(--space-4)' }}>
+                <Banner
+                  tone="warning"
+                  art={null}
+                  dismissible={false}
+                  title="Your session expired"
+                  description="Sign in again to resume without losing any unsaved edits on this page."
+                  action={{ label: 'Sign in again', onClick: () => setReauthOpen(true) }}
+                />
+              </div>
+            )}
+            {routeForbidden ? (
+              <Card variant="plain">
+                <h2 className="g-card-title">403 — Access restricted</h2>
+                <p className="g-card-desc">
+                  Your current role (<code className="g-mono">{authState.role}</code>) does not have permission to open this page.
+                </p>
+                <div style={{ marginTop: 'var(--space-4)' }}>
+                  <Button variant="primary" onClick={() => void navigate({ to: authState.isAppOwner ? '/apps' : '/' })}>
+                    Return to allowed area
+                  </Button>
+                </div>
+              </Card>
+            ) : (
+              <Outlet />
+            )}
           </motion.div>
         </main>
       </div>
@@ -408,7 +557,22 @@ export function Shell() {
         </div>
       </Sheet>
 
+      <Sheet
+        open={reauthOpen}
+        onOpenChange={setReauthOpen}
+        title="Re-authenticate session"
+        description="Sign in again to keep working on this page."
+      >
+        <AdminGate
+          inline
+          notice={authNotice}
+          authConfig={authCfgQuery.data}
+          onAuthenticated={handleAuthenticated}
+        />
+      </Sheet>
+
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     </div>
+    </AuthContext.Provider>
   )
 }

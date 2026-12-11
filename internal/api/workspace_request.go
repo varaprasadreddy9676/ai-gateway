@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/workspace"
 )
 
 type workspaceRequest struct {
@@ -36,7 +37,10 @@ func (s *Server) validateWorkspaceRequest(r *http.Request, app string, in worksp
 	readRoot := strings.TrimSpace(os.Getenv("GW_WORKSPACE_ROOT"))
 	writeRoot := strings.TrimSpace(os.Getenv("GW_WORKSPACE_RW_ROOT"))
 	var allowRead, allowWrite bool
-	err := s.Store.DB.QueryRow(r.Context(), `SELECT allow_workspaces, allow_workspace_writes FROM applications WHERE id=$1`, app).Scan(&allowRead, &allowWrite)
+	var wsMode string
+	var wsUID, wsGID int
+	err := s.Store.DB.QueryRow(r.Context(), `SELECT allow_workspaces, allow_workspace_writes, workspace_access_mode, workspace_runner_uid, workspace_runner_gid FROM applications WHERE id=$1`, app).
+		Scan(&allowRead, &allowWrite, &wsMode, &wsUID, &wsGID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return 500, "internal", "internal server error"
 	}
@@ -49,11 +53,19 @@ func (s *Server) validateWorkspaceRequest(r *http.Request, app string, in worksp
 	if in.Copy && !allowWrite {
 		return 403, "workspace_write_not_allowed", "workspace copy mode requires allow_workspace_writes"
 	}
-	if _, err = runner.ResolveWorkspaceFor(readRoot, writeRoot, in.Workspace, in.Write); err != nil {
+	resolved, err := runner.ResolveWorkspaceFor(readRoot, writeRoot, in.Workspace, in.Write)
+	if err != nil {
 		if errors.Is(err, runner.ErrWorkspaceNotAllowed) {
 			return 403, "workspace_not_allowed", "workspace mounts are not allowed"
 		}
 		return 400, "invalid_workspace", "invalid workspace path"
+	}
+	checkUID, checkGID := os.Geteuid(), os.Getegid()
+	if wsMode != workspace.ModeNone || os.Getenv("GW_WORKSPACE_CHECK_UID") == "true" {
+		checkUID, checkGID = wsUID, wsGID
+	}
+	if err := workspace.CheckRunnerAccess(r.Context(), resolved, checkUID, checkGID, in.Write); errors.Is(err, workspace.ErrPermissionDenied) {
+		return 403, "workspace_permission_denied", "runner UID lacks permission for this workspace; run Prepare access in App Settings"
 	}
 	return 0, "", ""
 }

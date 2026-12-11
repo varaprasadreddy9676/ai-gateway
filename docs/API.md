@@ -5,7 +5,7 @@ The gateway exposes two HTTP APIs (default listen address `:8080`), plus an embe
 - **Public API (`/v1/*`):** used by client applications with an application API key.
 - **Admin API (`/admin/v1/*`):** used by operators to manage accounts, sign-ins, applications, keys, profiles, usage, tasks, and system status.
 
-The machine-readable OpenAPI 3.1 specification is in [`api/openapi.yaml`](../api/openapi.yaml). Operations added later, such as the probes and webhook configuration, are documented here and are not yet in the spec.
+The machine-readable OpenAPI 3.1 specification in [`api/openapi.yaml`](../api/openapi.yaml) covers 100% of `/healthz`, `/readyz`, `/v1/*`, and `/admin/v1/*` routes and is verified against the Go router and generated TypeScript client (`./scripts/openapi-check.sh`).
 
 ---
 

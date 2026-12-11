@@ -7,6 +7,9 @@ const screenshotsDir = path.resolve('screenshots')
 interface MockOptions {
   empty?: boolean
   autoSucceedLogin?: boolean
+  unauthenticated?: boolean
+  role?: 'admin' | 'operator' | 'viewer' | 'app-owner'
+  appIds?: string[]
 }
 
 interface MockState {
@@ -469,9 +472,18 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
   let profileCounter = 0
   const loginPollCounts = new Map<string, number>()
 
-  await page.addInitScript(() => {
-    sessionStorage.setItem('gateway.adminToken', 'e2e-admin')
-    localStorage.setItem('gateway.adminToken', 'e2e-admin')
+  let signedIn = !options.unauthenticated
+  const role = options.role ?? 'admin'
+  const appIds = options.appIds ?? []
+  const currentIdentity = () => ({
+    subject: 'e2e-operator',
+    email: 'operator@example.test',
+    name: 'E2E Operator',
+    role,
+    app_ids: appIds,
+    auth_method: 'token',
+    csrf_token: 'e2e-csrf-token',
+    expires_at: '2026-12-12T09:15:00Z',
   })
 
   await page.route('**/admin/v1/**', async (route) => {
@@ -479,6 +491,192 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
     const url = new URL(req.url())
     const pathname = url.pathname
     const method = req.method()
+
+    if (pathname === '/admin/v1/auth/config') {
+      await route.fulfill({
+        json: { oidc_enabled: true, break_glass_enabled: true },
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/auth/token' && method === 'POST') {
+      const body = (req.postDataJSON() ?? {}) as { token?: string }
+      if (!body.token || body.token === 'wrong') {
+        await route.fulfill({
+          status: 401,
+          json: { error: { type: 'unauthorized', message: 'invalid admin token', request_id: 'e2e-auth-401', details: null } },
+        })
+        return
+      }
+      signedIn = true
+      await route.fulfill({ json: currentIdentity() })
+      return
+    }
+
+    if (pathname === '/admin/v1/auth/logout' && method === 'POST') {
+      signedIn = false
+      await route.fulfill({ status: 204, body: '' })
+      return
+    }
+
+    if (pathname === '/admin/v1/me') {
+      if (!signedIn) {
+        await route.fulfill({
+          status: 401,
+          json: { error: { type: 'unauthorized', message: 'admin authentication required', request_id: 'e2e-me-401', details: null } },
+        })
+        return
+      }
+      await route.fulfill({ json: currentIdentity() })
+      return
+    }
+
+    if (pathname === '/admin/v1/observability/summary') {
+      await route.fulfill({
+        json: {
+          window: url.searchParams.get('window') || '1h',
+          generated_at: '2026-12-10T09:15:00Z',
+          requests: { total: 42, errors: 1, error_rate: 0.0238, p50_ms: 180, p95_ms: 920 },
+          tasks: { queued: 2, running: 1, succeeded: 38, failed: 1, cancelled: 0 },
+          queue: { oldest_seconds: 12, p95_wait_ms: 340 },
+          workers: { online: 2, stale: 0 },
+          accounts: { up: 1, down: 0, cooldown: 0 },
+        },
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/observability/series') {
+      await route.fulfill({
+        json: {
+          metric: url.searchParams.get('metric') || 'tasks',
+          window: url.searchParams.get('window') || '1h',
+          step: 60,
+          points: [
+            { at: '2026-12-10T09:00:00Z', succeeded: 18, failed: 0, cancelled: 0, queued: 1, requests: 20, errors: 0, p50_ms: 160, p95_ms: 700, cost_usd: 0.42 },
+            { at: '2026-12-10T09:10:00Z', succeeded: 20, failed: 1, cancelled: 0, queued: 2, requests: 22, errors: 1, p50_ms: 190, p95_ms: 920, cost_usd: 0.51 },
+          ],
+        },
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/observability/breakdown') {
+      await route.fulfill({
+        json: {
+          window: url.searchParams.get('window') || '1h',
+          group_by: url.searchParams.get('group_by') || 'app',
+          items: [
+            {
+              key: 'app-demo',
+              label: 'Console demo',
+              tasks: 42,
+              failures: 1,
+              p95_ms: 920,
+              input_tokens: 12000,
+              output_tokens: 4500,
+              cost_usd: 0.93,
+              inflight: 1,
+            },
+          ],
+        },
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/audit') {
+      const items = [
+        {
+          id: 501,
+          at: '2026-12-10T09:14:00Z',
+          actor: 'operator@example.test',
+          auth_method: 'token',
+          request_id: 'req-audit-501',
+          ip: '127.0.0.1',
+          user_agent: 'Playwright',
+          action: 'application.create',
+          resource_type: 'application',
+          resource_id: 'app-demo',
+          app_id: 'app-demo',
+          status: 'success',
+          error_type: '',
+          summary: 'Created application Console demo',
+          before: null,
+          after: { name: 'Console demo', disabled: false },
+        },
+      ]
+      const actFilter = url.searchParams.get('action') || ''
+      await route.fulfill({
+        json: {
+          items: actFilter ? items.filter((it) => it.action.includes(actFilter)) : items,
+          next_cursor: null,
+        },
+      })
+      return
+    }
+
+    if (pathname.startsWith('/admin/v1/audit/')) {
+      await route.fulfill({
+        json: {
+          id: 501,
+          at: '2026-12-10T09:14:00Z',
+          actor: 'operator@example.test',
+          auth_method: 'token',
+          request_id: 'req-audit-501',
+          ip: '127.0.0.1',
+          user_agent: 'Playwright',
+          action: 'application.create',
+          resource_type: 'application',
+          resource_id: 'app-demo',
+          app_id: 'app-demo',
+          status: 'success',
+          error_type: '',
+          summary: 'Created application Console demo',
+          before: null,
+          after: { name: 'Console demo', disabled: false },
+        },
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/usage/prices') {
+      if (method === 'POST') {
+        const body = req.postDataJSON() as Record<string, unknown>
+        await route.fulfill({
+          status: 201,
+          json: {
+            id: 99,
+            engine: String(body.engine ?? 'openai'),
+            model: String(body.model ?? 'gpt-4o-mini'),
+            input_micros_per_1m: Number(body.input_micros_per_1m ?? 150000),
+            output_micros_per_1m: Number(body.output_micros_per_1m ?? 600000),
+            cached_input_micros_per_1m: Number(body.cached_input_micros_per_1m ?? 0),
+            reasoning_micros_per_1m: Number(body.reasoning_micros_per_1m ?? 0),
+            effective_from: '2026-12-10T00:00:00Z',
+            created_at: '2026-12-10T00:00:00Z',
+          },
+        })
+        return
+      }
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              id: 1,
+              engine: 'openai',
+              model: 'gpt-4o-mini',
+              input_micros_per_1m: 150000,
+              output_micros_per_1m: 600000,
+              cached_input_micros_per_1m: 75000,
+              reasoning_micros_per_1m: 0,
+              effective_from: '2026-12-01T00:00:00Z',
+              created_at: '2026-12-01T00:00:00Z',
+            },
+          ],
+        },
+      })
+      return
+    }
 
     if (pathname === '/admin/v1/system') {
       await route.fulfill({
@@ -520,6 +718,31 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
             },
           ],
           worker: { online: true, last_heartbeat: '2026-12-10T09:15:00Z' },
+          workers: [
+            {
+              worker_id: 'worker-alpha',
+              role: 'all',
+              version: '0.4.2',
+              started_at: '2026-12-10T08:00:00Z',
+              last_seen: '2026-12-10T09:15:00Z',
+              age_seconds: 2,
+              leader: true,
+              status: 'online',
+              running_tasks: 1,
+            },
+            {
+              worker_id: 'worker-beta',
+              role: 'tasks',
+              version: '0.4.2',
+              started_at: '2026-12-10T08:05:00Z',
+              last_seen: '2026-12-10T09:14:58Z',
+              age_seconds: 4,
+              leader: false,
+              status: 'online',
+              running_tasks: 0,
+            },
+          ],
+          queue: { depth: 2, oldest_seconds: 12 },
           config: {
             log_stream_level: 'info',
             log_retention: '168h',
@@ -689,6 +912,112 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
         }
       }
 
+      if (sub === 'webhooks/health') {
+        await route.fulfill({
+          json: {
+            configured: true,
+            url: app?.webhook_url || 'https://hooks.example.test/gw',
+            key_id: 'wk-1',
+            total: 10,
+            delivered: 9,
+            retry: 0,
+            pending: 0,
+            dead: 1,
+            last_success_at: '2026-12-10T09:15:00Z',
+            last_failure_at: '2026-12-10T09:12:00Z',
+          },
+        })
+        return
+      }
+
+      if (sub === 'webhooks/deliveries') {
+        await route.fulfill({
+          json: {
+            items: [
+              {
+                id: 71,
+                application_id: appId,
+                event: 'task.completed',
+                task_id: 'task-admin-1',
+                payload: { status: 'succeeded' },
+                status: 'dead',
+                attempts: 1,
+                last_status_code: 400,
+                last_error: 'HTTP 400 Bad Request',
+                created_at: '2026-12-10T09:12:00Z',
+              },
+            ],
+            next_cursor: null,
+          },
+        })
+        return
+      }
+
+      if (sub === 'webhooks/rotate-secret' && method === 'POST') {
+        await route.fulfill({
+          json: {
+            key_id: 'wk-2',
+            secret: 'rotated-webhook-secret-once-revealed',
+            prev_key_id: 'wk-1',
+            overlap_expires_at: '2026-12-11T09:15:00Z',
+          },
+        })
+        return
+      }
+
+      if (sub.endsWith('/retry') && method === 'POST') {
+        await route.fulfill({
+          status: 202,
+          json: {
+            id: 71,
+            application_id: appId,
+            event: 'task.completed',
+            task_id: 'task-admin-1',
+            payload: { status: 'succeeded' },
+            status: 'pending',
+            attempts: 1,
+            last_error: '',
+            created_at: '2026-12-10T09:12:00Z',
+          },
+        })
+        return
+      }
+
+      if (sub === 'workspace-access') {
+        await route.fulfill({
+          json: {
+            application_id: appId,
+            mode: 'acl_read',
+            runner_uid: 65532,
+            runner_gid: 65532,
+            roots: { read_root: '/srv/workspaces', write_root: '/srv/workspaces-rw' },
+            last_operation: null,
+          },
+        })
+        return
+      }
+
+      if (sub === 'workspace-access/apply' && method === 'POST') {
+        await route.fulfill({
+          json: {
+            id: 'op-acl-1',
+            actor: 'operator@example.test',
+            mode: 'acl_read',
+            runner_uid: 65532,
+            runner_gid: 65532,
+            root_path: '/srv/workspaces',
+            rel_path: 'repo',
+            resolved_path: '/srv/workspaces/repo',
+            recursive: true,
+            dirs_updated: 3,
+            files_updated: 14,
+            status: 'succeeded',
+            created_at: '2026-12-10T09:15:00Z',
+          },
+        })
+        return
+      }
+
       if (sub === 'details') {
         const account = state.accounts.find((a) => a.id === accountId) ?? DEFAULT_ACCOUNT
         await route.fulfill({
@@ -855,6 +1184,112 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
           await route.fulfill({ status: 204, body: '' })
           return
         }
+      }
+
+      if (sub === 'webhooks/health') {
+        await route.fulfill({
+          json: {
+            configured: true,
+            url: app?.webhook_url || 'https://hooks.example.test/gw',
+            key_id: 'wk-1',
+            total: 10,
+            delivered: 9,
+            retry: 0,
+            pending: 0,
+            dead: 1,
+            last_success_at: '2026-12-10T09:15:00Z',
+            last_failure_at: '2026-12-10T09:12:00Z',
+          },
+        })
+        return
+      }
+
+      if (sub === 'webhooks/deliveries') {
+        await route.fulfill({
+          json: {
+            items: [
+              {
+                id: 71,
+                application_id: appId,
+                event: 'task.completed',
+                task_id: 'task-admin-1',
+                payload: { status: 'succeeded' },
+                status: 'dead',
+                attempts: 1,
+                last_status_code: 400,
+                last_error: 'HTTP 400 Bad Request',
+                created_at: '2026-12-10T09:12:00Z',
+              },
+            ],
+            next_cursor: null,
+          },
+        })
+        return
+      }
+
+      if (sub === 'webhooks/rotate-secret' && method === 'POST') {
+        await route.fulfill({
+          json: {
+            key_id: 'wk-2',
+            secret: 'rotated-webhook-secret-once-revealed',
+            prev_key_id: 'wk-1',
+            overlap_expires_at: '2026-12-11T09:15:00Z',
+          },
+        })
+        return
+      }
+
+      if (sub.endsWith('/retry') && method === 'POST') {
+        await route.fulfill({
+          status: 202,
+          json: {
+            id: 71,
+            application_id: appId,
+            event: 'task.completed',
+            task_id: 'task-admin-1',
+            payload: { status: 'succeeded' },
+            status: 'pending',
+            attempts: 1,
+            last_error: '',
+            created_at: '2026-12-10T09:12:00Z',
+          },
+        })
+        return
+      }
+
+      if (sub === 'workspace-access') {
+        await route.fulfill({
+          json: {
+            application_id: appId,
+            mode: 'acl_read',
+            runner_uid: 65532,
+            runner_gid: 65532,
+            roots: { read_root: '/srv/workspaces', write_root: '/srv/workspaces-rw' },
+            last_operation: null,
+          },
+        })
+        return
+      }
+
+      if (sub === 'workspace-access/apply' && method === 'POST') {
+        await route.fulfill({
+          json: {
+            id: 'op-acl-1',
+            actor: 'operator@example.test',
+            mode: 'acl_read',
+            runner_uid: 65532,
+            runner_gid: 65532,
+            root_path: '/srv/workspaces',
+            rel_path: 'repo',
+            resolved_path: '/srv/workspaces/repo',
+            recursive: true,
+            dirs_updated: 3,
+            files_updated: 14,
+            status: 'succeeded',
+            created_at: '2026-12-10T09:15:00Z',
+          },
+        })
+        return
       }
 
       if (sub === 'details') {
@@ -1761,4 +2196,54 @@ test('10. Captures screenshots of all 7 pages in light and dark themes at 1280x8
       })
     }
   }
+})
+
+test('11. Enterprise auth gate: break-glass admin login unlocks console and displays role', async ({
+  page,
+}) => {
+  await mockApi(page, { unauthenticated: true })
+  await page.goto('/console/')
+  await expect(page.getByRole('button', { name: /Sign in with SSO/i })).toBeVisible()
+  await page.getByRole('button', { name: /Use break-glass admin token/i }).click()
+  await expect(page.getByLabel(/Break-glass admin token/i)).toBeVisible()
+  await page.getByLabel(/Break-glass admin token/i).fill('e2e-break-glass')
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible()
+  await page.getByRole('button', { name: 'Admin menu' }).click()
+  await expect(page.getByText('operator@example.test').first()).toBeVisible()
+})
+
+test('12. System Observability, HA Workers, and Audit log tabs render metrics and entries', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await page.goto('/console/system')
+  await expect(page.getByText('worker-alpha').first()).toBeVisible()
+  await expect(page.getByRole('tab', { name: /Observability/i })).toBeVisible()
+  await page.getByRole('tab', { name: /Observability/i }).click()
+  await expect(page.getByText('920 ms / 180 ms')).toBeVisible()
+  await page.getByRole('tab', { name: 'Audit' }).click()
+  await expect(page.getByText('Application created')).toBeVisible()
+})
+
+test('13. App Webhooks rotation, Workspace Access panel, and Usage Model Prices modal work', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await page.goto('/console/apps/app-demo?tab=webhooks')
+  await expect(page.getByText('wk-1')).toBeVisible()
+  await expect(page.getByText('HTTP 400 Bad Request')).toBeVisible()
+  await page.getByRole('button', { name: /Rotate secret/i }).click()
+  const confirmDialog = page.getByRole('dialog', { name: /Rotate webhook signing secret\?/i })
+  await expect(confirmDialog).toBeVisible()
+  await confirmDialog.getByRole('button', { name: /Rotate secret/i }).click()
+  await expect(page.getByText('rotated-webhook-secret-once-revealed').first()).toBeVisible()
+
+  await page.goto('/console/apps/app-demo?tab=settings')
+  await expect(page.getByText(/Workspace access/i).first()).toBeVisible()
+
+  await page.goto('/console/activity')
+  await page.getByRole('tab', { name: 'Usage' }).click()
+  await page.getByRole('button', { name: 'Model prices' }).click()
+  await expect(page.getByText('gpt-4o-mini')).toBeVisible()
 })

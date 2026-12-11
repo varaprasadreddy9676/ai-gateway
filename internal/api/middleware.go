@@ -5,6 +5,11 @@ import (
 	"net/http"
 	"runtime/debug"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/telemetry"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // recoverPanic turns a handler panic into the standard error envelope instead of dropping the
@@ -53,25 +58,52 @@ func (w *statusRecorder) Flush() {
 	}
 }
 
+func traceMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := telemetry.ExtractHTTP(r)
+		ctx, span := telemetry.Tracer().Start(ctx, "http.server request",
+			trace.WithSpanKind(trace.SpanKindServer),
+			trace.WithAttributes(attribute.String("request_id", requestIDFrom(r))),
+		)
+		defer span.End()
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 // requestLog records one structured line per request. Health probes are skipped: they run
 // every few seconds and would bury real traffic.
-func requestLog(next http.Handler) http.Handler {
+func (s *Server) requestLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
 		next.ServeHTTP(rec, r)
-		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
-			return
-		}
+		dur := time.Since(start)
 		status := rec.status
 		if status == 0 {
 			status = http.StatusOK
 		}
-		slog.Info("request",
+		routePattern := "unknown"
+		if rc := chi.RouteContext(r.Context()); rc != nil {
+			if pat := rc.RoutePattern(); pat != "" {
+				routePattern = pat
+			}
+		}
+		if s.Metrics != nil {
+			s.Metrics.RecordHTTP(routePattern, r.Method, status, dur)
+		}
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+			return
+		}
+		slog.InfoContext(r.Context(), "request",
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", status,
-			"duration_ms", time.Since(start).Milliseconds(),
+			"duration_ms", dur.Milliseconds(),
 			"request_id", requestIDFrom(r))
 	})
+}
+
+// requestLog standalone wrapper preserves existing unit test compatibility.
+func requestLog(next http.Handler) http.Handler {
+	return (&Server{}).requestLog(next)
 }

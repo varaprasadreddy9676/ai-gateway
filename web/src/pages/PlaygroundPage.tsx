@@ -41,6 +41,8 @@ import {
   ThinkingOrb,
 } from '../components'
 import { getAdminToken } from '../lib/auth'
+import { profileSupportsCapability } from '../lib/capabilities'
+import { useEngineRegistry } from '../lib/engines'
 import { useTheme } from '../lib/useTheme'
 import { PlaygroundInspector, type PlaygroundEvent } from './playground/PlaygroundInspector'
 import { MediaPanel } from './playground/MediaPanel'
@@ -268,7 +270,9 @@ export function PlaygroundPage() {
   const effectiveKey = savedKey || keyInput.trim()
   const showKeyField = Boolean(appId) && (!savedKey || editingKey)
   const selectedAppName = apps.find((a) => a.id === appId)?.name ?? ''
+  const { engines: registryEngines } = useEngineRegistry()
   const selectedProfileObj = profiles.find((p) => p.name === profile)
+  const profileSupportsVision = profileSupportsCapability(selectedProfileObj, registryEngines, 'vision')
 
   function pushEvent(type: string, data: string) {
     setEvents((prev) => [
@@ -1077,7 +1081,11 @@ export function PlaygroundPage() {
 
         {Boolean(error) && (
           <ErrorCard
-            title="Request failed"
+            title={
+              error instanceof ApiError && error.type === 'incompatible_profile'
+                ? 'Incompatible profile capabilities'
+                : 'Request failed'
+            }
             error={error}
             onRetry={() => {
               if (busy) return
@@ -1385,13 +1393,21 @@ export function PlaygroundPage() {
                       type="button"
                       size="sm"
                       variant="secondary"
+                      disabled={!profileSupportsVision}
+                      title={!profileSupportsVision ? 'Selected profile targets lack vision/image capability' : undefined}
                       icon={<Paperclip size={13} />}
                       onClick={() => fileInputRef.current?.click()}
                     >
                       Attach files
                     </Button>
                     <span>
-                      <Kbd>⌘</Kbd> <Kbd>↵</Kbd> to send · drop files to attach
+                      {profileSupportsVision ? (
+                        <>
+                          <Kbd>⌘</Kbd> <Kbd>↵</Kbd> to send · drop files to attach
+                        </>
+                      ) : (
+                        'Profile lacks vision support for image attachments'
+                      )}
                     </span>
                   </div>
 

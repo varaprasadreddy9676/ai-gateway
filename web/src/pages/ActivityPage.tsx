@@ -11,6 +11,7 @@ import {
   Badge,
   Button,
   Card,
+  CostBasisBadge,
   EmptyState,
   ErrorCard,
   PageHeader,
@@ -21,6 +22,7 @@ import {
   StatusPill,
   Switch,
   Tabs,
+  formatNullableCost,
   type SelectOption,
   type TabItem,
 } from '../components'
@@ -621,6 +623,12 @@ export function ActivityPage() {
                                   </span>
                                 </>
                               )}
+                            </span>
+                            <span className="g-activity-metric" title="Cost and basis">
+                              <span className="g-mono">
+                                {formatNullableCost(row.cost_micros, row.cost_usd)}
+                              </span>
+                              <CostBasisBadge basis={row.cost_basis} source={row.usage_source} />
                             </span>
                             <span className="g-activity-metric" title="Duration">
                               <Timer size={12} aria-hidden="true" />

@@ -69,7 +69,7 @@ func testServerWithModelGW(t *testing.T, backend modelgw.Backend, submitters ...
 	if apiTestStore == nil {
 		t.Skip("PostgreSQL via Docker is unavailable")
 	}
-	if _, err := apiTestStore.DB.Exec(context.Background(), `TRUNCATE requests, sessions, task_events, tasks, profile_targets, profiles, application_accounts, app_keys, applications, accounts, services_heartbeat, engine_versions CASCADE`); err != nil {
+	if _, err := apiTestStore.DB.Exec(context.Background(), `TRUNCATE model_prices, requests, sessions, task_events, tasks, profile_targets, profiles, application_accounts, app_keys, applications, accounts, services_heartbeat, engine_versions CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	tokenPath := t.TempDir() + "/admin-token"

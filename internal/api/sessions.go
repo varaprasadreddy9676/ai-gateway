@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/profiles"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/sessions"
 )
 
@@ -33,6 +34,17 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		Copy:      in.WorkspaceCopy,
 	}, "invalid_session"); status != 0 {
 		fail(w, r, status, typ, message, nil)
+		return
+	}
+	sessionReqs := []string{"sessions"}
+	if in.WorkspaceWrite {
+		sessionReqs = append(sessionReqs, "workspaceWrite")
+	}
+	if comp, compErr := profiles.CheckCompatibility(r.Context(), s.Store, in.Profile, sessionReqs); compErr == nil && comp.ProfileExists && comp.TotalTargets > 0 && comp.CompatibleTargets == 0 {
+		fail(w, r, http.StatusUnprocessableEntity, "incompatible_profile", "profile has no target supporting sessions and requested options", map[string]any{
+			"required":          comp.Required,
+			"missing_by_target": comp.MissingByTarget,
+		})
 		return
 	}
 	v, err := s.Sessions.Create(r.Context(), appID(r), in.Profile, randomID(), sessions.Options{

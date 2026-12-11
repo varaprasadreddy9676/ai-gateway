@@ -3,7 +3,9 @@ import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { useAuth } from '../../app/AuthContext'
 import type { Api, Application } from '../../api'
+import { WorkspaceAccessCard } from './WorkspaceAccessCard'
 import {
   Button,
   Card,
@@ -29,6 +31,8 @@ export interface AppSettingsTabProps {
 }
 
 export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps) {
+  const { canManageBudgets, canManageApps } = useAuth()
+  const readOnly = !canManageApps
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [name, setName] = useState(app.name)
@@ -37,6 +41,7 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
   const [priority, setPriority] = useState(String(app.priority ?? 2))
   const [budget, setBudget] = useState(String(app.budget_usd ?? 0))
   const [budgetAlert, setBudgetAlert] = useState(String(app.budget_alert_pct ?? 80))
+  const [budgetBasis, setBudgetBasis] = useState(app.budget_basis || 'reported_only')
   const [error, setError] = useState<unknown>(null)
   const [webhookUrl, setWebhookUrl] = useState(app.webhook_url ?? '')
   const [webhookSecret, setWebhookSecret] = useState('')
@@ -49,7 +54,8 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
     setPriority(String(app.priority ?? 2))
     setBudget(String(app.budget_usd ?? 0))
     setBudgetAlert(String(app.budget_alert_pct ?? 80))
-  }, [app.id, app.name, app.group_name, app.max_inflight, app.priority, app.budget_usd, app.budget_alert_pct])
+    setBudgetBasis(app.budget_basis || 'reported_only')
+  }, [app.id, app.name, app.group_name, app.max_inflight, app.priority, app.budget_usd, app.budget_alert_pct, app.budget_basis])
 
   useEffect(() => {
     setWebhookUrl(app.webhook_url ?? '')
@@ -74,7 +80,8 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
     inflight !== storedInflight ||
     Number(priority) !== storedPriority ||
     budgetValue !== (app.budget_usd ?? 0) ||
-    alertValue !== (app.budget_alert_pct ?? 80)
+    alertValue !== (app.budget_alert_pct ?? 80) ||
+    budgetBasis !== (app.budget_basis || 'reported_only')
   const canSave = trimmedName.length > 0 && inflightValid && budgetValid && alertValid && isDirty
 
   const updateMutation = useMutation({
@@ -86,6 +93,7 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
       priority?: number
       budget_usd?: number
       budget_alert_pct?: number
+      budget_basis?: string
     }) =>
       api.request<Application>(`/admin/v1/applications/${encodeURIComponent(app.id)}`, {
         method: 'PUT',
@@ -126,15 +134,14 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
 
   function handleSave(e: FormEvent) {
     e.preventDefault()
-    if (!canSave || updateMutation.isPending) return
+    if (!canSave || readOnly || updateMutation.isPending) return
     updateMutation.mutate({
       name: trimmedName,
       ...(trimmedGroup ? { group_name: trimmedGroup } : {}),
       disabled: app.disabled,
       max_inflight: inflight,
       priority: Number(priority),
-      budget_usd: budgetValue,
-      budget_alert_pct: alertValue,
+      ...(canManageBudgets ? { budget_usd: budgetValue, budget_alert_pct: alertValue, budget_basis: budgetBasis } : {}),
     })
   }
 
@@ -265,9 +272,11 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
               label="Monthly budget (USD)"
               htmlFor="settings-budget"
               hint={
-                budgetValid && budgetSpentUsd !== undefined
-                  ? `Spent this month: $${budgetSpentUsd.toFixed(2)} · 0 disables the budget`
-                  : '0 disables the budget'
+                !canManageBudgets
+                  ? 'Admin role required to edit budgets'
+                  : budgetValid && budgetSpentUsd !== undefined
+                    ? `Spent this month: $${budgetSpentUsd.toFixed(2)} · 0 disables the budget`
+                    : '0 disables the budget'
               }
               error={budgetValid ? undefined : 'Enter 0 or more'}
             >
@@ -277,6 +286,7 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
                 min={0}
                 step="0.01"
                 value={budget}
+                disabled={!canManageBudgets}
                 invalid={!budgetValid}
                 onChange={(e) => setBudget(e.target.value)}
               />
@@ -284,7 +294,7 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
             <Field
               label="Budget alert threshold (%)"
               htmlFor="settings-budget-alert"
-              hint="One budget.alert webhook per month at this percentage"
+              hint={!canManageBudgets ? 'Admin role required' : 'One budget.alert webhook per month at this percentage'}
               error={alertValid ? undefined : 'Between 1 and 100'}
             >
               <TextInput
@@ -294,17 +304,34 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
                 max={100}
                 step={1}
                 value={budgetAlert}
+                disabled={!canManageBudgets}
                 invalid={!alertValid}
                 onChange={(e) => setBudgetAlert(e.target.value)}
               />
             </Field>
           </div>
+          <Field
+            label="Budget cost basis"
+            htmlFor="settings-budget-basis"
+            hint={`Effective basis: ${budgetBasis === 'include_estimated' ? 'Provider reported + model price estimates' : 'Provider reported costs only'}`}
+          >
+            <Select
+              id="settings-budget-basis"
+              value={budgetBasis}
+              disabled={!canManageBudgets}
+              onChange={setBudgetBasis}
+              options={[
+                { value: 'reported_only', label: 'Reported costs only (exclude estimates)' },
+                { value: 'include_estimated', label: 'Include price-table estimates' },
+              ]}
+            />
+          </Field>
           <div>
             <Button
               type="submit"
               variant="primary"
               loading={updateMutation.isPending}
-              disabled={!canSave}
+              disabled={!canSave || readOnly}
             >
               Save changes
             </Button>
@@ -395,6 +422,8 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
         </form>
       </Card>
 
+      <WorkspaceAccessCard app={app} api={api} />
+
       <Card
         title="App status"
         description="Disabled apps reject all incoming requests using their keys without deleting keys or history."
@@ -410,6 +439,7 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
             <Button
               variant="secondary"
               loading={updateMutation.isPending}
+              disabled={readOnly}
               onClick={() =>
                 updateMutation.mutate({
                   name: app.name,
@@ -429,7 +459,7 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
               triggerSize="md"
               confirmLabel="Disable app"
               tone="danger"
-              disabled={updateMutation.isPending}
+              disabled={readOnly || updateMutation.isPending}
               onConfirm={async () => {
                 await updateMutation.mutateAsync({
                   name: app.name,
@@ -460,6 +490,7 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
             triggerVariant="danger"
             triggerSize="md"
             confirmLabel="Delete app"
+            disabled={readOnly}
             onConfirm={handleDelete}
           />
         </div>

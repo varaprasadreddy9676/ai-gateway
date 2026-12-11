@@ -53,7 +53,7 @@ func (s *Service) Start(ctx context.Context, accountID string) (Session, error) 
 	}
 	if a.Engine == "custom" {
 		var raw []byte
-		if err := s.Store.DB.QueryRow(ctx, `SELECT config FROM accounts WHERE id=$1`, accountID).Scan(&raw); err != nil {
+		if err := s.Store.Conn(ctx).QueryRow(ctx, `SELECT config FROM accounts WHERE id=$1`, accountID).Scan(&raw); err != nil {
 			return Session{}, err
 		}
 		var config map[string]any
@@ -64,7 +64,7 @@ func (s *Service) Start(ctx context.Context, accountID string) (Session, error) 
 		}
 	}
 	id := randomID()
-	if _, err = s.Store.DB.Exec(ctx, `INSERT INTO login_sessions(id,account_id,status) VALUES($1,$2,'requested')`, id, accountID); err != nil {
+	if _, err = s.Store.Conn(ctx).Exec(ctx, `INSERT INTO login_sessions(id,account_id,status) VALUES($1,$2,'requested')`, id, accountID); err != nil {
 		return Session{}, err
 	}
 	return s.Get(ctx, id)
@@ -92,13 +92,13 @@ func (s *Service) Input(ctx context.Context, id, text string) error {
 }
 
 func (s *Service) Cancel(ctx context.Context, id string) error {
-	tag, err := s.Store.DB.Exec(ctx, `UPDATE login_sessions SET cancel_requested=true WHERE id=$1 AND status IN ('requested','pending','waiting_for_user')`, id)
+	tag, err := s.Store.Conn(ctx).Exec(ctx, `UPDATE login_sessions SET cancel_requested=true WHERE id=$1 AND status IN ('requested','pending','waiting_for_user')`, id)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		var exists bool
-		if err = s.Store.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM login_sessions WHERE id=$1)`, id).Scan(&exists); err != nil {
+		if err = s.Store.Conn(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM login_sessions WHERE id=$1)`, id).Scan(&exists); err != nil {
 			return err
 		}
 		if !exists {
@@ -110,28 +110,28 @@ func (s *Service) Cancel(ctx context.Context, id string) error {
 
 func (s *Service) TestAccount(ctx context.Context, id string) error {
 	var exists bool
-	if err := s.Store.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE id=$1)`, id).Scan(&exists); err != nil {
+	if err := s.Store.Conn(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE id=$1)`, id).Scan(&exists); err != nil {
 		return err
 	}
 	if !exists {
 		return store.ErrNotFound
 	}
-	_, err := s.Store.DB.Exec(ctx, `INSERT INTO account_jobs(account_id,kind,status) VALUES($1,'check','requested') ON CONFLICT(account_id) DO UPDATE SET kind='check',status='requested',updated_at=now()`, id)
+	_, err := s.Store.Conn(ctx).Exec(ctx, `INSERT INTO account_jobs(account_id,kind,status) VALUES($1,'check','requested') ON CONFLICT(account_id) DO UPDATE SET kind='check',status='requested',updated_at=now()`, id)
 	if err == nil {
-		_, _ = s.Store.DB.Exec(ctx, `UPDATE accounts SET health='unknown',health_detail='health check queued' WHERE id=$1`, id)
+		_, _ = s.Store.Conn(ctx).Exec(ctx, `UPDATE accounts SET health='unknown',health_detail='health check queued' WHERE id=$1`, id)
 	}
 	return err
 }
 
 func (s *Service) RefreshModels(ctx context.Context, id string) error {
 	var engine string
-	if err := s.Store.DB.QueryRow(ctx, `SELECT engine FROM accounts WHERE id=$1`, id).Scan(&engine); err != nil {
+	if err := s.Store.Conn(ctx).QueryRow(ctx, `SELECT engine FROM accounts WHERE id=$1`, id).Scan(&engine); err != nil {
 		return err
 	}
 	if engine != "codex" && engine != "claude_code" && engine != "agy" {
 		return errors.New("model catalog is not supported for this account engine")
 	}
-	_, err := s.Store.DB.Exec(ctx, `INSERT INTO account_jobs(account_id,kind,status) VALUES($1,'models','requested') ON CONFLICT(account_id) DO UPDATE SET kind='models',status='requested',updated_at=now()`, id)
+	_, err := s.Store.Conn(ctx).Exec(ctx, `INSERT INTO account_jobs(account_id,kind,status) VALUES($1,'models','requested') ON CONFLICT(account_id) DO UPDATE SET kind='models',status='requested',updated_at=now()`, id)
 	return err
 }
 
@@ -140,7 +140,7 @@ func (s *Service) SetAPIKey(ctx context.Context, id, key string) error {
 		return errors.New("api_key is required")
 	}
 	var authMethod string
-	if err := s.Store.DB.QueryRow(ctx, `SELECT auth_method FROM accounts WHERE id=$1`, id).Scan(&authMethod); err != nil {
+	if err := s.Store.Conn(ctx).QueryRow(ctx, `SELECT auth_method FROM accounts WHERE id=$1`, id).Scan(&authMethod); err != nil {
 		return err
 	}
 	if authMethod != "api_key" {
@@ -154,7 +154,7 @@ func (s *Service) SetAPIKey(ctx context.Context, id, key string) error {
 }
 
 func (s *Service) ClearAPIKey(ctx context.Context, id string) error {
-	tag, err := s.Store.DB.Exec(ctx, `UPDATE accounts SET secret_enc=NULL,health='unknown',health_detail=NULL WHERE id=$1`, id)
+	tag, err := s.Store.Conn(ctx).Exec(ctx, `UPDATE accounts SET secret_enc=NULL,health='unknown',health_detail=NULL WHERE id=$1`, id)
 	if err != nil {
 		return err
 	}
@@ -165,13 +165,13 @@ func (s *Service) ClearAPIKey(ctx context.Context, id string) error {
 }
 func (s *Service) Logout(ctx context.Context, id string) error {
 	var method string
-	if err := s.Store.DB.QueryRow(ctx, `SELECT auth_method FROM accounts WHERE id=$1`, id).Scan(&method); err != nil {
+	if err := s.Store.Conn(ctx).QueryRow(ctx, `SELECT auth_method FROM accounts WHERE id=$1`, id).Scan(&method); err != nil {
 		return err
 	}
 	if method == "api_key" {
 		return s.ClearAPIKey(ctx, id)
 	}
-	_, err := s.Store.DB.Exec(ctx, `INSERT INTO account_jobs(account_id,kind,status) VALUES($1,'logout','requested') ON CONFLICT(account_id) DO UPDATE SET kind='logout',status='requested',updated_at=now()`, id)
+	_, err := s.Store.Conn(ctx).Exec(ctx, `INSERT INTO account_jobs(account_id,kind,status) VALUES($1,'logout','requested') ON CONFLICT(account_id) DO UPDATE SET kind='logout',status='requested',updated_at=now()`, id)
 	return err
 }
 func (s *Service) DecryptAPIKey(ctx context.Context, id string) ([]byte, error) {

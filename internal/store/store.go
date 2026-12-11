@@ -4,18 +4,70 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"time"
 
 	"database/sql"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
 )
 
 var ErrNotFound = pgx.ErrNoRows
 
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
+
+// DBTX abstracts *pgxpool.Pool and pgx.Tx so store operations run cleanly inside
+// or outside explicit transactions.
+type DBTX interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+type txKey struct{}
+
+// WithTx runs fn inside a database transaction (or nested savepoint if ctx already has a Tx).
+func (s *Store) WithTx(ctx context.Context, fn func(context.Context) error) error {
+	if existing, ok := TxFrom(ctx); ok {
+		tx, err := existing.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		if err := fn(context.WithValue(ctx, txKey{}, tx)); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err := fn(context.WithValue(ctx, txKey{}, tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// TxFrom returns any active pgx.Tx stored on ctx.
+func TxFrom(ctx context.Context) (pgx.Tx, bool) {
+	tx, ok := ctx.Value(txKey{}).(pgx.Tx)
+	return tx, ok && tx != nil
+}
+
+// Conn returns the transaction bound to ctx, or the pool otherwise.
+func (s *Store) Conn(ctx context.Context) DBTX {
+	if tx, ok := TxFrom(ctx); ok {
+		return tx
+	}
+	return s.DB
+}
 
 type Store struct {
 	DB  *pgxpool.Pool
@@ -73,6 +125,9 @@ type Application struct {
 	Disabled             bool    `json:"disabled"`
 	AllowWorkspaces      bool    `json:"allow_workspaces"`
 	AllowWorkspaceWrites bool    `json:"allow_workspace_writes"`
+	WorkspaceAccessMode  string  `json:"workspace_access_mode"`
+	WorkspaceRunnerUID   int     `json:"workspace_runner_uid"`
+	WorkspaceRunnerGID   int     `json:"workspace_runner_gid"`
 	// MaxInflight caps queued+running tasks; 0 inherits GW_APP_MAX_INFLIGHT.
 	MaxInflight int `json:"max_inflight"`
 	// Priority is the queue priority, 1 (highest) to 4 (lowest).
@@ -83,6 +138,7 @@ type Application struct {
 	// BudgetUSD is the monthly spend limit; 0 means no budget.
 	BudgetUSD      float64 `json:"budget_usd"`
 	BudgetAlertPct int     `json:"budget_alert_pct"`
+	BudgetBasis    string  `json:"budget_basis"`
 }
 type Target struct {
 	Engine           string  `json:"engine"`
@@ -93,49 +149,60 @@ type Target struct {
 	AllowCustomModel bool    `json:"allow_custom_model,omitempty"`
 }
 type AccountModel struct {
-	AccountID     string          `json:"account_id,omitempty"`
-	Model         string          `json:"model"`
-	Label         string          `json:"label"`
-	Description   string          `json:"description"`
-	Efforts       json.RawMessage `json:"efforts"`
-	DefaultEffort string          `json:"default_effort"`
-	Speeds        json.RawMessage `json:"speeds"`
-	Visible       bool            `json:"visible"`
-	ContextWindow *int            `json:"context_window,omitempty"`
-	RefreshedAt   any             `json:"refreshed_at,omitempty"`
+	AccountID        string                     `json:"account_id,omitempty"`
+	Model            string                     `json:"model"`
+	Label            string                     `json:"label"`
+	Description      string                     `json:"description"`
+	Efforts          json.RawMessage            `json:"efforts"`
+	DefaultEffort    string                     `json:"default_effort"`
+	Speeds           json.RawMessage            `json:"speeds"`
+	Visible          bool                       `json:"visible"`
+	ContextWindow    *int                       `json:"context_window,omitempty"`
+	MaxOutput        *int                       `json:"max_output,omitempty"`
+	Tools            *bool                      `json:"tools,omitempty"`
+	Vision           *bool                      `json:"vision,omitempty"`
+	StructuredOutput *bool                      `json:"structured_output,omitempty"`
+	Capabilities     engines.EngineCapabilities `json:"capabilities"`
+	RefreshedAt      any                        `json:"refreshed_at,omitempty"`
 }
 type ModelAvailability struct {
 	AccountID string `json:"account_id"`
 	Account   string `json:"account"`
 }
 type CatalogModel struct {
-	Model         string              `json:"model"`
-	Label         string              `json:"label"`
-	Description   string              `json:"description"`
-	Efforts       []string            `json:"efforts"`
-	DefaultEffort string              `json:"default_effort"`
-	Speeds        json.RawMessage     `json:"speeds"`
-	Accounts      []ModelAvailability `json:"accounts"`
+	Model         string                     `json:"model"`
+	Label         string                     `json:"label"`
+	Description   string                     `json:"description"`
+	Efforts       []string                   `json:"efforts"`
+	DefaultEffort string                     `json:"default_effort"`
+	Speeds        json.RawMessage            `json:"speeds"`
+	Capabilities  engines.EngineCapabilities `json:"capabilities"`
+	Accounts      []ModelAvailability        `json:"accounts"`
 }
 type Profile struct {
-	ID         string          `json:"id"`
-	Name       string          `json:"name"`
-	Kind       string          `json:"kind"`
-	Capability *string         `json:"capability,omitempty"`
-	Defaults   json.RawMessage `json:"defaults"`
-	Policy     json.RawMessage `json:"policy,omitempty"`
-	TimeoutS   int             `json:"timeout_s"`
-	Targets    []Target        `json:"targets"`
+	ID                   string          `json:"id"`
+	Name                 string          `json:"name"`
+	Kind                 string          `json:"kind"`
+	Capability           *string         `json:"capability,omitempty"`
+	RequiredCapabilities []string        `json:"required_capabilities,omitempty"`
+	Defaults             json.RawMessage `json:"defaults"`
+	Policy               json.RawMessage `json:"policy,omitempty"`
+	TimeoutS             int             `json:"timeout_s"`
+	Targets              []Target        `json:"targets"`
 }
-type UsageFilter struct{ Application, Account, Engine, Profile, From, To string }
+type UsageFilter struct{ Application, Account, Engine, Profile, From, To, CostBasis string }
 type UsageSummary struct {
-	Requests          int64 `json:"requests"`
-	Failures          int64 `json:"failures"`
-	InputTokens       int64 `json:"input_tokens"`
-	OutputTokens      int64 `json:"output_tokens"`
-	CachedReadTokens  int64 `json:"cached_read_tokens"`
-	CachedWriteTokens int64 `json:"cached_write_tokens"`
-	DurationMS        int64 `json:"duration_ms"`
+	Requests          int64    `json:"requests"`
+	Failures          int64    `json:"failures"`
+	InputTokens       int64    `json:"input_tokens"`
+	OutputTokens      int64    `json:"output_tokens"`
+	CachedReadTokens  int64    `json:"cached_read_tokens"`
+	CachedWriteTokens int64    `json:"cached_write_tokens"`
+	CachedInputTokens int64    `json:"cached_input_tokens"`
+	ReasoningTokens   int64    `json:"reasoning_tokens"`
+	DurationMS        int64    `json:"duration_ms"`
+	CostMicros        *int64   `json:"cost_micros"`
+	CostUSD           *float64 `json:"cost_usd"`
 }
 type RequestRow struct {
 	ID                int64           `json:"id"`
@@ -154,6 +221,13 @@ type RequestRow struct {
 	OutputTokens      *int64          `json:"output_tokens,omitempty"`
 	CachedReadTokens  *int64          `json:"cached_read_tokens,omitempty"`
 	CachedWriteTokens *int64          `json:"cached_write_tokens,omitempty"`
+	CachedInputTokens *int64          `json:"cached_input_tokens,omitempty"`
+	ReasoningTokens   *int64          `json:"reasoning_tokens,omitempty"`
+	CostMicros        *int64          `json:"cost_micros"`
+	CostUSD           *float64        `json:"cost_usd,omitempty"`
+	CostBasis         string          `json:"cost_basis"`
+	UsageSource       string          `json:"usage_source"`
+	ReportedAt        *time.Time      `json:"reported_at,omitempty"`
 }
 
 func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
@@ -180,11 +254,11 @@ func (s *Store) UpdateAccountVersion(ctx context.Context, id, version string) er
 }
 
 func (s *Store) CreateAccount(ctx context.Context, a Account) error {
-	_, err := s.DB.Exec(ctx, `INSERT INTO accounts(id,name,engine,auth_method,config,state_volume,enabled,max_concurrency,group_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''))`, a.ID, a.Name, a.Engine, a.AuthMethod, a.Config, a.StateVolume, a.Enabled, a.MaxConcurrency, value(a.GroupName))
+	_, err := s.Conn(ctx).Exec(ctx, `INSERT INTO accounts(id,name,engine,auth_method,config,state_volume,enabled,max_concurrency,group_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''))`, a.ID, a.Name, a.Engine, a.AuthMethod, a.Config, a.StateVolume, a.Enabled, a.MaxConcurrency, value(a.GroupName))
 	return err
 }
 func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,allow_workspace_writes,max_inflight,priority,webhook_url,webhook_secret_enc IS NOT NULL,budget_usd,budget_alert_pct FROM applications ORDER BY name`)
+	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,allow_workspace_writes,max_inflight,priority,webhook_url,webhook_secret_enc IS NOT NULL,budget_usd,budget_alert_pct,budget_basis,workspace_access_mode,workspace_runner_uid,workspace_runner_gid FROM applications ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +266,7 @@ func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
 	out := []Application{}
 	for rows.Next() {
 		var a Application
-		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.AllowWorkspaceWrites, &a.MaxInflight, &a.Priority, &a.WebhookURL, &a.WebhookSecretSet, &a.BudgetUSD, &a.BudgetAlertPct); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.AllowWorkspaceWrites, &a.MaxInflight, &a.Priority, &a.WebhookURL, &a.WebhookSecretSet, &a.BudgetUSD, &a.BudgetAlertPct, &a.BudgetBasis, &a.WorkspaceAccessMode, &a.WorkspaceRunnerUID, &a.WorkspaceRunnerGID); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -200,30 +274,38 @@ func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
 	return out, rows.Err()
 }
 func (s *Store) CreateApplication(ctx context.Context, a Application) error {
-	_, err := s.DB.Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled,allow_workspaces,allow_workspace_writes,max_inflight,priority,budget_usd,budget_alert_pct) VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10)`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.AllowWorkspaceWrites, a.MaxInflight, a.Priority, a.BudgetUSD, a.BudgetAlertPct)
+	basis := a.BudgetBasis
+	if basis == "" {
+		basis = "reported_only"
+	}
+	wsMode := a.WorkspaceAccessMode
+	if wsMode == "" {
+		wsMode = "none"
+	}
+	_, err := s.Conn(ctx).Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled,allow_workspaces,allow_workspace_writes,max_inflight,priority,budget_usd,budget_alert_pct,budget_basis,workspace_access_mode,workspace_runner_uid,workspace_runner_gid) VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.AllowWorkspaceWrites, a.MaxInflight, a.Priority, a.BudgetUSD, a.BudgetAlertPct, basis, wsMode, a.WorkspaceRunnerUID, a.WorkspaceRunnerGID)
 	return err
 }
 func (s *Store) ApplicationExists(ctx context.Context, id string) (bool, error) {
 	var ok bool
-	err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM applications WHERE id=$1)`, id).Scan(&ok)
+	err := s.Conn(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM applications WHERE id=$1)`, id).Scan(&ok)
 	return ok, err
 }
 func (s *Store) CreateAppKey(ctx context.Context, id, app, prefix string, hash []byte, rateLimit int) error {
-	_, err := s.DB.Exec(ctx, `INSERT INTO app_keys(id,application_id,prefix,key_hash,rate_limit_per_minute) VALUES($1,$2,$3,$4,$5)`, id, app, prefix, hash, rateLimit)
+	_, err := s.Conn(ctx).Exec(ctx, `INSERT INTO app_keys(id,application_id,prefix,key_hash,rate_limit_per_minute) VALUES($1,$2,$3,$4,$5)`, id, app, prefix, hash, rateLimit)
 	return err
 }
 
 // SetAppKeyRateLimit changes an active key's per-minute request limit. Zero disables it.
 func (s *Store) SetAppKeyRateLimit(ctx context.Context, id string, limit int) (bool, error) {
-	tag, err := s.DB.Exec(ctx, `UPDATE app_keys SET rate_limit_per_minute=$2 WHERE id=$1 AND revoked_at IS NULL`, id, limit)
+	tag, err := s.Conn(ctx).Exec(ctx, `UPDATE app_keys SET rate_limit_per_minute=$2 WHERE id=$1 AND revoked_at IS NULL`, id, limit)
 	return tag.RowsAffected() > 0, err
 }
 func (s *Store) RevokeAppKey(ctx context.Context, id string) (bool, error) {
-	tag, err := s.DB.Exec(ctx, `UPDATE app_keys SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL`, id)
+	tag, err := s.Conn(ctx).Exec(ctx, `UPDATE app_keys SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL`, id)
 	return tag.RowsAffected() > 0, err
 }
 func (s *Store) SetApplicationAccounts(ctx context.Context, app string, ids []string) error {
-	tx, err := s.DB.Begin(ctx)
+	tx, err := s.Conn(ctx).Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -242,15 +324,19 @@ func (s *Store) SaveProfile(ctx context.Context, p Profile, create bool) error {
 	if len(p.Policy) == 0 {
 		p.Policy = json.RawMessage(`{}`)
 	}
-	tx, err := s.DB.Begin(ctx)
+	tx, err := s.Conn(ctx).Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	reqCaps, _ := json.Marshal(p.RequiredCapabilities)
+	if len(p.RequiredCapabilities) == 0 {
+		reqCaps = []byte("[]")
+	}
 	if create {
-		_, err = tx.Exec(ctx, `INSERT INTO profiles(id,name,kind,capability,defaults,timeout_s,policy) VALUES($1,$2,$3,$4,$5,$6,$7)`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy)
+		_, err = tx.Exec(ctx, `INSERT INTO profiles(id,name,kind,capability,defaults,timeout_s,policy,required_capabilities) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy, reqCaps)
 	} else {
-		tag, e := tx.Exec(ctx, `UPDATE profiles SET name=$2,kind=$3,capability=$4,defaults=$5,timeout_s=$6,policy=$7 WHERE id=$1`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy)
+		tag, e := tx.Exec(ctx, `UPDATE profiles SET name=$2,kind=$3,capability=$4,defaults=$5,timeout_s=$6,policy=$7,required_capabilities=$8 WHERE id=$1`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy, reqCaps)
 		err = e
 		if err == nil && tag.RowsAffected() == 0 {
 			return pgx.ErrNoRows
@@ -322,11 +408,16 @@ func (s *Store) MarkAppKeyUsed(ctx context.Context, app string, hash []byte) err
 }
 func (s *Store) UsageSummary(ctx context.Context, f UsageFilter) (UsageSummary, error) {
 	var u UsageSummary
-	err := s.DB.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE status<>'succeeded'),coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0),coalesce(sum(cached_read_tokens),0),coalesce(sum(cached_write_tokens),0),coalesce(sum(duration_ms),0) FROM requests WHERE ($1='' OR application_id=$1) AND ($2='' OR account_id=$2) AND ($3='' OR engine=$3) AND ($4='' OR profile=$4) AND ($5='' OR started_at >= NULLIF($5,'')::timestamptz) AND ($6='' OR started_at < NULLIF($6,'')::timestamptz)`, f.Application, f.Account, f.Engine, f.Profile, f.From, f.To).Scan(&u.Requests, &u.Failures, &u.InputTokens, &u.OutputTokens, &u.CachedReadTokens, &u.CachedWriteTokens, &u.DurationMS)
+	err := s.DB.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE status<>'succeeded'),coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0),coalesce(sum(cached_read_tokens),0),coalesce(sum(cached_write_tokens),0),coalesce(sum(coalesce(cached_input_tokens,cached_read_tokens,0)),0),coalesce(sum(coalesce(reasoning_tokens,0)),0),coalesce(sum(duration_ms),0),CASE WHEN count(cost_micros)>0 THEN sum(cost_micros) ELSE NULL END FROM requests WHERE ($1='' OR application_id=$1) AND ($2='' OR account_id=$2) AND ($3='' OR engine=$3) AND ($4='' OR profile=$4) AND ($5='' OR started_at >= NULLIF($5,'')::timestamptz) AND ($6='' OR started_at < NULLIF($6,'')::timestamptz) AND ($7='' OR cost_basis=$7)`, f.Application, f.Account, f.Engine, f.Profile, f.From, f.To, f.CostBasis).
+		Scan(&u.Requests, &u.Failures, &u.InputTokens, &u.OutputTokens, &u.CachedReadTokens, &u.CachedWriteTokens, &u.CachedInputTokens, &u.ReasoningTokens, &u.DurationMS, &u.CostMicros)
+	if u.CostMicros != nil {
+		usd := float64(*u.CostMicros) / 1_000_000.0
+		u.CostUSD = &usd
+	}
 	return u, err
 }
 func (s *Store) ListRequests(ctx context.Context, f UsageFilter, limit, offset int) ([]RequestRow, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id,application_id,profile,kind,engine,account_id,model,task_id,started_at,duration_ms,status,error,input_tokens,output_tokens,cached_read_tokens,cached_write_tokens FROM requests WHERE ($1='' OR application_id=$1) AND ($2='' OR account_id=$2) AND ($3='' OR engine=$3) AND ($4='' OR profile=$4) AND ($5='' OR started_at >= NULLIF($5,'')::timestamptz) AND ($6='' OR started_at < NULLIF($6,'')::timestamptz) ORDER BY started_at DESC,id DESC LIMIT $7 OFFSET $8`, f.Application, f.Account, f.Engine, f.Profile, f.From, f.To, limit, offset)
+	rows, err := s.DB.Query(ctx, `SELECT id,application_id,profile,kind,engine,account_id,model,task_id,started_at,duration_ms,status,error,input_tokens,output_tokens,cached_read_tokens,cached_write_tokens,COALESCE(cached_input_tokens,cached_read_tokens),reasoning_tokens,cost_micros,cost_usd,cost_basis,usage_source,reported_at FROM requests WHERE ($1='' OR application_id=$1) AND ($2='' OR account_id=$2) AND ($3='' OR engine=$3) AND ($4='' OR profile=$4) AND ($5='' OR started_at >= NULLIF($5,'')::timestamptz) AND ($6='' OR started_at < NULLIF($6,'')::timestamptz) AND ($7='' OR cost_basis=$7) ORDER BY started_at DESC,id DESC LIMIT $8 OFFSET $9`, f.Application, f.Account, f.Engine, f.Profile, f.From, f.To, f.CostBasis, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -334,8 +425,12 @@ func (s *Store) ListRequests(ctx context.Context, f UsageFilter, limit, offset i
 	out := []RequestRow{}
 	for rows.Next() {
 		var r RequestRow
-		if err := rows.Scan(&r.ID, &r.ApplicationID, &r.Profile, &r.Kind, &r.Engine, &r.AccountID, &r.Model, &r.TaskID, &r.StartedAt, &r.DurationMS, &r.Status, &r.Error, &r.InputTokens, &r.OutputTokens, &r.CachedReadTokens, &r.CachedWriteTokens); err != nil {
+		if err := rows.Scan(&r.ID, &r.ApplicationID, &r.Profile, &r.Kind, &r.Engine, &r.AccountID, &r.Model, &r.TaskID, &r.StartedAt, &r.DurationMS, &r.Status, &r.Error, &r.InputTokens, &r.OutputTokens, &r.CachedReadTokens, &r.CachedWriteTokens, &r.CachedInputTokens, &r.ReasoningTokens, &r.CostMicros, &r.CostUSD, &r.CostBasis, &r.UsageSource, &r.ReportedAt); err != nil {
 			return nil, err
+		}
+		if r.CostUSD == nil && r.CostMicros != nil {
+			usd := float64(*r.CostMicros) / 1_000_000.0
+			r.CostUSD = &usd
 		}
 		out = append(out, r)
 	}

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Route as RouteIcon } from 'lucide-react'
 import { toast } from 'sonner'
+import { useAuth } from '../app/AuthContext'
 import { createApi, type Profile } from '../api'
 import {
   Button,
@@ -19,6 +20,7 @@ import { ProfileEditorSheet } from './profiles/ProfileEditorSheet'
 import './apps-profiles-playground.css'
 
 export function ProfilesPage() {
+  const { canManageProfiles } = useAuth()
   const token = getAdminToken()
   const api = useMemo(() => createApi(token), [token])
   const queryClient = useQueryClient()
@@ -76,6 +78,7 @@ export function ProfilesPage() {
           <Button
             variant="primary"
             icon={<Plus size={15} />}
+            disabled={!canManageProfiles}
             onClick={() => setEditorMode('new')}
           >
             New profile

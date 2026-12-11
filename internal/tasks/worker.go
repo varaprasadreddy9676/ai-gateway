@@ -27,6 +27,7 @@ import (
 	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/secrets"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/usage"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/webhooks"
 )
 
@@ -46,13 +47,19 @@ func (w *riverWorker) Work(ctx context.Context, job *river.Job[Args]) error {
 }
 
 type Worker struct {
-	db        *pgxpool.Pool
-	runner    *runner.Runner
-	files     *filedata.Store
-	filesOnce sync.Once
-	filesErr  error
-	active    sync.Map
-	client    *river.Client[pgx.Tx]
+	db             *pgxpool.Pool
+	runner         *runner.Runner
+	files          *filedata.Store
+	filesOnce      sync.Once
+	filesErr       error
+	active         sync.Map
+	client         *river.Client[pgx.Tx]
+	onWebhookEvent webhooks.MetricsHook
+}
+
+// SetWebhookMetricsHook attaches an optional metrics recorder for webhook outcomes.
+func (w *Worker) SetWebhookMetricsHook(fn webhooks.MetricsHook) {
+	w.onWebhookEvent = fn
 }
 
 func NewWorker(db *pgxpool.Pool, r *runner.Runner) *Worker { return &Worker{db: db, runner: r} }
@@ -99,8 +106,9 @@ func (w *Worker) Client() (*river.Client[pgx.Tx], error) {
 	}
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &riverWorker{service: w})
-	river.AddWorker(workers, &webhooks.Worker{DB: w.db, Key: key})
-	river.AddWorker(workers, &webhooks.EventWorker{DB: w.db, Key: key})
+	river.AddWorker(workers, &webhooks.Worker{DB: w.db, Key: key, OnEvent: w.onWebhookEvent})
+	river.AddWorker(workers, &webhooks.EventWorker{DB: w.db, Key: key, OnEvent: w.onWebhookEvent})
+	river.AddWorker(workers, &webhooks.DeliveryWorker{DB: w.db, Key: key, OnEvent: w.onWebhookEvent})
 	c, err := river.NewClient(riverpgxv5.New(w.db), &river.Config{
 		Queues: map[string]river.QueueConfig{
 			"tasks":        {MaxWorkers: taskWorkers()},
@@ -148,7 +156,7 @@ func (w *Worker) RecoverStuckTasks(ctx context.Context) error {
 	var found []stale
 	for rows.Next() {
 		var t stale
-		if err = rows.Scan(&t.id, &t.attempt); err != nil {
+		if err = rows.Scan(&t.id, &t.attempt, &t.priority); err != nil {
 			rows.Close()
 			return err
 		}
@@ -194,9 +202,10 @@ func MigrateRiver(ctx context.Context, db *pgxpool.Pool) error {
 }
 
 type taskInput struct {
-	Instructions string        `json:"instructions"`
-	Files        []runner.File `json:"files"`
-	FileIDs      []string      `json:"file_ids"`
+	Instructions   string        `json:"instructions"`
+	Files          []runner.File `json:"files"`
+	FileIDs        []string      `json:"file_ids"`
+	WorkspaceWrite bool          `json:"workspace_write"`
 }
 type attemptInfo struct {
 	AccountID string `json:"account_id"`
@@ -250,7 +259,8 @@ func (w *Worker) execute(parent context.Context, id string) error {
 	if err = w.db.QueryRow(parent, "SELECT timeout_s FROM profiles WHERE name=$1", profile).Scan(&timeout); err != nil {
 		return err
 	}
-	candidate, skips, err := w.selectTaskCandidate(parent, id, app, profile)
+	reqCaps := deriveWorkerTaskRequirements(input, schema)
+	candidate, skips, err := w.selectTaskCandidate(parent, id, app, profile, reqCaps...)
 	if err == nil {
 		defer w.releaseTaskSession(context.Background(), id)
 	}
@@ -297,7 +307,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			return river.JobSnooze(time.Second)
 		}
 		triedCandidate := map[string]bool{candidate.AccountID: true}
-		candidate, skips, err = router.Select(parent, w.db, app, profile, triedCandidate)
+		candidate, skips, err = router.SelectCompatible(parent, w.db, app, profile, triedCandidate, reqCaps)
 		if err != nil {
 			if errors.Is(err, router.ErrNoEligibleAccount) {
 				return river.JobSnooze(time.Second)
@@ -316,7 +326,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 	var final runner.Result
 	var finalErr error
 	var status = "failed"
-	var accountID, engine, model string
+	var accountID, engine, model, authMethod string
 	go w.maintain(ctx, id, attempt, cancel)
 	for {
 		tried[candidate.AccountID] = true
@@ -326,7 +336,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			cancel()
 			break
 		}
-		var volume, authMethod string
+		var volume string
 		var configRaw, secretEnc []byte
 		if err = w.db.QueryRow(ctx, "SELECT state_volume,config,auth_method,secret_enc FROM accounts WHERE id=$1", accountID).Scan(&volume, &configRaw, &authMethod, &secretEnc); err != nil {
 			finalErr = err
@@ -424,7 +434,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		if state != "account_failure" || len(tried) > 5 {
 			break
 		}
-		candidate, skips, err = router.Select(ctx, w.db, app, profile, tried)
+		candidate, skips, err = router.SelectCompatible(ctx, w.db, app, profile, tried, reqCaps)
 		if err != nil {
 			if errors.Is(err, router.ErrNoEligibleAccount) {
 				raw, _ := json.Marshal(skips)
@@ -452,7 +462,29 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		}
 		writeCtx = context.Background()
 	}
-	finished, err := w.finishTask(writeCtx, id, attempt, status, final, finalErr)
+	chain, _ := json.Marshal(candidates)
+	elapsed := time.Since(started).Milliseconds()
+	cost := usage.ComputeCost(writeCtx, w.db, engine, model, started, usage.TokenCounts{
+		InputTokens:       final.InputTokens,
+		OutputTokens:      final.OutputTokens,
+		CachedInputTokens: final.CachedInputTokens,
+		ReasoningTokens:   final.ReasoningTokens,
+	}, nil, authMethod, true)
+	reqArgs := taskRequestRecord{
+		AppID:     app,
+		Profile:   profile,
+		Engine:    engine,
+		AccountID: accountID,
+		Model:     model,
+		Started:   started,
+		ElapsedMS: elapsed,
+		Status:    status,
+		FinalErr:  finalErr,
+		Chain:     chain,
+		Result:    final,
+		Cost:      cost,
+	}
+	finished, err := w.finishTask(writeCtx, id, attempt, reqArgs)
 	if err != nil {
 		return err
 	}
@@ -466,14 +498,31 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		}
 		status = "cancelled"
 		finalErr = errors.New("task cancelled")
+		_, err = w.db.Exec(writeCtx, `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,task_id,started_at,duration_ms,status,error,input_tokens,output_tokens,cached_input_tokens,reasoning_tokens,cost_micros,cost_usd,cost_basis,usage_source,reported_at,attempts) SELECT $1,$2,'task',$3,NULLIF($4,''),NULLIF($5,''),$6,$7,$8,$9,$10,NULLIF($11::bigint,0),NULLIF($12::bigint,0),NULLIF($13::bigint,0),NULLIF($14::bigint,0),$15,$16,$17,$18,$19,$20 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=$6 AND attempt=$21) ON CONFLICT (task_id) WHERE task_id IS NOT NULL DO UPDATE SET engine=EXCLUDED.engine,account_id=EXCLUDED.account_id,model=EXCLUDED.model,duration_ms=EXCLUDED.duration_ms,status=EXCLUDED.status,error=EXCLUDED.error,input_tokens=EXCLUDED.input_tokens,output_tokens=EXCLUDED.output_tokens,cached_input_tokens=EXCLUDED.cached_input_tokens,reasoning_tokens=EXCLUDED.reasoning_tokens,cost_micros=EXCLUDED.cost_micros,cost_usd=EXCLUDED.cost_usd,cost_basis=EXCLUDED.cost_basis,usage_source=EXCLUDED.usage_source,reported_at=EXCLUDED.reported_at,attempts=EXCLUDED.attempts`,
+			app, profile, engine, accountID, model, id, started, elapsed, status, nullJSON(finalErr),
+			final.InputTokens, final.OutputTokens, final.CachedInputTokens, final.ReasoningTokens,
+			cost.CostMicros, cost.CostUSD, cost.CostBasis, cost.UsageSource, cost.ReportedAt, chain, attempt)
+		return err
 	}
-	chain, _ := json.Marshal(candidates)
-	elapsed := time.Since(started).Milliseconds()
-	_, err = w.db.Exec(writeCtx, `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,task_id,started_at,duration_ms,status,error,input_tokens,output_tokens,attempts) SELECT $1,$2,'task',$3,NULLIF($4,''),NULLIF($5,''),$6,$7,$8,$9,$10,NULLIF($11,0),NULLIF($12,0),$13 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=$6 AND attempt=$14) ON CONFLICT (task_id) WHERE task_id IS NOT NULL DO UPDATE SET engine=EXCLUDED.engine,account_id=EXCLUDED.account_id,model=EXCLUDED.model,duration_ms=EXCLUDED.duration_ms,status=EXCLUDED.status,error=EXCLUDED.error,input_tokens=EXCLUDED.input_tokens,output_tokens=EXCLUDED.output_tokens,attempts=EXCLUDED.attempts`, app, profile, engine, accountID, model, id, started, elapsed, status, nullJSON(finalErr), final.InputTokens, final.OutputTokens, chain, attempt)
-	return err
+	return nil
 }
 
-func (w *Worker) finishTask(ctx context.Context, id string, attempt int, status string, result runner.Result, runErr error) (bool, error) {
+type taskRequestRecord struct {
+	AppID     string
+	Profile   string
+	Engine    string
+	AccountID string
+	Model     string
+	Started   time.Time
+	ElapsedMS int64
+	Status    string
+	FinalErr  error
+	Chain     []byte
+	Result    runner.Result
+	Cost      usage.CostResult
+}
+
+func (w *Worker) finishTask(ctx context.Context, id string, attempt int, rec taskRequestRecord) (bool, error) {
 	tx, err := w.db.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -482,24 +531,43 @@ func (w *Worker) finishTask(ctx context.Context, id string, attempt int, status 
 	var resultJSON, errorJSON any
 	var eventType string
 	var eventData []byte
-	if status == "succeeded" {
-		resultJSON, _ = json.Marshal(result)
+	if rec.Status == "succeeded" {
+		resultJSON, _ = json.Marshal(rec.Result)
 		eventType = "result"
-		eventData, _ = json.Marshal(result)
+		eventData, _ = json.Marshal(rec.Result)
 	} else {
-		errorData, _ := json.Marshal(map[string]string{"message": errorString(runErr)})
+		errorData, _ := json.Marshal(map[string]string{"message": errorString(rec.FinalErr)})
 		errorJSON = errorData
-		eventType = status
+		eventType = rec.Status
 		eventData = errorData
 	}
-	tag, err := tx.Exec(ctx, `UPDATE tasks SET status=$3,result=$4,error=$5,heartbeat_at=NULL,finished_at=now() WHERE id=$1 AND attempt=$2 AND status='running'`, id, attempt, status, resultJSON, errorJSON)
+	tag, err := tx.Exec(ctx, `UPDATE tasks SET status=$3,result=$4,error=$5,heartbeat_at=NULL,finished_at=now() WHERE id=$1 AND attempt=$2 AND status='running'`, id, attempt, rec.Status, resultJSON, errorJSON)
 	if err != nil {
 		return false, err
 	}
 	if tag.RowsAffected() == 0 {
 		return false, nil
 	}
+	usagePayload, _ := json.Marshal(map[string]any{
+		"input_tokens":        rec.Result.InputTokens,
+		"output_tokens":       rec.Result.OutputTokens,
+		"cached_input_tokens": rec.Result.CachedInputTokens,
+		"reasoning_tokens":    rec.Result.ReasoningTokens,
+		"cost_micros":         rec.Cost.CostMicros,
+		"cost_basis":          rec.Cost.CostBasis,
+		"usage_source":        rec.Cost.UsageSource,
+		"duration_ms":         rec.ElapsedMS,
+	})
+	if _, err = tx.Exec(ctx, `INSERT INTO task_events(task_id,type,data) SELECT $1,'usage',$3 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND attempt=$2)`, id, attempt, usagePayload); err != nil {
+		return false, err
+	}
 	if _, err = tx.Exec(ctx, `INSERT INTO task_events(task_id,type,data) SELECT $1,$3,$4 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND attempt=$2)`, id, attempt, eventType, eventData); err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,task_id,started_at,duration_ms,status,error,input_tokens,output_tokens,cached_input_tokens,reasoning_tokens,cost_micros,cost_usd,cost_basis,usage_source,reported_at,attempts) SELECT $1,$2,'task',$3,NULLIF($4,''),NULLIF($5,''),$6,$7,$8,$9,$10,NULLIF($11::bigint,0),NULLIF($12::bigint,0),NULLIF($13::bigint,0),NULLIF($14::bigint,0),$15,$16,$17,$18,$19,$20 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=$6 AND attempt=$21) ON CONFLICT (task_id) WHERE task_id IS NOT NULL DO UPDATE SET engine=EXCLUDED.engine,account_id=EXCLUDED.account_id,model=EXCLUDED.model,duration_ms=EXCLUDED.duration_ms,status=EXCLUDED.status,error=EXCLUDED.error,input_tokens=EXCLUDED.input_tokens,output_tokens=EXCLUDED.output_tokens,cached_input_tokens=EXCLUDED.cached_input_tokens,reasoning_tokens=EXCLUDED.reasoning_tokens,cost_micros=EXCLUDED.cost_micros,cost_usd=EXCLUDED.cost_usd,cost_basis=EXCLUDED.cost_basis,usage_source=EXCLUDED.usage_source,reported_at=EXCLUDED.reported_at,attempts=EXCLUDED.attempts`,
+		rec.AppID, rec.Profile, rec.Engine, rec.AccountID, rec.Model, id, rec.Started, rec.ElapsedMS, rec.Status, nullJSON(rec.FinalErr),
+		rec.Result.InputTokens, rec.Result.OutputTokens, rec.Result.CachedInputTokens, rec.Result.ReasoningTokens,
+		rec.Cost.CostMicros, rec.Cost.CostUSD, rec.Cost.CostBasis, rec.Cost.UsageSource, rec.Cost.ReportedAt, rec.Chain, attempt); err != nil {
 		return false, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -618,7 +686,7 @@ func (w *Worker) notifyWebhook(ctx context.Context, taskID string) {
 	if err := w.db.QueryRow(ctx, `SELECT COALESCE(a.webhook_url,'') FROM tasks t JOIN applications a ON a.id=t.application_id WHERE t.id=$1`, taskID).Scan(&target); err != nil || target == "" {
 		return
 	}
-	if _, err := w.client.Insert(ctx, webhooks.Args{TaskID: taskID}, &river.InsertOpts{Queue: webhooks.Queue, MaxAttempts: 5}); err != nil {
+	if _, err := w.client.Insert(ctx, webhooks.Args{TaskID: taskID}, &river.InsertOpts{Queue: webhooks.Queue, MaxAttempts: webhooks.RetryMax()}); err != nil {
 		slog.Warn("webhook enqueue", "task", taskID, "error", err)
 	}
 }
@@ -788,4 +856,22 @@ func (w *Worker) queuedFor(ctx context.Context, id string) time.Duration {
 		return 0
 	}
 	return time.Since(created)
+}
+
+func deriveWorkerTaskRequirements(input taskInput, schema []byte) []string {
+	var reqs []string
+	if len(schema) > 0 && string(schema) != "null" {
+		reqs = append(reqs, "structuredOutput")
+	}
+	if input.WorkspaceWrite {
+		reqs = append(reqs, "workspaceWrite")
+	}
+	for _, f := range input.Files {
+		lower := strings.ToLower(f.Name)
+		if strings.HasSuffix(lower, ".png") || strings.HasSuffix(lower, ".jpg") || strings.HasSuffix(lower, ".jpeg") || strings.HasSuffix(lower, ".webp") || strings.HasSuffix(lower, ".gif") {
+			reqs = append(reqs, "vision")
+			break
+		}
+	}
+	return engines.UniqueCapabilities(reqs)
 }

@@ -35,7 +35,9 @@ import { clearAdminToken, getAdminToken } from '../lib/auth'
 import { engineLabel, formatEngineVersion } from '../lib/engines'
 import { useTheme, type ThemeMode } from '../lib/useTheme'
 import { ConnectAccountSheet } from './accounts/ConnectAccountSheet'
+import { AuditPanel } from './system/AuditPanel'
 import { LogsPanel } from './system/LogsPanel'
+import { ObservabilityPanel } from './system/ObservabilityPanel'
 import { SetupChecklist } from './system/SetupChecklist'
 import { SessionsPanel } from './system/SessionsPanel'
 import {
@@ -50,12 +52,14 @@ import {
 } from './system/shared'
 import './home-accounts-system.css'
 
-export type SystemTab = 'services' | 'sessions' | 'logs' | 'settings' | 'setup'
+export type SystemTab = 'services' | 'sessions' | 'logs' | 'observability' | 'audit' | 'settings' | 'setup'
 
 const SYSTEM_TABS: TabItem<SystemTab>[] = [
   { value: 'services', label: 'Services' },
   { value: 'sessions', label: 'Sessions' },
   { value: 'logs', label: 'Logs' },
+  { value: 'observability', label: 'Observability' },
+  { value: 'audit', label: 'Audit' },
   { value: 'settings', label: 'Settings' },
   { value: 'setup', label: 'Setup guide' },
 ]
@@ -364,6 +368,105 @@ export function SystemPage() {
                 )}
               </section>
 
+              <section className="g-stack-sm" aria-label="Worker instances">
+                <div className="g-row-between" style={{ flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                  <h2 className="g-card-title">Workers</h2>
+                  {(() => {
+                    const workersList = systemQuery.data.workers ?? []
+                    const queueInfo = systemQuery.data.queue
+                    const onlineCount = workersList.filter((w) => w.status === 'online').length
+                    const staleCount = workersList.filter((w) => w.status === 'stale').length
+                    const offlineCount = workersList.filter((w) => w.status === 'offline').length
+                    const leaderRow = workersList.find((w) => w.leader)
+                    return (
+                      <div className="g-row-wrap" style={{ gap: 'var(--space-2)' }}>
+                        {workersList.length > 0 && (
+                          <Badge size="sm" variant="neutral">
+                            {onlineCount} online · {staleCount} stale · {offlineCount} offline
+                          </Badge>
+                        )}
+                        {leaderRow && (
+                          <Badge size="sm" variant="accent">
+                            Leader: {leaderRow.worker_id}
+                          </Badge>
+                        )}
+                        {queueInfo && (
+                          <Badge size="sm" variant={queueInfo.depth > 0 ? 'warn' : 'neutral'}>
+                            Queue: {queueInfo.depth}
+                            {queueInfo.depth > 0 ? ` (oldest ${queueInfo.oldest_seconds}s)` : ''}
+                          </Badge>
+                        )}
+                      </div>
+                    )
+                  })()}
+                </div>
+
+                {(systemQuery.data.workers ?? []).length > 0 ? (
+                  <Card>
+                    <div className="g-table-wrap">
+                      <table className="g-table">
+                        <thead>
+                          <tr>
+                            <th>Worker ID</th>
+                            <th>Role</th>
+                            <th>Version</th>
+                            <th>Started</th>
+                            <th>Last heartbeat</th>
+                            <th>Running</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(systemQuery.data.workers ?? []).map((w) => (
+                            <tr key={w.worker_id}>
+                              <td>
+                                <div className="g-row-wrap" style={{ gap: 'var(--space-2)' }}>
+                                  <code className="g-mono">{w.worker_id}</code>
+                                  {w.leader && (
+                                    <Badge size="sm" variant="accent">
+                                      leader
+                                    </Badge>
+                                  )}
+                                </div>
+                              </td>
+                              <td>
+                                <Badge size="sm" variant="neutral">
+                                  {w.role}
+                                </Badge>
+                              </td>
+                              <td className="g-mono">
+                                {w.version ? `v${w.version.replace(/^v/i, '')}` : '—'}
+                              </td>
+                              <td title={formatDateTime(w.started_at)}>
+                                {formatRelativeTime(w.started_at, '—')}
+                              </td>
+                              <td title={formatDateTime(w.last_seen)}>
+                                {formatRelativeTime(w.last_seen, '—')} ({w.age_seconds}s)
+                              </td>
+                              <td className="g-mono">{w.running_tasks}</td>
+                              <td>
+                                <StatusPill
+                                  status={w.status === 'online' ? 'up' : w.status === 'stale' ? 'warn' : 'down'}
+                                  label={w.status}
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Card>
+                ) : (
+                  <Card>
+                    <EmptyState
+                      icon={<Server size={20} />}
+                      title="No worker instances recorded"
+                      description="Worker instance heartbeats will appear once gw worker processes register."
+                    />
+                  </Card>
+                )}
+              </section>
+
               <section className="g-stack-sm" aria-label="Engines">
                 <h2 className="g-card-title">Engines</h2>
                 {systemQuery.data.engines.length > 0 ? (
@@ -443,6 +546,10 @@ export function SystemPage() {
       {tab === 'sessions' && <SessionsPanel />}
 
       {tab === 'logs' && <LogsPanel />}
+
+      {tab === 'observability' && <ObservabilityPanel />}
+
+      {tab === 'audit' && <AuditPanel />}
 
       {tab === 'settings' && (
         <div className="g-stack">

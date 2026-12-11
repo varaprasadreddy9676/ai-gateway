@@ -8,11 +8,13 @@ import {
   Button,
   CodeBlock,
   CopyText,
+  CostBasisBadge,
   ErrorCard,
   ProviderMark,
   Sheet,
   SkeletonList,
   StatusPill,
+  formatNullableCost,
 } from '../../components'
 import { getAdminToken } from '../../lib/auth'
 import { engineLabel } from '../../lib/engines'
@@ -23,7 +25,6 @@ import {
   extractErrorMessage,
   extractErrorType,
   formatCachedTokens,
-  formatCostUsd,
   formatDuration,
   formatExactTime,
   formatRelativeTime,
@@ -107,10 +108,30 @@ export function RequestDetailSheet({
     typeof usageRec.cached_write_tokens === 'number'
       ? usageRec.cached_write_tokens
       : request?.cached_write_tokens
+  const cachedInputTokens =
+    typeof usageRec.cached_input_tokens === 'number'
+      ? usageRec.cached_input_tokens
+      : request?.cached_input_tokens ?? cachedReadTokens
+  const reasoningTokens =
+    typeof usageRec.reasoning_tokens === 'number'
+      ? usageRec.reasoning_tokens
+      : request?.reasoning_tokens
+  const costMicros =
+    typeof usageRec.cost_micros === 'number'
+      ? usageRec.cost_micros
+      : request?.cost_micros ?? null
   const costUsd =
     typeof usageRec.cost_usd === 'number'
       ? usageRec.cost_usd
-      : request?.cost_usd
+      : request?.cost_usd ?? null
+  const costBasis =
+    (typeof usageRec.cost_basis === 'string' && usageRec.cost_basis) ||
+    request?.cost_basis ||
+    'unknown'
+  const usageSource =
+    (typeof usageRec.usage_source === 'string' && usageRec.usage_source) ||
+    request?.usage_source ||
+    'none'
 
   const errorVal = detail.error ?? request?.error
   const errorRec = asRecord(errorVal)
@@ -219,20 +240,31 @@ export function RequestDetailSheet({
               <dt>Tokens (in / out)</dt>
               <dd className="g-mono">{formatTokenPair(inTokens, outTokens)}</dd>
             </div>
-            {(cachedReadTokens !== undefined || cachedWriteTokens !== undefined) && (
+            {(cachedInputTokens !== undefined || cachedWriteTokens !== undefined) && (
               <div className="g-kv-item">
                 <dt>Cached (read / write)</dt>
                 <dd className="g-mono">
-                  {formatCachedTokens(cachedReadTokens, cachedWriteTokens)}
+                  {formatCachedTokens(cachedInputTokens, cachedWriteTokens)}
                 </dd>
               </div>
             )}
-            {costUsd !== undefined && (
+            {reasoningTokens !== undefined && reasoningTokens > 0 && (
               <div className="g-kv-item">
-                <dt>Cost</dt>
-                <dd className="g-mono">{formatCostUsd(costUsd)}</dd>
+                <dt>Reasoning tokens</dt>
+                <dd className="g-mono">{reasoningTokens.toLocaleString()}</dd>
               </div>
             )}
+            <div className="g-kv-item">
+              <dt>Cost</dt>
+              <dd style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                <span className="g-mono">{formatNullableCost(costMicros, costUsd)}</span>
+                <CostBasisBadge basis={costBasis} source={usageSource} />
+              </dd>
+            </div>
+            <div className="g-kv-item">
+              <dt>Usage source</dt>
+              <dd className="g-mono">{usageSource}</dd>
+            </div>
             <div className="g-kv-item">
               <dt>Request ID</dt>
               <dd>
@@ -258,6 +290,19 @@ export function RequestDetailSheet({
                     {errorType ? humanizeToken(errorType) : 'Request failed'}
                   </p>
                   <p className="g-error-card-msg">{errorMsg}</p>
+                  {errorType === 'workspace_permission_denied' && appId && (
+                    <div style={{ marginTop: 'var(--space-2)' }}>
+                      <Link
+                        to="/apps/$appId"
+                        params={{ appId }}
+                        search={{ tab: 'settings' }}
+                        className="g-inline-link"
+                        onClick={onClose}
+                      >
+                        Open Workspace access settings
+                      </Link>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

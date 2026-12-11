@@ -1,0 +1,8 @@
+services:
+  gw:
+    environment:
+      GW_MASTER_KEY_FILE: /run/secrets/master_key
+      GW_ADMIN_TOKEN_BREAK_GLASS: "1"
+    volumes:
+      - "${GW_LOAD_MASTER_KEY_FILE:?GW_LOAD_MASTER_KEY_FILE must be set}:/run/secrets/master_key:ro"
+    ports: !override ["127.0.0.1:18280:8080"]

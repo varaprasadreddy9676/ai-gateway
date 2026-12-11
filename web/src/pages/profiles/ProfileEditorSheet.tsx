@@ -3,6 +3,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Account, Api, Profile } from '../../api'
+import { CAPABILITY_OPTIONS, effectiveEngineCapabilities, missingCapabilities } from '../../lib/capabilities'
+import { useEngineRegistry } from '../../lib/engines'
 import {
   Button,
   ConfirmDialog,
@@ -37,6 +39,7 @@ interface EditorState {
   kind: ProfileKind
   timeoutS: string
   capability: string
+  requiredCapabilities: string[]
   defaultsText: string
   sandbox: SandboxValue
   allowedToolsText: string
@@ -60,6 +63,7 @@ function createInitialState(profile: Profile | null): EditorState {
       kind: 'model',
       timeoutS: '600',
       capability: '',
+      requiredCapabilities: [],
       defaultsText: '{}',
       sandbox: '',
       allowedToolsText: '',
@@ -82,6 +86,7 @@ function createInitialState(profile: Profile | null): EditorState {
     kind: normalizeKind(profile.kind),
     timeoutS: String(profile.timeout_s || 600),
     capability: profile.capability ?? '',
+    requiredCapabilities: profile.required_capabilities ?? [],
     defaultsText: JSON.stringify(profile.defaults ?? {}, null, 2),
     sandbox: normalizeSandboxValue(profile.policy?.sandbox),
     allowedToolsText: (profile.policy?.allowed_tools ?? []).join(', '),
@@ -153,6 +158,7 @@ export function ProfileEditorSheet({
     }
   }, [draft.defaultsText])
 
+  const { engines: registryEngines } = useEngineRegistry()
   const timeoutNum = Number(draft.timeoutS)
   const timeoutValid =
     Number.isFinite(timeoutNum) && Number.isInteger(timeoutNum) && timeoutNum >= 1
@@ -160,9 +166,15 @@ export function ProfileEditorSheet({
   const capabilityValid =
     capabilityTrimmed === '' || /^[a-z0-9_-]{1,80}$/.test(capabilityTrimmed)
 
+  const capabilityConflict = draft.requiredCapabilities.length > 0 && draft.targets.some((t) => {
+    const caps = effectiveEngineCapabilities(t.engine, registryEngines)
+    return missingCapabilities(caps, draft.requiredCapabilities).length > 0
+  })
+
   const targetsValid =
     draft.targets.length > 0 &&
-    draft.targets.every((t) => Boolean(t.engine) && t.model.trim().length > 0)
+    draft.targets.every((t) => Boolean(t.engine) && t.model.trim().length > 0) &&
+    !capabilityConflict
 
   const parsedTools = useMemo(
     () => parseAllowedToolsInput(draft.allowedToolsText),
@@ -190,6 +202,7 @@ export function ProfileEditorSheet({
         name: draft.name.trim(),
         kind: draft.kind,
         ...(capabilityTrimmed ? { capability: capabilityTrimmed } : {}),
+        required_capabilities: draft.requiredCapabilities,
         timeout_s: timeoutNum,
         defaults: parsedDefaults.value,
         ...(policyDirty && parsedTools.valid
@@ -451,6 +464,7 @@ export function ProfileEditorSheet({
                   target={target}
                   accounts={accounts}
                   accountsLoading={accountsLoading}
+                  requiredCapabilities={draft.requiredCapabilities}
                   api={api}
                   apiError={apiErrors.targetErrors[idx]}
                   isDragging={dragIndex === idx}
@@ -474,6 +488,33 @@ export function ProfileEditorSheet({
                 />
               ))}
             </div>
+            <Field
+              label="Required capabilities"
+              hint="Targets missing selected capabilities will be blocked before saving and omitted from routing."
+            >
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+                {CAPABILITY_OPTIONS.map((cap) => {
+                  const selected = draft.requiredCapabilities.includes(cap.key)
+                  return (
+                    <button
+                      key={cap.key}
+                      type="button"
+                      aria-pressed={selected}
+                      className={`g-chip${selected ? ' is-active' : ''}`}
+                      onClick={() =>
+                        updateDraft({
+                          requiredCapabilities: selected
+                            ? draft.requiredCapabilities.filter((x) => x !== cap.key)
+                            : [...draft.requiredCapabilities, cap.key],
+                        })
+                      }
+                    >
+                      {cap.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </Field>
           </div>
 
           <div className="g-form-stack" style={{ gap: 'var(--space-3)' }}>

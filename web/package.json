@@ -11,6 +11,8 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "api:generate": "openapi-typescript ../api/openapi.yaml -o src/api/generated/schema.d.ts",
+    "api:check": "openapi-typescript ../api/openapi.yaml -o /tmp/gw-openapi-schema.d.ts && diff -u src/api/generated/schema.d.ts /tmp/gw-openapi-schema.d.ts && rm -f /tmp/gw-openapi-schema.d.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
@@ -26,6 +28,7 @@
     "cmdk": "^1.1.1",
     "lucide-react": "1.89.0",
     "motion": "^15.0.2",
+    "openapi-fetch": "^0.17.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-hook-form": "7.93.0",
@@ -38,12 +41,14 @@
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
+    "@redocly/cli": "^2.90.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.14",
     "@types/react": "19.3.2",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.3.1",
     "jsdom": "31.0.1",
+    "openapi-typescript": "^7.13.0",
     "typescript": "5.9.3",
     "vite": "8.4.2",
     "vitest": "5.1.2"

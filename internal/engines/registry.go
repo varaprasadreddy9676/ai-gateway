@@ -19,12 +19,13 @@ const (
 // Descriptor is the single source of truth for an engine's identity and configuration surface.
 // Built-ins register here; future plugin packs can register the same shape.
 type Descriptor struct {
-	Name         string          `json:"name"`
-	Kind         Kind            `json:"kind"`
-	DisplayName  string          `json:"display_name"`
-	Description  string          `json:"description"`
-	Capabilities []string        `json:"capabilities,omitempty"`
-	ConfigSchema json.RawMessage `json:"config_schema,omitempty"`
+	Name             string             `json:"name"`
+	Kind             Kind               `json:"kind"`
+	DisplayName      string             `json:"display_name"`
+	Description      string             `json:"description"`
+	Capabilities     []string           `json:"capabilities,omitempty"`
+	CapabilityMatrix EngineCapabilities `json:"capability_matrix"`
+	ConfigSchema     json.RawMessage    `json:"config_schema,omitempty"`
 }
 
 var nameRE = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
@@ -125,15 +126,77 @@ var customConfigSchema = json.RawMessage(`{
 }`)
 
 func init() {
-	Register(Descriptor{Name: "codex", Kind: KindAgent, DisplayName: "Codex", Description: "OpenAI Codex CLI", Capabilities: []string{"tasks", "sessions", "subscription", "api_key"}})
-	Register(Descriptor{Name: "claude_code", Kind: KindAgent, DisplayName: "Claude Code", Description: "Anthropic Claude Code CLI", Capabilities: []string{"tasks", "sessions", "subscription", "api_key"}})
-	Register(Descriptor{Name: "agy", Kind: KindAgent, DisplayName: "Antigravity", Description: "Google Antigravity CLI", Capabilities: []string{"tasks", "sessions", "subscription"}})
-	Register(Descriptor{Name: "custom", Kind: KindAgent, DisplayName: "Custom CLI", Description: "Operator-supplied CLI agent", Capabilities: []string{"tasks", "sessions", "resume", "api_key"}, ConfigSchema: customConfigSchema})
-	Register(Descriptor{Name: "openai", Kind: KindModel, DisplayName: "OpenAI", Description: "OpenAI models through Bifrost", Capabilities: []string{"chat", "embeddings"}})
-	Register(Descriptor{Name: "anthropic", Kind: KindModel, DisplayName: "Anthropic", Description: "Anthropic models through Bifrost", Capabilities: []string{"chat"}})
-	Register(Descriptor{Name: "gemini", Kind: KindModel, DisplayName: "Google Gemini", Description: "Gemini models through Bifrost", Capabilities: []string{"chat"}})
-	Register(Descriptor{Name: "ollama", Kind: KindModel, DisplayName: "Ollama", Description: "Local Ollama endpoint through Bifrost", Capabilities: []string{"chat", "embeddings"}})
-	Register(Descriptor{Name: "openai_compatible", Kind: KindModel, DisplayName: "OpenAI-compatible", Description: "Any OpenAI-compatible endpoint through Bifrost", Capabilities: []string{"chat", "embeddings"}})
+	Register(Descriptor{
+		Name: "codex", Kind: KindAgent, DisplayName: "Codex", Description: "OpenAI Codex CLI",
+		Capabilities: []string{"tasks", "sessions", "subscription", "api_key"},
+		CapabilityMatrix: EngineCapabilities{
+			StructuredOutput: true, Tools: true, Vision: true, Sessions: true, InteractiveInput: true, WorkspaceWrite: true, ReasoningEffort: true,
+			MaxContextTokens: 200000, MaxOutputTokens: 32768, Speed: true,
+		},
+	})
+	Register(Descriptor{
+		Name: "claude_code", Kind: KindAgent, DisplayName: "Claude Code", Description: "Anthropic Claude Code CLI",
+		Capabilities: []string{"tasks", "sessions", "subscription", "api_key"},
+		CapabilityMatrix: EngineCapabilities{
+			StructuredOutput: true, Tools: true, Vision: true, Sessions: true, InteractiveInput: true, WorkspaceWrite: true, ReasoningEffort: true,
+			MaxContextTokens: 200000, MaxOutputTokens: 32768, Speed: true,
+		},
+	})
+	Register(Descriptor{
+		Name: "agy", Kind: KindAgent, DisplayName: "Antigravity", Description: "Google Antigravity CLI",
+		Capabilities: []string{"tasks", "sessions", "subscription"},
+		CapabilityMatrix: EngineCapabilities{
+			StructuredOutput: false, Tools: true, Vision: true, Sessions: true, InteractiveInput: false, WorkspaceWrite: true, ReasoningEffort: false,
+			MaxContextTokens: 128000, MaxOutputTokens: 16384,
+		},
+	})
+	Register(Descriptor{
+		Name: "custom", Kind: KindAgent, DisplayName: "Custom CLI", Description: "Operator-supplied CLI agent",
+		Capabilities: []string{"tasks", "sessions", "resume", "api_key"}, ConfigSchema: customConfigSchema,
+		CapabilityMatrix: EngineCapabilities{
+			StructuredOutput: true, Tools: true, Vision: false, Sessions: true, InteractiveInput: true, WorkspaceWrite: true, ReasoningEffort: false,
+		},
+	})
+	Register(Descriptor{
+		Name: "openai", Kind: KindModel, DisplayName: "OpenAI", Description: "OpenAI models through Bifrost",
+		Capabilities: []string{"chat", "embeddings"},
+		CapabilityMatrix: EngineCapabilities{
+			StructuredOutput: true, Tools: true, Vision: true, Sessions: false, InteractiveInput: false, WorkspaceWrite: false, ReasoningEffort: true,
+			MaxContextTokens: 400000, MaxOutputTokens: 32768, Speed: true,
+		},
+	})
+	Register(Descriptor{
+		Name: "anthropic", Kind: KindModel, DisplayName: "Anthropic", Description: "Anthropic models through Bifrost",
+		Capabilities: []string{"chat"},
+		CapabilityMatrix: EngineCapabilities{
+			StructuredOutput: true, Tools: true, Vision: true, Sessions: false, InteractiveInput: false, WorkspaceWrite: false, ReasoningEffort: true,
+			MaxContextTokens: 200000, MaxOutputTokens: 16384,
+		},
+	})
+	Register(Descriptor{
+		Name: "gemini", Kind: KindModel, DisplayName: "Google Gemini", Description: "Gemini models through Bifrost",
+		Capabilities: []string{"chat"},
+		CapabilityMatrix: EngineCapabilities{
+			StructuredOutput: true, Tools: true, Vision: true, Sessions: false, InteractiveInput: false, WorkspaceWrite: false, ReasoningEffort: true,
+			MaxContextTokens: 1000000, MaxOutputTokens: 16384,
+		},
+	})
+	Register(Descriptor{
+		Name: "ollama", Kind: KindModel, DisplayName: "Ollama", Description: "Local Ollama endpoint through Bifrost",
+		Capabilities: []string{"chat", "embeddings"},
+		CapabilityMatrix: EngineCapabilities{
+			StructuredOutput: true, Tools: true, Vision: false, Sessions: false, InteractiveInput: false, WorkspaceWrite: false, ReasoningEffort: false,
+			MaxContextTokens: 128000, MaxOutputTokens: 8192,
+		},
+	})
+	Register(Descriptor{
+		Name: "openai_compatible", Kind: KindModel, DisplayName: "OpenAI-compatible", Description: "Any OpenAI-compatible endpoint through Bifrost",
+		Capabilities: []string{"chat", "embeddings"},
+		CapabilityMatrix: EngineCapabilities{
+			StructuredOutput: true, Tools: true, Vision: false, Sessions: false, InteractiveInput: false, WorkspaceWrite: false, ReasoningEffort: false,
+			MaxContextTokens: 128000, MaxOutputTokens: 8192,
+		},
+	})
 }
 
 // CLIAPIKeyEnv is the environment variable that receives an API key for a CLI engine.

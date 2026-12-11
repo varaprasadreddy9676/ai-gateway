@@ -11,6 +11,7 @@ import {
   Select,
   SkeletonList,
   StatusPill,
+  TextInput,
 } from '../../components'
 import { formatDateTime, useApi } from './shared'
 
@@ -61,6 +62,13 @@ export function LogsPanel() {
   const [service, setService] = useState('all')
   const [level, setLevel] = useState('all')
   const [limit, setLimit] = useState('200')
+  const [taskIdFilter, setTaskIdFilter] = useState('')
+  const [requestIdFilter, setRequestIdFilter] = useState(() => {
+    if (typeof window === 'undefined') return ''
+    const saved = window.sessionStorage.getItem('gw.logs.requestFilter') || ''
+    if (saved) window.sessionStorage.removeItem('gw.logs.requestFilter')
+    return saved
+  })
 
   const [entries, setEntries] = useState<LogEntry[]>([])
   const [loading, setLoading] = useState(true)
@@ -81,10 +89,12 @@ export function LogsPanel() {
       const qs = new URLSearchParams({ limit })
       if (service !== 'all') qs.set('service', service)
       if (level !== 'all') qs.set('level', level)
+      if (taskIdFilter.trim()) qs.set('task_id', taskIdFilter.trim())
+      if (requestIdFilter.trim()) qs.set('request_id', requestIdFilter.trim())
       if (afterId && afterId > 0) qs.set('after', String(afterId))
       return `?${qs.toString()}`
     },
-    [service, level, limit],
+    [service, level, limit, taskIdFilter, requestIdFilter],
   )
 
   const buildStreamQuery = useCallback(
@@ -92,11 +102,13 @@ export function LogsPanel() {
       const qs = new URLSearchParams()
       if (service !== 'all') qs.set('service', service)
       if (level !== 'all') qs.set('level', level)
+      if (taskIdFilter.trim()) qs.set('task_id', taskIdFilter.trim())
+      if (requestIdFilter.trim()) qs.set('request_id', requestIdFilter.trim())
       if (afterId && afterId > 0) qs.set('after', String(afterId))
       const raw = qs.toString()
       return raw ? `?${raw}` : ''
     },
-    [service, level],
+    [service, level, taskIdFilter, requestIdFilter],
   )
 
   const appendEntries = useCallback((incoming: LogEntry[]) => {
@@ -332,6 +344,20 @@ export function LogsPanel() {
               value={limit}
               onChange={setLimit}
               options={LIMIT_OPTIONS}
+            />
+            <TextInput
+              aria-label="Filter by task ID"
+              placeholder="task_id"
+              value={taskIdFilter}
+              onChange={(e) => setTaskIdFilter(e.target.value)}
+              style={{ maxWidth: 160 }}
+            />
+            <TextInput
+              aria-label="Filter by request ID"
+              placeholder="request_id"
+              value={requestIdFilter}
+              onChange={(e) => setRequestIdFilter(e.target.value)}
+              style={{ maxWidth: 180 }}
             />
             {scrolledAway && (
               <Button size="sm" variant="secondary" icon={<ArrowDown size={13} />} onClick={jumpToLatest}>

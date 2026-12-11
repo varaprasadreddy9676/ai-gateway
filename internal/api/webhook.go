@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
+	"github.com/varaprasadreddy9676/ai-gateway/internal/audit"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/secrets"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/webhooks"
 )
@@ -63,12 +64,42 @@ func (s *Server) setApplicationWebhook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ok, err := s.Store.SetApplicationWebhook(r.Context(), appID, in.URL, secretEnc)
+	var notFound bool
+	var prevURL string
+	err = s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
+		prev, existingSec, _ := s.Store.ApplicationWebhook(txCtx, appID)
+		prevURL = prev
+		ok, err := s.Store.SetApplicationWebhook(txCtx, appID, in.URL, secretEnc)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			notFound = true
+			return nil
+		}
+		var beforeSnap json.RawMessage
+		if prevURL != "" {
+			beforeSnap = audit.WebhookSnapshot(appID, prevURL, len(existingSec) > 0)
+		}
+		return s.writeAuditTx(txCtx, r, audit.Entry{
+			Action:       "application.webhook.set",
+			ResourceType: "webhook",
+			ResourceID:   appID,
+			AppID:        appID,
+			Summary:      "Updated webhook URL for application " + appID,
+			Before:       beforeSnap,
+			After:        audit.WebhookSnapshot(appID, in.URL, true),
+		})
+	})
+	if isAuditFail(err) {
+		fail(w, r, 500, "audit_failed", "audit log write failed", nil)
+		return
+	}
 	if err != nil {
 		internalError(w, r)
 		return
 	}
-	if !ok {
+	if notFound {
 		fail(w, r, 404, "not_found", "application not found", nil)
 		return
 	}
@@ -76,12 +107,36 @@ func (s *Server) setApplicationWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteApplicationWebhook(w http.ResponseWriter, r *http.Request) {
-	ok, err := s.Store.ClearApplicationWebhook(r.Context(), chi.URLParam(r, "id"))
+	appID := chi.URLParam(r, "id")
+	var notFound bool
+	err := s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
+		prevURL, existingSec, _ := s.Store.ApplicationWebhook(txCtx, appID)
+		ok, err := s.Store.ClearApplicationWebhook(txCtx, appID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			notFound = true
+			return nil
+		}
+		return s.writeAuditTx(txCtx, r, audit.Entry{
+			Action:       "application.webhook.delete",
+			ResourceType: "webhook",
+			ResourceID:   appID,
+			AppID:        appID,
+			Summary:      "Removed webhook for application " + appID,
+			Before:       audit.WebhookSnapshot(appID, prevURL, len(existingSec) > 0),
+		})
+	})
+	if isAuditFail(err) {
+		fail(w, r, 500, "audit_failed", "audit log write failed", nil)
+		return
+	}
 	if err != nil {
 		internalError(w, r)
 		return
 	}
-	if !ok {
+	if notFound {
 		fail(w, r, 404, "not_found", "application not found", nil)
 		return
 	}
@@ -98,7 +153,7 @@ func (s *Server) enqueueWebhook(ctx context.Context, taskID string) {
 	if err := s.Store.DB.QueryRow(ctx, `SELECT COALESCE(a.webhook_url,'') FROM tasks t JOIN applications a ON a.id=t.application_id WHERE t.id=$1`, taskID).Scan(&target); err != nil || target == "" {
 		return
 	}
-	if _, err := s.River.Insert(ctx, webhooks.Args{TaskID: taskID}, &river.InsertOpts{Queue: webhooks.Queue, MaxAttempts: 5}); err != nil {
+	if _, err := s.River.Insert(ctx, webhooks.Args{TaskID: taskID}, &river.InsertOpts{Queue: webhooks.Queue, MaxAttempts: webhooks.RetryMax()}); err != nil {
 		slog.Warn("webhook enqueue", "task", taskID, "error", err)
 	}
 }
@@ -117,7 +172,7 @@ func (s *Server) enqueueWebhookEvent(ctx context.Context, appID, event string, p
 	if err != nil {
 		return
 	}
-	if _, err := s.River.Insert(ctx, webhooks.EventArgs{ApplicationID: appID, Event: event, Payload: body}, &river.InsertOpts{Queue: webhooks.Queue, MaxAttempts: 5}); err != nil {
+	if _, err := s.River.Insert(ctx, webhooks.EventArgs{ApplicationID: appID, Event: event, Payload: body}, &river.InsertOpts{Queue: webhooks.Queue, MaxAttempts: webhooks.RetryMax()}); err != nil {
 		slog.Warn("webhook event enqueue", "application", appID, "event", event, "error", err)
 	}
 }
@@ -133,8 +188,8 @@ func (s *Server) maybeBudgetAlert(ctx context.Context, appID string) {
 	if err := s.Store.DB.QueryRow(ctx, `SELECT budget_usd, budget_alert_pct FROM applications WHERE id=$1`, appID).Scan(&budget, &pct); err != nil || budget <= 0 || pct <= 0 {
 		return
 	}
-	spent, err := s.Store.ApplicationMonthSpend(ctx, appID)
-	if err != nil || spent < budget*float64(pct)/100 {
+	spend, err := s.Store.ApplicationMonthSpendDetailed(ctx, appID)
+	if err != nil || spend.SpentUSD < budget*float64(pct)/100 {
 		return
 	}
 	now := time.Now().UTC()
@@ -144,11 +199,14 @@ func (s *Server) maybeBudgetAlert(ctx context.Context, appID string) {
 		return
 	}
 	s.enqueueWebhookEvent(ctx, appID, "budget.alert", map[string]any{
-		"event":          "budget.alert",
-		"application_id": appID,
-		"budget_usd":     budget,
-		"spent_usd":      spent,
-		"alert_pct":      pct,
-		"period":         now.Format("2006-01"),
+		"event":                     "budget.alert",
+		"application_id":            appID,
+		"budget_usd":                budget,
+		"spent_usd":                 spend.SpentUSD,
+		"budget_spend_micros":       spend.SpentMicros,
+		"budget_basis":              spend.Basis,
+		"budget_included_estimated": spend.IncludedEstimated,
+		"alert_pct":                 pct,
+		"period":                    now.Format("2006-01"),
 	})
 }

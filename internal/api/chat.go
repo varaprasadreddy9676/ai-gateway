@@ -15,6 +15,7 @@ import (
 	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/profiles"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/usage"
 )
 
 func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -69,9 +70,19 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Store != nil && s.Store.DB != nil {
-		candidate, _, routeErr := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, nil)
+		chatReqs := chatCapabilityRequirements(in)
+		if len(chatReqs) > 0 {
+			if comp, compErr := profiles.CheckCompatibility(r.Context(), s.Store, in.Model, chatReqs); compErr == nil && comp.ProfileExists && comp.HasModelEngineTarget && comp.CompatibleTargets == 0 {
+				fail(w, r, http.StatusUnprocessableEntity, "incompatible_profile", "no target in profile satisfies requested chat capabilities", map[string]any{
+					"required":          comp.Required,
+					"missing_by_target": comp.MissingByTarget,
+				})
+				return
+			}
+		}
+		candidate, _, routeErr := router.SelectCompatible(r.Context(), s.Store.DB, appID(r), in.Model, nil, chatReqs)
 		if routeErr == nil && isModelEngine(candidate.Engine) {
-			s.modelChat(w, r, in, candidate, autoInject)
+			s.modelChat(w, r, in, candidate, autoInject, chatReqs)
 			return
 		}
 	}
@@ -133,7 +144,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, result)
 }
 
-func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatRequest, candidate router.Candidate, autoInject string) {
+func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatRequest, candidate router.Candidate, autoInject string, requiredCaps []string) {
 	if s.ModelGW == nil {
 		fail(w, r, 503, "model_unavailable", "model engines are unavailable because Bifrost is not configured", nil)
 		return
@@ -174,7 +185,7 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 					_ = router.RecordFailure(r.Context(), s.Store.DB, candidate.AccountID, retryAfter(err))
 					s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, result.Usage, map[string]any{"messages": messages}, streamed.String())
 					if !sent && r.Context().Err() == nil {
-						next, _, routeErr := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, tried)
+						next, _, routeErr := router.SelectCompatible(r.Context(), s.Store.DB, appID(r), in.Model, tried, requiredCaps)
 						if routeErr == nil {
 							candidate = next
 							continue
@@ -209,7 +220,7 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 			if retryableModelError(err) && r.Context().Err() == nil {
 				_ = router.RecordFailure(r.Context(), s.Store.DB, candidate.AccountID, retryAfter(err))
 				s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, modelgw.Usage{}, map[string]any{"messages": messages}, "")
-				next, _, routeErr := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, tried)
+				next, _, routeErr := router.SelectCompatible(r.Context(), s.Store.DB, appID(r), in.Model, tried, requiredCaps)
 				if routeErr == nil {
 					candidate = next
 					continue
@@ -470,7 +481,36 @@ func (s *Server) recordModelUsage(r *http.Request, profile string, c router.Cand
 			responseBody = mustJSON(map[string]string{"text": responseText})
 		}
 	}
-	_, _ = s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,input_tokens,output_tokens,cached_read_tokens,cached_write_tokens,cost_usd,request_body,response_body) VALUES($1,$2,'chat',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, appID(r), profile, c.Engine, c.AccountID, c.Model, started, time.Since(started).Milliseconds(), status, errorJSON, u.InputTokens, u.OutputTokens, u.CachedReadTokens, u.CachedWriteTokens, u.CostUSD, requestBody, responseBody)
+	var inVal, outVal, cachedVal int64
+	if u.InputTokens != nil {
+		inVal = *u.InputTokens
+	}
+	if u.OutputTokens != nil {
+		outVal = *u.OutputTokens
+	}
+	if u.CachedReadTokens != nil {
+		cachedVal = *u.CachedReadTokens
+	}
+	cost := usage.ComputeCost(r.Context(), s.Store.DB, c.Engine, c.Model, started, usage.TokenCounts{
+		InputTokens:       inVal,
+		OutputTokens:      outVal,
+		CachedInputTokens: cachedVal,
+	}, u.CostUSD, "", false)
+	_, _ = s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,input_tokens,output_tokens,cached_read_tokens,cached_write_tokens,cached_input_tokens,cost_micros,cost_usd,cost_basis,usage_source,reported_at,request_body,response_body) VALUES($1,$2,'chat',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+		appID(r), profile, c.Engine, c.AccountID, c.Model, started, time.Since(started).Milliseconds(), status, errorJSON,
+		u.InputTokens, u.OutputTokens, u.CachedReadTokens, u.CachedWriteTokens, u.CachedReadTokens,
+		cost.CostMicros, cost.CostUSD, cost.CostBasis, cost.UsageSource, cost.ReportedAt, requestBody, responseBody)
+	if s.Metrics != nil {
+		s.Metrics.RecordTokens(appID(r), profile, c.Engine, inVal, outVal)
+		if cost.CostUSD != nil {
+			s.Metrics.RecordCost(appID(r), profile, c.Engine, *cost.CostUSD)
+		} else if u.CostUSD != nil {
+			s.Metrics.RecordCost(appID(r), profile, c.Engine, *u.CostUSD)
+		}
+		if status != "succeeded" {
+			s.Metrics.RecordProviderError(c.Engine, "chat_error")
+		}
+	}
 	s.maybeBudgetAlert(r.Context(), appID(r))
 }
 
@@ -570,11 +610,11 @@ func (s *Server) usableModels(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	data := make([]map[string]string, 0, len(names))
+	data := make([]map[string]any, 0, len(names))
 	for _, name := range names {
 		if s.ModelGW == nil {
 			var hasAgent bool
-			if err := s.Store.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM profiles p JOIN profile_targets t ON t.profile_id=p.id JOIN accounts a ON a.engine=t.engine JOIN application_accounts aa ON aa.account_id=a.id AND aa.application_id=$1 WHERE p.name=$2 AND t.engine = ANY($3) AND (t.account_id IS NULL OR t.account_id=a.id))`, appID(r), name, engines.CLIEngineNames()).Scan(&hasAgent); err != nil {
+			if err := s.Store.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM profiles p JOIN profile_targets t ON t.profile_id=p.id JOIN accounts a ON a.engine=t.engine JOIN application_accounts aa ON aa.application_id=$1 WHERE p.name=$2 AND t.engine = ANY($3) AND (t.account_id IS NULL OR t.account_id=a.id))`, appID(r), name, engines.CLIEngineNames()).Scan(&hasAgent); err != nil {
 				internalError(w, r)
 				return
 			}
@@ -582,9 +622,42 @@ func (s *Server) usableModels(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		data = append(data, map[string]string{"id": name, "object": "model", "owned_by": "ai-gateway"})
+		entry := map[string]any{"id": name, "object": "model", "owned_by": "ai-gateway"}
+		if comp, compErr := profiles.CheckCompatibility(r.Context(), s.Store, name, nil); compErr == nil && comp.ProfileExists {
+			entry["capabilities"] = comp.MergedCapabilities
+		}
+		data = append(data, entry)
 	}
 	writeJSON(w, 200, map[string]any{"object": "list", "data": data})
+}
+
+func chatCapabilityRequirements(in chatRequest) []string {
+	var reqs []string
+	if len(in.Tools) > 0 {
+		reqs = append(reqs, "tools")
+	}
+	if len(in.ResponseFormat) > 0 {
+		var f struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(in.ResponseFormat, &f) == nil && (f.Type == "json_object" || f.Type == "json_schema") {
+			reqs = append(reqs, "structuredOutput")
+		}
+	}
+	for _, m := range in.Messages {
+		var parts []struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(m.Content, &parts) == nil {
+			for _, part := range parts {
+				if part.Type == "image_url" || part.Type == "input_image" {
+					reqs = append(reqs, "vision")
+					break
+				}
+			}
+		}
+	}
+	return engines.UniqueCapabilities(reqs)
 }
 func (s *Server) taskFailure(w http.ResponseWriter, r *http.Request, err error) {
 	if budgetFailure(w, r, err) {

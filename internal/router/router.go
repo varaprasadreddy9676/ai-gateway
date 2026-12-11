@@ -8,6 +8,7 @@ package router
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -47,11 +48,13 @@ const (
 const candidatesSQL = `
 SELECT t.position, t.engine, t.model, t.effort, t.speed, a.id, a.name, a.enabled, a.health, a.cooldown_until, a.max_concurrency,
        (SELECT count(*) FROM tasks x WHERE x.account_id = a.id AND x.status = 'running') AS busy,
-       a.auth_method, a.secret_enc IS NOT NULL
+       a.auth_method, a.secret_enc IS NOT NULL,
+       am.context_window, am.max_output, am.tools, am.vision, am.structured_output, am.speeds, am.efforts
   FROM profiles p
   JOIN profile_targets t       ON t.profile_id = p.id
   JOIN application_accounts aa ON aa.application_id = $1
   JOIN accounts a              ON a.id = aa.account_id AND a.engine = t.engine
+  LEFT JOIN account_models am  ON am.account_id = a.id AND am.model = t.model
  WHERE p.name = $2
    AND (t.account_id IS NULL OR t.account_id = a.id)
  ORDER BY t.position, busy, a.id`
@@ -59,6 +62,11 @@ SELECT t.position, t.engine, t.model, t.effort, t.speed, a.id, a.name, a.enabled
 // Select returns the first eligible account, skipping any account in exclude (already tried
 // for this request). With no eligible account it returns ErrNoEligibleAccount and the reasons.
 func Select(ctx context.Context, db *pgxpool.Pool, appID, profile string, exclude map[string]bool) (Candidate, []Skip, error) {
+	return SelectCompatible(ctx, db, appID, profile, exclude, nil)
+}
+
+// SelectCompatible returns the first eligible account whose effective capabilities satisfy all requiredCaps.
+func SelectCompatible(ctx context.Context, db *pgxpool.Pool, appID, profile string, exclude map[string]bool, requiredCaps []string) (Candidate, []Skip, error) {
 	rows, err := db.Query(ctx, candidatesSQL, appID, profile)
 	if err != nil {
 		return Candidate{}, nil, err
@@ -75,10 +83,29 @@ func Select(ctx context.Context, db *pgxpool.Pool, appID, profile string, exclud
 			enabled                  bool
 			credentialConfigured     bool
 			cooldownUntil            *time.Time
+			ctxWin, maxOut           *int
+			tools, vision, structOut *bool
+			speeds, efforts          []byte
 		)
 		if err := rows.Scan(&position, &c.Engine, &c.Model, &c.Effort, &c.Speed, &c.AccountID, &name, &enabled, &health,
-			&cooldownUntil, &c.MaxConcurrency, &c.Busy, &authMethod, &credentialConfigured); err != nil {
+			&cooldownUntil, &c.MaxConcurrency, &c.Busy, &authMethod, &credentialConfigured,
+			&ctxWin, &maxOut, &tools, &vision, &structOut, &speeds, &efforts); err != nil {
 			return Candidate{}, skips, err
+		}
+		if len(requiredCaps) > 0 {
+			caps := engines.EffectiveCapabilities(c.Engine, &engines.ModelCapabilityOverride{
+				MaxContextTokens: ctxWin,
+				MaxOutputTokens:  maxOut,
+				Tools:            tools,
+				Vision:           vision,
+				StructuredOutput: structOut,
+				HasSpeed:         strings.Contains(string(speeds), `"priority"`) || strings.Contains(string(speeds), `"fast"`),
+				HasEffort:        len(efforts) > 2,
+			})
+			if missing := engines.MissingCapabilities(caps, requiredCaps); len(missing) > 0 {
+				skips = append(skips, Skip{AccountID: c.AccountID, Name: name, Reason: "incompatible_capabilities:" + strings.Join(missing, ",")})
+				continue
+			}
 		}
 		if reason := skipReason(c, enabled, health, cooldownUntil, now, exclude, authMethod, credentialConfigured); reason != "" {
 			skips = append(skips, Skip{AccountID: c.AccountID, Name: name, Reason: reason})

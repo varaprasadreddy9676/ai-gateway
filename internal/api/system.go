@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/varaprasadreddy9676/ai-gateway/internal/audit"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/webhooks"
 )
 
@@ -20,6 +21,21 @@ type serviceStatus struct {
 	Detail    string     `json:"detail"`
 	Managed   bool       `json:"managed"`
 	Actions   []string   `json:"actions"`
+}
+type workerRow struct {
+	WorkerID     string    `json:"worker_id"`
+	Role         string    `json:"role"`
+	Version      string    `json:"version"`
+	StartedAt    time.Time `json:"started_at"`
+	LastSeen     time.Time `json:"last_seen"`
+	AgeSeconds   int64     `json:"age_seconds"`
+	Leader       bool      `json:"leader"`
+	Status       string    `json:"status"`
+	RunningTasks int       `json:"running_tasks"`
+}
+type queueStats struct {
+	Depth         int64 `json:"depth"`
+	OldestSeconds int64 `json:"oldest_seconds"`
 }
 type engineStatus struct {
 	Engine       string   `json:"engine"`
@@ -87,12 +103,62 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 		_ = s.Store.DB.QueryRow(r.Context(), `SELECT installed,version FROM engine_versions WHERE engine=$1`, name).Scan(&installed, &version)
 		engines = append(engines, engineStatus{Engine: name, Installed: installed, Version: version, AuthMethods: methods[name], Capabilities: []string{"agent", "chat"}})
 	}
+	workers := s.listWorkerRows(r.Context(), now)
+	queue := s.queueSummary(r.Context(), now)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"services": services,
 		"engines":  engines,
 		"worker":   map[string]any{"online": workerOnline, "last_heartbeat": workerLast},
+		"workers":  workers,
+		"queue":    queue,
 		"config":   runtimeConfig(s),
 	})
+}
+
+func (s *Server) listWorkerRows(ctx context.Context, now time.Time) []workerRow {
+	rows, err := s.Store.DB.Query(ctx,
+		`SELECT worker_id, role, version, started_at, last_seen, leader, running_tasks, detail
+		 FROM worker_heartbeats
+		 ORDER BY leader DESC, last_seen DESC, worker_id ASC`)
+	if err != nil {
+		return []workerRow{}
+	}
+	defer rows.Close()
+	out := []workerRow{}
+	for rows.Next() {
+		var item workerRow
+		var detail string
+		if err := rows.Scan(&item.WorkerID, &item.Role, &item.Version, &item.StartedAt, &item.LastSeen, &item.Leader, &item.RunningTasks, &detail); err != nil {
+			continue
+		}
+		age := int64(now.Sub(item.LastSeen).Seconds())
+		if age < 0 {
+			age = 0
+		}
+		item.AgeSeconds = age
+		switch {
+		case detail == "offline":
+			item.Status = "offline"
+		case age >= 45:
+			item.Status = "stale"
+		default:
+			item.Status = "online"
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func (s *Server) queueSummary(ctx context.Context, now time.Time) queueStats {
+	var q queueStats
+	var oldest *time.Time
+	if err := s.Store.DB.QueryRow(ctx, `SELECT count(*), min(created_at) FROM tasks WHERE status='queued'`).Scan(&q.Depth, &oldest); err == nil && oldest != nil {
+		age := int64(now.Sub(*oldest).Seconds())
+		if age > 0 {
+			q.OldestSeconds = age
+		}
+	}
+	return q
 }
 
 func (s *Server) refreshEngines(w http.ResponseWriter, r *http.Request) {
@@ -100,7 +166,22 @@ func (s *Server) refreshEngines(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, http.StatusServiceUnavailable, "system_unavailable", "engine refresh unavailable", nil)
 		return
 	}
-	if err := s.Logins.QueueEngineRefresh(r.Context()); err != nil {
+	err := s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
+		if _, err := s.Store.Conn(txCtx).Exec(txCtx, `UPDATE engine_refresh SET requested=true WHERE id=1`); err != nil {
+			return err
+		}
+		return s.writeAuditTx(txCtx, r, audit.Entry{
+			Action:       "settings.update",
+			ResourceType: "settings",
+			ResourceID:   "engines",
+			Summary:      "Queued engine catalog refresh",
+		})
+	})
+	if isAuditFail(err) {
+		fail(w, r, http.StatusInternalServerError, "audit_failed", "audit log write failed", nil)
+		return
+	}
+	if err != nil {
 		internalError(w, r)
 		return
 	}

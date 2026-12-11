@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { AppWindow, Plus } from 'lucide-react'
+import { useAuth } from '../app/AuthContext'
 import { createApi } from '../api'
 import {
   Badge,
@@ -25,6 +26,7 @@ import { parseAppDetails } from './apps/types'
 import './apps-profiles-playground.css'
 
 export function AppsPage() {
+  const { canManageApps } = useAuth()
   const token = getAdminToken()
   const api = useMemo(() => createApi(token), [token])
   const navigate = useNavigate()
@@ -75,6 +77,7 @@ export function AppsPage() {
           <Button
             variant="primary"
             icon={<Plus size={15} />}
+            disabled={!canManageApps}
             onClick={() => setCreateOpen(true)}
           >
             Create app

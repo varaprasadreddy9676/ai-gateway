@@ -7,27 +7,38 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
-	"github.com/riverqueue/river"
-	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
-	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
-	"github.com/varaprasadreddy9676/ai-gateway/internal/sessions"
-	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
-	webconsole "github.com/varaprasadreddy9676/ai-gateway/web"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/auth"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/metrics"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/sessions"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/workspace"
+	webconsole "github.com/varaprasadreddy9676/ai-gateway/web"
 )
 
 type Server struct {
-	Store      *store.Store
-	AdminToken string
-	Tasks      TaskSubmitter
-	River      *river.Client[pgx.Tx]
-	Logins     *logins.Service
-	ModelGW    modelgw.Backend
-	Sessions   *sessions.Service
+	Store            *store.Store
+	AdminToken       string
+	Tasks            TaskSubmitter
+	River            *river.Client[pgx.Tx]
+	Logins           *logins.Service
+	ModelGW          modelgw.Backend
+	Sessions         *sessions.Service
+	Metrics          *metrics.Collector
+	Auth             *auth.OIDCProvider
+	WorkspaceApplier workspace.ACLApplier
+
+	authOnce sync.Once
+	authRL   *ipRateLimiters
 }
 type envelope struct {
 	Error apiError `json:"error"`
@@ -41,7 +52,7 @@ type apiError struct {
 
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(requestID, recoverPanic, requestLog)
+	r.Use(requestID, traceMiddleware, recoverPanic, s.requestLog)
 	r.Get("/healthz", s.health)
 	r.Get("/readyz", s.ready)
 	r.Get("/console", func(w http.ResponseWriter, r *http.Request) {
@@ -55,56 +66,86 @@ func (s *Server) Handler() http.Handler {
 		fail(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed", nil)
 	})
 	r.Route("/admin/v1", func(r chi.Router) {
-		r.Use(s.admin)
-		r.Get("/accounts", s.listAccounts)
-		r.Get("/accounts/{id}/details", s.accountDetails)
-		r.Get("/accounts/{id}/models", s.accountModels)
-		r.Post("/accounts/{id}/models/refresh", s.refreshAccountModels)
-		r.Get("/models", s.modelsUnion)
-		r.Post("/accounts", s.createAccount)
-		r.Put("/accounts/{id}", s.updateAccount)
-		r.Delete("/accounts/{id}", s.deleteAccount)
-		r.Post("/accounts/{id}/login", s.startLogin)
-		r.Post("/accounts/{id}/test", s.testAccount)
-		r.Post("/accounts/{id}/credentials", s.setCredentials)
-		r.Delete("/accounts/{id}/credentials", s.deleteCredentials)
-		r.Get("/logins/{sid}", s.getLogin)
-		r.Post("/logins/{sid}/input", s.loginInput)
-		r.Delete("/logins/{sid}", s.cancelLogin)
-		r.Get("/applications", s.listApps)
-		r.Get("/applications/{id}/details", s.applicationDetails)
-		r.Post("/applications", s.createApp)
-		r.Put("/applications/{id}", s.updateApp)
-		r.Delete("/applications/{id}", s.deleteApp)
-		r.Put("/applications/{id}/webhook", s.setApplicationWebhook)
-		r.Delete("/applications/{id}/webhook", s.deleteApplicationWebhook)
-		r.Post("/applications/{id}/keys", s.createKey)
-		r.Get("/applications/{id}/keys", s.listKeys)
-		r.Delete("/keys/{id}", s.revokeKey)
-		r.Patch("/keys/{id}", s.updateKey)
-		r.Get("/applications/{id}/accounts", s.getApplicationAccounts)
-		r.Put("/applications/{id}/accounts", s.allowAccounts)
-		r.Post("/profiles", s.createProfile)
-		r.Get("/profiles", s.listProfiles)
-		r.Put("/profiles/{id}", s.updateProfile)
-		r.Delete("/profiles/{id}", s.deleteProfile)
-		r.Get("/usage/profiles", s.profileUsage)
-		r.Get("/usage", s.usage)
-		r.Get("/requests", s.listRequests)
-		r.Get("/requests/{id}", s.adminRequestDetails)
-		r.Get("/sessions", s.adminSessions)
-		r.Delete("/sessions/{id}", s.adminDeleteSession)
-		r.Get("/tasks", s.adminTasks)
-		r.Get("/tasks/{id}", s.adminTaskDetails)
-		r.Get("/tasks/{id}/files/{fileID}", s.adminTaskFileContent)
-		r.Post("/tasks/{id}/cancel", s.adminCancelTask)
-		r.Get("/activity/series", s.activitySeries)
-		r.Get("/overview", s.overview)
-		r.Get("/system", s.system)
-		r.Get("/logs", s.adminLogs)
-		r.Get("/logs/stream", s.streamLogs)
-		r.Get("/engines", s.listEngines)
-		r.Post("/system/engines/refresh", s.refreshEngines)
+		r.Get("/auth/config", s.authConfig)
+		r.Get("/auth/login", s.authLogin)
+		r.Get("/auth/callback", s.authCallback)
+		r.Post("/auth/token", s.authTokenLogin)
+
+		r.Group(func(r chi.Router) {
+			r.Use(s.admin)
+			r.With(requireTier(tierSelf)).Get("/me", s.authMe)
+			r.With(requireTier(tierSelf)).Post("/auth/logout", s.authLogout)
+
+			r.With(requireTier(tierRead)).Get("/accounts", s.listAccounts)
+			r.With(requireTier(tierRead)).Get("/accounts/{id}/details", s.accountDetails)
+			r.With(requireTier(tierRead)).Get("/accounts/{id}/models", s.accountModels)
+			r.With(requireTier(tierOperate)).Post("/accounts/{id}/models/refresh", s.refreshAccountModels)
+			r.With(requireTier(tierRead)).Get("/models", s.modelsUnion)
+			r.With(requireTier(tierOperate)).Post("/accounts", s.createAccount)
+			r.With(requireTier(tierOperate)).Put("/accounts/{id}", s.updateAccount)
+			r.With(requireTier(tierOperate)).Delete("/accounts/{id}", s.deleteAccount)
+			r.With(requireTier(tierOperate)).Post("/accounts/{id}/login", s.startLogin)
+			r.With(requireTier(tierOperate)).Post("/accounts/{id}/test", s.testAccount)
+			r.With(requireTier(tierOperate)).Post("/accounts/{id}/credentials", s.setCredentials)
+			r.With(requireTier(tierOperate)).Delete("/accounts/{id}/credentials", s.deleteCredentials)
+			r.With(requireTier(tierRead)).Get("/logins/{sid}", s.getLogin)
+			r.With(requireTier(tierOperate)).Post("/logins/{sid}/input", s.loginInput)
+			r.With(requireTier(tierOperate)).Delete("/logins/{sid}", s.cancelLogin)
+
+			r.With(requireTier(tierAppRead)).Get("/applications", s.listApps)
+			r.With(requireTier(tierAppRead)).Get("/applications/{id}/details", s.applicationDetails)
+			r.With(requireTier(tierOperate)).Post("/applications", s.createApp)
+			r.With(requireTier(tierOperate)).Put("/applications/{id}", s.updateApp)
+			r.With(requireTier(tierOperate)).Delete("/applications/{id}", s.deleteApp)
+			r.With(requireTier(tierOperate)).Put("/applications/{id}/webhook", s.setApplicationWebhook)
+			r.With(requireTier(tierOperate)).Delete("/applications/{id}/webhook", s.deleteApplicationWebhook)
+			r.With(requireTier(tierAppRead)).Get("/applications/{id}/webhooks/deliveries", s.listWebhookDeliveries)
+			r.With(requireTier(tierAppRead)).Get("/applications/{id}/webhooks/deliveries/{deliveryID}", s.getWebhookDelivery)
+			r.With(requireTier(tierAdmin)).Post("/applications/{id}/webhooks/deliveries/{deliveryID}/retry", s.retryWebhookDelivery)
+			r.With(requireTier(tierAdmin)).Post("/applications/{id}/webhooks/rotate-secret", s.rotateWebhookSecret)
+			r.With(requireTier(tierAppRead)).Get("/applications/{id}/webhooks/health", s.webhookHealth)
+			r.With(requireTier(tierAppOwnerOperate)).Post("/applications/{id}/keys", s.createKey)
+			r.With(requireTier(tierAppRead)).Get("/applications/{id}/keys", s.listKeys)
+			r.With(requireTier(tierAppOwnerOperate)).Delete("/keys/{id}", s.revokeKey)
+			r.With(requireTier(tierAppOwnerOperate)).Patch("/keys/{id}", s.updateKey)
+			r.With(requireTier(tierAppRead)).Get("/applications/{id}/accounts", s.getApplicationAccounts)
+			r.With(requireTier(tierAppOwnerOperate)).Put("/applications/{id}/accounts", s.allowAccounts)
+			r.With(requireTier(tierAppRead)).Get("/applications/{id}/workspace-access", s.getWorkspaceAccess)
+			r.With(requireTier(tierAdmin)).Post("/applications/{id}/workspace-access/apply", s.applyWorkspaceAccess)
+
+			r.With(requireTier(tierOperate)).Post("/profiles", s.createProfile)
+			r.With(requireTier(tierRead)).Get("/profiles", s.listProfiles)
+			r.With(requireTier(tierOperate)).Put("/profiles/{id}", s.updateProfile)
+			r.With(requireTier(tierOperate)).Delete("/profiles/{id}", s.deleteProfile)
+
+			r.With(requireTier(tierAppRead)).Get("/usage/profiles", s.profileUsage)
+			r.With(requireTier(tierRead)).Get("/usage/prices", s.listPrices)
+			r.With(requireTier(tierAdmin)).Post("/usage/prices", s.createPrice)
+			r.With(requireTier(tierAdmin)).Put("/usage/prices/{id}", s.updatePrice)
+			r.With(requireTier(tierAdmin)).Delete("/usage/prices/{id}", s.deletePrice)
+			r.With(requireTier(tierAppRead)).Get("/usage", s.usageEnhanced)
+			r.With(requireTier(tierAppRead)).Get("/requests", s.listRequests)
+			r.With(requireTier(tierAppRead)).Get("/requests/{id}", s.adminRequestDetails)
+			r.With(requireTier(tierAppRead)).Get("/sessions", s.adminSessions)
+			r.With(requireTier(tierOperate)).Delete("/sessions/{id}", s.adminDeleteSession)
+			r.With(requireTier(tierAppRead)).Get("/tasks", s.adminTasks)
+			r.With(requireTier(tierAppRead)).Get("/tasks/{id}", s.adminTaskDetails)
+			r.With(requireTier(tierAppRead)).Get("/tasks/{id}/files/{fileID}", s.adminTaskFileContent)
+			r.With(requireTier(tierOperate)).Post("/tasks/{id}/cancel", s.adminCancelTask)
+
+			r.With(requireTier(tierRead)).Get("/activity/series", s.activitySeries)
+			r.With(requireTier(tierRead)).Get("/overview", s.overview)
+			r.With(requireTier(tierRead)).Get("/system", s.system)
+			r.With(requireTier(tierRead)).Get("/logs", s.adminLogs)
+			r.With(requireTier(tierRead)).Get("/logs/stream", s.streamLogs)
+			r.With(requireTier(tierRead)).Get("/engines", s.listEngines)
+			r.With(requireTier(tierAdmin)).Post("/system/engines/refresh", s.refreshEngines)
+			r.With(requireTier(tierAppRead)).Get("/audit", s.listAudit)
+			r.With(requireTier(tierAppRead)).Get("/audit/{id}", s.getAudit)
+			r.With(requireTier(tierRead)).Get("/observability/summary", s.obsSummary)
+			r.With(requireTier(tierRead)).Get("/observability/series", s.obsSeries)
+			r.With(requireTier(tierRead)).Get("/observability/breakdown", s.obsBreakdown)
+		})
 	})
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(s.appAuth)
@@ -148,24 +189,6 @@ func fail(w http.ResponseWriter, r *http.Request, status int, typ, msg string, d
 func requestIDFrom(r *http.Request) string {
 	v, _ := r.Context().Value(requestIDKey{}).(string)
 	return v
-}
-func (s *Server) admin(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, e := os.ReadFile(s.AdminToken)
-		want := strings.TrimSpace(string(b))
-		authorization := r.Header.Get("Authorization")
-		validPrefix := strings.HasPrefix(authorization, "Bearer ")
-		got := ""
-		if validPrefix {
-			got = strings.TrimPrefix(authorization, "Bearer ")
-		}
-		gotHash, wantHash := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(want))
-		if e != nil || !validPrefix || want == "" || got == "" || subtle.ConstantTimeCompare(gotHash[:], wantHash[:]) != 1 {
-			fail(w, r, 401, "unauthorized", "admin token required", nil)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 type appContextKey struct{}

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Activity, ArrowRight, BarChart3, CheckCircle2, Clock, Coins, Play, Route as RouteIcon } from 'lucide-react'
+import { Activity, ArrowRight, BarChart3, CheckCircle2, Coins, Play, Route as RouteIcon } from 'lucide-react'
 import {
   createApi,
   type Account,
@@ -17,10 +17,14 @@ import {
   ErrorCard,
   ProviderMark,
   SegmentedControl,
+  Select,
   Skeleton,
   SkeletonList,
   StatCard,
+  formatNullableCost,
 } from '../../components'
+import { useAuth } from '../../app/AuthContext'
+import { ModelPricesSheet } from './ModelPricesSheet'
 import { getAdminToken } from '../../lib/auth'
 import { engineLabel } from '../../lib/engines'
 import {
@@ -145,9 +149,12 @@ export function UsageSection({
   accounts,
   onViewProfileRequests,
 }: UsageSectionProps) {
+  const { canManageBudgets } = useAuth()
   const token = getAdminToken()
   const api = useMemo(() => createApi(token), [token])
   const [chartMode, setChartMode] = useState<ChartMetricMode>('requests')
+  const [costBasisFilter, setCostBasisFilter] = useState('')
+  const [pricesOpen, setPricesOpen] = useState(false)
 
   const { from, to, bucket } = useMemo(() => computeRangeBounds(preset), [preset])
 
@@ -155,11 +162,12 @@ export function UsageSection({
     const qs = new URLSearchParams({ from, to })
     if (application) qs.set('application', application)
     if (engine) qs.set('engine', engine)
+    if (costBasisFilter) qs.set('cost_basis', costBasisFilter)
     return qs.toString()
-  }, [from, to, application, engine])
+  }, [from, to, application, engine, costBasisFilter])
 
   const usageQuery = useQuery({
-    queryKey: ['usage', preset, application ?? 'all', engine ?? 'all'],
+    queryKey: ['usage', preset, application ?? 'all', engine ?? 'all', costBasisFilter],
     queryFn: ({ signal }) => api.usage(`?${filterParams}`, signal),
   })
 
@@ -250,8 +258,6 @@ export function UsageSection({
   const succeededCount = Math.max(0, requestsCount - failuresCount)
   const successRate =
     u && requestsCount > 0 ? (succeededCount / requestsCount) * 100 : null
-  const avgDurationMs =
-    u && requestsCount > 0 ? u.duration_ms / requestsCount : null
 
   const requestSparkline = buckets.map((b) => b.requests ?? 0)
   const tokenSparkline = buckets.map(
@@ -319,12 +325,38 @@ export function UsageSection({
         />
 
         <StatCard
-          label="Average duration"
-          value={avgDurationMs !== null ? formatDuration(avgDurationMs) : u ? '—' : undefined}
-          hint={u ? `Total ${formatDuration(u.duration_ms)}` : ''}
+          label="Recorded cost"
+          value={u ? formatNullableCost(u.cost_micros, u.cost_usd) : undefined}
+          hint={
+            u
+              ? u.cost_micros === null || u.cost_micros === undefined
+                ? 'Subscription / not metered or unknown'
+                : 'Provider reported + computed (if configured)'
+              : ''
+          }
           loading={usageQuery.isLoading}
-          icon={<Clock size={15} color="var(--text-2)" aria-hidden="true" />}
+          icon={<Coins size={15} color="var(--accent-text)" aria-hidden="true" />}
         />
+      </div>
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', marginBottom: 'var(--space-3)' }}>
+        <div style={{ width: 240 }}>
+          <Select
+            label="Filter by cost basis"
+            value={costBasisFilter}
+            onChange={setCostBasisFilter}
+            options={[
+              { value: '', label: 'All cost bases' },
+              { value: 'provider_reported', label: 'Provider reported' },
+              { value: 'computed', label: 'Computed (price table)' },
+              { value: 'subscription', label: 'Subscription / not metered' },
+              { value: 'unknown', label: 'Unknown' },
+            ]}
+          />
+        </div>
+        <Button variant="secondary" size="sm" onClick={() => setPricesOpen(true)}>
+          Model prices
+        </Button>
       </div>
 
       <Card
@@ -357,8 +389,8 @@ export function UsageSection({
         ) : buckets.length === 0 ? (
           <EmptyState
             icon={<Activity size={20} />}
-            title="No traffic recorded yet"
-            description="Send a request in Playground or connect an application to see activity trends here."
+            title="No usage reported for this window."
+            description="Send a request in Playground or connect an application. Note: subscription CLI tasks may not report per-request token counts."
             action={
               <Link to="/playground">
                 <Button variant="secondary" size="sm" icon={<Play size={14} />}>
@@ -490,6 +522,13 @@ export function UsageSection({
           onRetry={() => void requestsQuery.refetch()}
         />
       </div>
+
+      <ModelPricesSheet
+        open={pricesOpen}
+        onOpenChange={setPricesOpen}
+        api={api}
+        canEdit={canManageBudgets}
+      />
     </>
   )
 }

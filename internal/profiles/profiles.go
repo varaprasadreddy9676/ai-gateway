@@ -42,6 +42,12 @@ func Save(ctx context.Context, s *store.Store, p store.Profile, create bool) err
 	if p.Capability != nil && !validCapability(*p.Capability) {
 		return invalid("capability may only contain lowercase letters, digits, - and _")
 	}
+	for _, rc := range p.RequiredCapabilities {
+		if !engines.ValidCapabilityName(rc) {
+			return invalid("unknown required capability %q", rc)
+		}
+	}
+	p.RequiredCapabilities = engines.UniqueCapabilities(p.RequiredCapabilities)
 	for i, t := range p.Targets {
 		switch {
 		case !validEngine(t.Engine):
@@ -52,6 +58,10 @@ func Save(ctx context.Context, s *store.Store, p store.Profile, create bool) err
 			return invalid("target %d: speed must be \"standard\" or \"fast\"", i+1)
 		case t.AllowCustomModel && t.Engine != "claude_code":
 			return invalid("target %d: a custom model name is only allowed for claude_code", i+1)
+		}
+		caps := s.EffectiveTargetCapabilities(ctx, t.Engine, t.Model)
+		if missing := engines.MissingCapabilities(caps, p.RequiredCapabilities); len(missing) > 0 {
+			return invalid("target %d (%s/%s): missing required capabilities: %s", i+1, t.Engine, t.Model, strings.Join(missing, ", "))
 		}
 		valid, err := s.ValidateTargetModel(ctx, t.Engine, t.Model, t.AllowCustomModel, t.Effort, t.Speed)
 		if err != nil {
@@ -90,6 +100,79 @@ func validCapability(v string) bool {
 }
 func Usable(ctx context.Context, s *store.Store, app string) ([]string, error) {
 	return s.ListUsableProfiles(ctx, app)
+}
+
+// CompatibilityResult summarizes how a profile's targets match a set of capability requirements.
+type CompatibilityResult struct {
+	ProfileExists        bool                       `json:"profile_exists"`
+	TotalTargets         int                        `json:"total_targets"`
+	CompatibleTargets    int                        `json:"compatible_targets"`
+	HasModelEngineTarget bool                       `json:"has_model_engine_target"`
+	Required             []string                   `json:"required"`
+	MissingByTarget      map[string][]string        `json:"missing_by_target"`
+	MergedCapabilities   engines.EngineCapabilities `json:"capabilities"`
+}
+
+// CheckCompatibility inspects all configured targets of profileName against required capabilities
+// unioned with the profile's own stored required_capabilities.
+func CheckCompatibility(ctx context.Context, s *store.Store, profileName string, required []string) (CompatibilityResult, error) {
+	var profileID string
+	var storedReqRaw []byte
+	err := s.DB.QueryRow(ctx, `SELECT id, required_capabilities FROM profiles WHERE name=$1`, profileName).Scan(&profileID, &storedReqRaw)
+	if err != nil {
+		return CompatibilityResult{ProfileExists: false}, nil
+	}
+	var storedReqs []string
+	if len(storedReqRaw) > 0 {
+		_ = json.Unmarshal(storedReqRaw, &storedReqs)
+	}
+	allReq := engines.UniqueCapabilities(storedReqs, required)
+
+	rows, err := s.DB.Query(ctx, `SELECT engine, model FROM profile_targets WHERE profile_id=$1 ORDER BY position`, profileID)
+	if err != nil {
+		return CompatibilityResult{}, err
+	}
+	type targetPair struct {
+		engine string
+		model  string
+	}
+	var targets []targetPair
+	for rows.Next() {
+		var eng, model string
+		if err := rows.Scan(&eng, &model); err != nil {
+			rows.Close()
+			return CompatibilityResult{}, err
+		}
+		targets = append(targets, targetPair{engine: eng, model: model})
+	}
+	rowsErr := rows.Err()
+	rows.Close()
+	if rowsErr != nil {
+		return CompatibilityResult{}, rowsErr
+	}
+
+	res := CompatibilityResult{
+		ProfileExists:   true,
+		Required:        allReq,
+		MissingByTarget: map[string][]string{},
+	}
+	var capList []engines.EngineCapabilities
+	for _, tp := range targets {
+		res.TotalTargets++
+		if desc, ok := engines.Lookup(tp.engine); ok && desc.Kind == engines.KindModel {
+			res.HasModelEngineTarget = true
+		}
+		caps := s.EffectiveTargetCapabilities(ctx, tp.engine, tp.model)
+		capList = append(capList, caps)
+		missing := engines.MissingCapabilities(caps, allReq)
+		if len(missing) == 0 {
+			res.CompatibleTargets++
+		} else {
+			res.MissingByTarget[tp.engine+":"+tp.model] = missing
+		}
+	}
+	res.MergedCapabilities = engines.MergeCapabilities(capList)
+	return res, nil
 }
 
 // ParsePolicy validates and normalizes an agent execution policy. Unknown fields are rejected so

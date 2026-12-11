@@ -966,7 +966,11 @@ export function TaskDetailPage() {
                       typeof data.input_tokens === 'number' ? data.input_tokens : '—'
                     const outTok =
                       typeof data.output_tokens === 'number' ? data.output_tokens : '—'
-                    summaryNode = `Usage · ${inTok} in / ${outTok} out`
+                    const basis =
+                      typeof data.cost_basis === 'string' && data.cost_basis
+                        ? ` · ${data.cost_basis.replace('_', ' ')}`
+                        : ''
+                    summaryNode = `Usage · ${inTok} in / ${outTok} out${basis}`
                   } else if (type === 'attempt_failed') {
                     summaryNode = `Attempt failed${accountLabel ? ` on ${accountLabel}` : ''}`
                   } else if (type === 'failed') {
@@ -1258,6 +1262,26 @@ export function TaskDetailPage() {
                         : humanizeToken(task.status)}
                     </p>
                     <p className="g-error-card-msg">{responseErrorMsg}</p>
+                    {(responseErrorType === 'workspace_permission_denied' ||
+                      responseErrorMsg.includes('workspace_permission_denied')) &&
+                      (typeof request.application_id === 'string' || task?.application_id) && (
+                        <div style={{ marginTop: 'var(--space-2)' }}>
+                          <Link
+                            to="/apps/$appId"
+                            params={{
+                              appId: String(
+                                (typeof request.application_id === 'string' && request.application_id) ||
+                                  task?.application_id ||
+                                  '',
+                              ),
+                            }}
+                            search={{ tab: 'settings' }}
+                            className="g-inline-link"
+                          >
+                            Open Workspace access settings
+                          </Link>
+                        </div>
+                      )}
                   </div>
                 </div>
               </div>

@@ -21,6 +21,8 @@ func (s *Server) adminLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	service := strings.TrimSpace(r.URL.Query().Get("service"))
 	level := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("level")))
+	taskID := strings.TrimSpace(r.URL.Query().Get("task_id"))
+	requestID := strings.TrimSpace(r.URL.Query().Get("request_id"))
 	after, err := int64Param(r, "after")
 	if err != nil {
 		fail(w, r, 400, "invalid_filter", "after must be a log id", nil)
@@ -45,6 +47,12 @@ func (s *Server) adminLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	if level != "" {
 		add("level = ", level)
+	}
+	if taskID != "" {
+		add("attrs->>'task_id' = ", taskID)
+	}
+	if requestID != "" {
+		add("attrs->>'request_id' = ", requestID)
 	}
 	if after > 0 {
 		add("id > ", after)

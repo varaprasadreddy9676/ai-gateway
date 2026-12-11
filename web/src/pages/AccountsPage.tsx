@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Plus, ShieldCheck } from 'lucide-react'
+import { useAuth } from '../app/AuthContext'
 import type { Account, AccountModels, AdminTask } from '../api'
 import {
   Badge,
@@ -32,6 +33,7 @@ import './home-accounts-system.css'
 type AccountFilter = 'all' | 'connected' | 'attention'
 
 export function AccountsPage() {
+  const { canManageAccounts } = useAuth()
   const api = useApi()
   const [filter, setFilter] = useState<AccountFilter>('all')
   const [search, setSearch] = useState('')
@@ -108,6 +110,7 @@ export function AccountsPage() {
           <Button
             variant="primary"
             icon={<Plus size={15} />}
+            disabled={!canManageAccounts}
             onClick={() => setConnectOpen(true)}
           >
             Connect account

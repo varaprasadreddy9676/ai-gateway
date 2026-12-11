@@ -31,6 +31,7 @@ import {
   ThinkingOrb,
   type HealthAccount,
 } from '../components'
+import { capabilityBadges } from '../lib/capabilities'
 import { engineLabel, formatEngineVersion } from '../lib/engines'
 import { EditAccountSheet } from './accounts/EditAccountSheet'
 import { ReconnectAccountSheet } from './accounts/ReconnectAccountSheet'
@@ -677,6 +678,11 @@ export function AccountDetailPage() {
                     {m.label && m.label !== m.model && (
                       <CopyText value={m.model} label="model ID" />
                     )}
+                    {capabilityBadges(m.capabilities, m.context_window).map((badge) => (
+                      <Badge key={badge} variant="neutral" size="sm">
+                        {badge}
+                      </Badge>
+                    ))}
                   </div>
                   {m.description && <span className="g-hint-sm">{m.description}</span>}
                 </div>

@@ -5,11 +5,11 @@ info:
   description: |
     Self-hosted gateway for executing AI model requests and CLI agent tasks
     (`codex`, `claude_code`, `agy`, `openai`, `anthropic`, `gemini`, `ollama`,
-    `openai_compatible`) behind application-scoped API keys and ordered
+    `openai_compatible`, `custom`) behind application-scoped API keys and ordered
     routing profiles.
 
     - Public endpoints under `/v1/*` authenticate with an application key (`gwk_...`).
-    - Admin endpoints under `/admin/v1/*` authenticate with the admin bearer token.
+    - Admin endpoints under `/admin/v1/*` authenticate with either an RBAC OIDC/session cookie (with `X-CSRF-Token` on state-changing requests) or the break-glass admin bearer token.
     - All responses include an `X-Request-ID` header.
     - JSON request bodies are capped at 2 MiB and decoded strictly (unknown JSON fields are rejected with `400 invalid_request`).
   license:
@@ -38,6 +38,12 @@ tags:
     description: Manage routing profiles and ordered engine/model targets.
   - name: Admin - Usage, Activity & Tasks
     description: Query usage metrics, request logs, activity time series, overview status, and admin task views.
+  - name: Health & Probes
+    description: Liveness and readiness endpoints (`/healthz`, `/readyz`).
+  - name: Admin - Auth & RBAC
+    description: OIDC SSO login, break-glass session exchange, identity introspection, and logout.
+  - name: Admin - Observability & Audit
+    description: System-wide observability metrics, series, breakdowns, structured logs, and transactional audit logs.
   - name: Admin - System
     description: Inspect gateway, worker, PostgreSQL, and engine status and trigger engine version refreshes.
 
@@ -212,6 +218,7 @@ components:
         - gemini
         - ollama
         - openai_compatible
+        - custom
 
     AuthMethod:
       type: string
@@ -722,6 +729,7 @@ components:
 
     ModelItem:
       type: object
+      additionalProperties: false
       required:
         - id
         - object
@@ -737,6 +745,8 @@ components:
         owned_by:
           type: string
           const: ai-gateway
+        capabilities:
+          $ref: '#/components/schemas/EngineCapabilities'
 
     ModelListResponse:
       type: object
@@ -1010,9 +1020,11 @@ components:
         api_key:
           type: string
           minLength: 1
+          writeOnly: true
 
     StatusResponse:
       type: object
+      additionalProperties: false
       required:
         - status
       properties:
@@ -1036,9 +1048,40 @@ components:
         allow_workspaces:
           type: boolean
           default: false
+        allow_workspace_writes:
+          type: boolean
+          default: false
+        workspace_access_mode:
+          type: string
+          enum: [none, acl_read, acl_write]
+          default: none
+        workspace_runner_uid:
+          type: integer
+          minimum: 0
+        workspace_runner_gid:
+          type: integer
+          minimum: 0
+        max_inflight:
+          type: integer
+          minimum: 0
+        priority:
+          type: integer
+        budget_usd:
+          type:
+            - number
+            - "null"
+        budget_alert_pct:
+          type: integer
+          minimum: 1
+          maximum: 100
+        budget_basis:
+          type: string
+          enum: [reported_only, include_estimated]
+          default: reported_only
 
     Application:
       type: object
+      additionalProperties: false
       required:
         - id
         - name
@@ -1058,9 +1101,35 @@ components:
           type: boolean
         allow_workspaces:
           type: boolean
+        allow_workspace_writes:
+          type: boolean
+        workspace_access_mode:
+          type: string
+          enum: [none, acl_read, acl_write]
+        workspace_runner_uid:
+          type: integer
+        workspace_runner_gid:
+          type: integer
+        max_inflight:
+          type: integer
+        priority:
+          type: integer
+        budget_usd:
+          type:
+            - number
+            - "null"
+        budget_alert_pct:
+          type: integer
+        budget_basis:
+          type: string
+        webhook_url:
+          type: string
+        webhook_secret_set:
+          type: boolean
 
     CreatedAppKey:
       type: object
+      additionalProperties: false
       required:
         - id
         - key
@@ -1073,9 +1142,12 @@ components:
           description: Plaintext key (`gwk_...`), returned only once at creation.
         prefix:
           type: string
+        rate_limit_per_minute:
+          type: integer
 
     AppKeySummary:
       type: object
+      additionalProperties: false
       required:
         - id
         - prefix
@@ -1084,6 +1156,8 @@ components:
           type: string
         prefix:
           type: string
+        rate_limit_per_minute:
+          type: integer
 
     AdminApplicationKey:
       type: object
@@ -1200,10 +1274,16 @@ components:
           type: string
           maxLength: 80
           pattern: '^[a-z0-9_-]+$'
+        required_capabilities:
+          type: array
+          items:
+            type: string
         defaults:
           type: object
           additionalProperties: true
           default: {}
+        policy:
+          $ref: '#/components/schemas/ProfilePolicy'
         timeout_s:
           type: integer
           minimum: 1
@@ -1217,6 +1297,7 @@ components:
 
     Profile:
       type: object
+      additionalProperties: false
       required:
         - id
         - name
@@ -1238,9 +1319,15 @@ components:
           type:
             - string
             - "null"
+        required_capabilities:
+          type: array
+          items:
+            type: string
         defaults:
           type: object
           additionalProperties: true
+        policy:
+          $ref: '#/components/schemas/ProfilePolicy'
         timeout_s:
           type: integer
         targets:
@@ -1250,6 +1337,7 @@ components:
 
     UsageSummary:
       type: object
+      additionalProperties: false
       required:
         - requests
         - failures
@@ -1269,9 +1357,36 @@ components:
         output_tokens:
           type: integer
           format: int64
+        cached_read_tokens:
+          type: integer
+          format: int64
+        cached_write_tokens:
+          type: integer
+          format: int64
+        cached_input_tokens:
+          type: integer
+          format: int64
+        reasoning_tokens:
+          type: integer
+          format: int64
         duration_ms:
           type: integer
           format: int64
+        cost_micros:
+          type:
+            - integer
+            - "null"
+          format: int64
+        cost_usd:
+          type:
+            - number
+            - "null"
+        group_by:
+          type: string
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageGroup'
 
     RequestRow:
       type: object
@@ -1337,6 +1452,44 @@ components:
             - integer
             - "null"
           format: int64
+        cached_read_tokens:
+          type:
+            - integer
+            - "null"
+          format: int64
+        cached_write_tokens:
+          type:
+            - integer
+            - "null"
+          format: int64
+        cached_input_tokens:
+          type:
+            - integer
+            - "null"
+          format: int64
+        reasoning_tokens:
+          type:
+            - integer
+            - "null"
+          format: int64
+        cost_micros:
+          type:
+            - integer
+            - "null"
+          format: int64
+        cost_usd:
+          type:
+            - number
+            - "null"
+        cost_basis:
+          type: string
+        usage_source:
+          type: string
+        reported_at:
+          type:
+            - string
+            - "null"
+          format: date-time
 
     RequestListResponse:
       type: object
@@ -1821,6 +1974,7 @@ components:
 
     SystemStatusResponse:
       type: object
+      additionalProperties: false
       required:
         - services
         - engines
@@ -1836,6 +1990,978 @@ components:
             $ref: '#/components/schemas/EngineStatus'
         worker:
           $ref: '#/components/schemas/WorkerSummary'
+        workers:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkerRow'
+        queue:
+          $ref: '#/components/schemas/QueueStats'
+        config:
+          type: object
+          additionalProperties: true
+
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+
+    ReadyResponse:
+      type: object
+      additionalProperties: false
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+
+    EngineCapabilities:
+      type: object
+      additionalProperties: false
+      required:
+        - structuredOutput
+        - tools
+        - vision
+        - sessions
+        - interactiveInput
+        - workspaceWrite
+        - reasoningEffort
+      properties:
+        structuredOutput:
+          type: boolean
+        tools:
+          type: boolean
+        vision:
+          type: boolean
+        sessions:
+          type: boolean
+        interactiveInput:
+          type: boolean
+        workspaceWrite:
+          type: boolean
+        reasoningEffort:
+          type: boolean
+        maxContextTokens:
+          type: integer
+        maxOutputTokens:
+          type: integer
+        speed:
+          type: boolean
+
+    ProfilePolicy:
+      type: object
+      additionalProperties: false
+      properties:
+        sandbox:
+          type: string
+          enum: [read-only, workspace-write, danger-full-access]
+        allowed_tools:
+          type: array
+          items:
+            type: string
+
+    WorkerRow:
+      type: object
+      additionalProperties: false
+      required:
+        - worker_id
+        - role
+        - version
+        - started_at
+        - last_seen
+        - age_seconds
+        - leader
+        - status
+        - running_tasks
+      properties:
+        worker_id:
+          type: string
+        role:
+          type: string
+        version:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        last_seen:
+          type: string
+          format: date-time
+        age_seconds:
+          type: integer
+          format: int64
+        leader:
+          type: boolean
+        status:
+          type: string
+        running_tasks:
+          type: integer
+
+    QueueStats:
+      type: object
+      additionalProperties: false
+      required: [depth, oldest_seconds]
+      properties:
+        depth:
+          type: integer
+          format: int64
+        oldest_seconds:
+          type: integer
+          format: int64
+
+    TaskInputRequest:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4000
+
+    ImageGenerationRequest:
+      type: object
+      additionalProperties: true
+      required: [model, prompt]
+      properties:
+        model:
+          type: string
+        prompt:
+          type: string
+        n:
+          type: integer
+        size:
+          type: string
+        response_format:
+          type: string
+          enum: [url, b64_json]
+
+    ImageGenerationResponse:
+      type: object
+      additionalProperties: true
+      required: [data]
+      properties:
+        created:
+          type: integer
+          format: int64
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+
+    AudioTranscriptionResponse:
+      type: object
+      additionalProperties: true
+      required: [text]
+      properties:
+        text:
+          type: string
+
+    AuthConfig:
+      type: object
+      additionalProperties: false
+      required: [oidc_enabled, break_glass_enabled]
+      properties:
+        oidc_enabled:
+          type: boolean
+        break_glass_enabled:
+          type: boolean
+
+    AuthTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          writeOnly: true
+
+    AuthMe:
+      type: object
+      additionalProperties: false
+      required: [subject, email, name, role, auth_method]
+      properties:
+        subject:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+          enum: [viewer, operator, admin, app-owner]
+        app_ids:
+          type: array
+          items:
+            type: string
+        auth_method:
+          type: string
+          enum: [oidc, token]
+        expires_at:
+          type: string
+          format: date-time
+        csrf_token:
+          type: string
+
+    AppKeyUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [rate_limit_per_minute]
+      properties:
+        rate_limit_per_minute:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+
+    WebhookSetRequest:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+        secret:
+          type: string
+          minLength: 16
+          writeOnly: true
+
+    WebhookSetResponse:
+      type: object
+      additionalProperties: false
+      required: [url, secret_set]
+      properties:
+        url:
+          type: string
+        secret_set:
+          type: boolean
+
+    WebhookDelivery:
+      type: object
+      additionalProperties: false
+      required: [id, application_id, event, payload, status, attempts, last_error, created_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        application_id:
+          type: string
+        event:
+          type: string
+        task_id:
+          type:
+            - string
+            - "null"
+        payload:
+          type: object
+          additionalProperties: true
+        status:
+          type: string
+          enum: [pending, delivering, retry, delivered, dead]
+        attempts:
+          type: integer
+        next_attempt_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        last_status_code:
+          type:
+            - integer
+            - "null"
+        last_error:
+          type: string
+        response_snippet:
+          type: string
+        request_headers:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        delivered_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+
+    WebhookDeliveryListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebhookDelivery'
+        next_cursor:
+          type:
+            - string
+            - "null"
+
+    WebhookHealthSummary:
+      type: object
+      additionalProperties: false
+      required: [configured, total, delivered, retry, pending, dead]
+      properties:
+        configured:
+          type: boolean
+        url:
+          type: string
+        key_id:
+          type: string
+        prev_key_id:
+          type: string
+        secret_expires_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        total:
+          type: integer
+          format: int64
+        delivered:
+          type: integer
+          format: int64
+        retry:
+          type: integer
+          format: int64
+        pending:
+          type: integer
+          format: int64
+        dead:
+          type: integer
+          format: int64
+        last_success_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        last_failure_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+
+    WebhookRotationResult:
+      type: object
+      additionalProperties: false
+      required: [key_id, secret, overlap_expires_at]
+      properties:
+        key_id:
+          type: string
+        secret:
+          type: string
+        prev_key_id:
+          type: string
+        overlap_expires_at:
+          type: string
+          format: date-time
+
+    WorkspaceAccessOp:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - actor
+        - mode
+        - runner_uid
+        - runner_gid
+        - root_path
+        - rel_path
+        - resolved_path
+        - recursive
+        - dirs_updated
+        - files_updated
+        - status
+        - created_at
+      properties:
+        id:
+          type: string
+        actor:
+          type: string
+        mode:
+          type: string
+        runner_uid:
+          type: integer
+        runner_gid:
+          type: integer
+        root_path:
+          type: string
+        rel_path:
+          type: string
+        resolved_path:
+          type: string
+        recursive:
+          type: boolean
+        dirs_updated:
+          type: integer
+        files_updated:
+          type: integer
+        status:
+          type: string
+        error:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    WorkspaceAccessInfo:
+      type: object
+      additionalProperties: false
+      required: [application_id, mode, runner_uid, runner_gid, roots]
+      properties:
+        application_id:
+          type: string
+        mode:
+          type: string
+          enum: [none, acl_read, acl_write]
+        runner_uid:
+          type: integer
+        runner_gid:
+          type: integer
+        roots:
+          type: object
+          additionalProperties: false
+          required: [read_root, write_root]
+          properties:
+            read_root:
+              type: string
+            write_root:
+              type: string
+        last_operation:
+          oneOf:
+            - $ref: '#/components/schemas/WorkspaceAccessOp'
+            - type: "null"
+
+    WorkspaceAccessApplyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        root:
+          type: string
+        path:
+          type: string
+        recursive:
+          type: boolean
+
+    UsageGroup:
+      type: object
+      additionalProperties: false
+      required:
+        - key
+        - requests
+        - failures
+        - input_tokens
+        - output_tokens
+        - cached_input_tokens
+        - reasoning_tokens
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        requests:
+          type: integer
+          format: int64
+        failures:
+          type: integer
+          format: int64
+        input_tokens:
+          type: integer
+          format: int64
+        output_tokens:
+          type: integer
+          format: int64
+        cached_input_tokens:
+          type: integer
+          format: int64
+        reasoning_tokens:
+          type: integer
+          format: int64
+        cost_micros:
+          type:
+            - integer
+            - "null"
+          format: int64
+        cost_usd:
+          type:
+            - number
+            - "null"
+        duration_ms:
+          type: integer
+          format: int64
+
+    ModelPrice:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - engine
+        - model
+        - input_micros_per_1m
+        - output_micros_per_1m
+        - cached_input_micros_per_1m
+        - reasoning_micros_per_1m
+        - effective_from
+        - created_at
+      properties:
+        id:
+          type: integer
+          format: int64
+        engine:
+          type: string
+        model:
+          type: string
+        input_micros_per_1m:
+          type: integer
+          format: int64
+        output_micros_per_1m:
+          type: integer
+          format: int64
+        cached_input_micros_per_1m:
+          type: integer
+          format: int64
+        reasoning_micros_per_1m:
+          type: integer
+          format: int64
+        effective_from:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    ModelPriceInput:
+      type: object
+      additionalProperties: false
+      required: [engine, model]
+      properties:
+        engine:
+          type: string
+        model:
+          type: string
+        input_micros_per_1m:
+          type: integer
+          format: int64
+        output_micros_per_1m:
+          type: integer
+          format: int64
+        cached_input_micros_per_1m:
+          type: integer
+          format: int64
+        reasoning_micros_per_1m:
+          type: integer
+          format: int64
+        effective_from:
+          type:
+            - string
+            - "null"
+          format: date-time
+
+    ModelPriceListResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelPrice'
+
+    ProfileUsageRow:
+      type: object
+      additionalProperties: true
+      required: [profile, requests]
+      properties:
+        profile:
+          type: string
+        requests:
+          type: integer
+          format: int64
+        failures:
+          type: integer
+          format: int64
+        success_rate:
+          type: number
+        p50_ms:
+          type: integer
+          format: int64
+        p95_ms:
+          type: integer
+          format: int64
+        input_tokens:
+          type: integer
+          format: int64
+        output_tokens:
+          type: integer
+          format: int64
+        cached_read_tokens:
+          type: integer
+          format: int64
+        cached_write_tokens:
+          type: integer
+          format: int64
+        cost_usd:
+          type:
+            - number
+            - "null"
+
+    ProfileUsageResponse:
+      type: object
+      additionalProperties: false
+      required: [from, to, profiles]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        profiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProfileUsageRow'
+
+    AdminSessionRow:
+      type: object
+      additionalProperties: false
+      required: [id, application_id, application, profile, engine, delete_requested, created_at]
+      properties:
+        id:
+          type: string
+        application_id:
+          type: string
+        application:
+          type: string
+        profile:
+          type: string
+        engine:
+          type: string
+        account_id:
+          type:
+            - string
+            - "null"
+        account:
+          type:
+            - string
+            - "null"
+        agent_session_id:
+          type:
+            - string
+            - "null"
+        workspace:
+          type: string
+        workspace_writable:
+          type: boolean
+        workspace_copy:
+          type: boolean
+        busy_task_id:
+          type:
+            - string
+            - "null"
+        delete_requested:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+
+    AdminSessionListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, limit, offset]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSessionRow'
+        limit:
+          type: integer
+        offset:
+          type: integer
+
+    EnginesListResponse:
+      type: object
+      additionalProperties: false
+      required: [engines]
+      properties:
+        engines:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+
+    LogEvent:
+      type: object
+      additionalProperties: false
+      required: [id, at, level, service, message]
+      properties:
+        id:
+          type: integer
+          format: int64
+        at:
+          type: string
+          format: date-time
+        level:
+          type: string
+        service:
+          type: string
+        message:
+          type: string
+        attrs:
+          type:
+            - object
+            - "null"
+          additionalProperties: true
+
+    LogsResponse:
+      type: object
+      additionalProperties: false
+      required: [logs, limit]
+      properties:
+        logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/LogEvent'
+        limit:
+          type: integer
+
+    AuditEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - at
+        - actor
+        - request_id
+        - ip
+        - user_agent
+        - action
+        - resource_type
+        - resource_id
+        - app_id
+        - status
+        - error_type
+        - summary
+      properties:
+        id:
+          type: integer
+          format: int64
+        at:
+          type: string
+          format: date-time
+        actor:
+          type: string
+        request_id:
+          type: string
+        ip:
+          type: string
+        user_agent:
+          type: string
+        action:
+          type: string
+        resource_type:
+          type: string
+        resource_id:
+          type: string
+        app_id:
+          type: string
+        status:
+          type: string
+        error_type:
+          type: string
+        auth_method:
+          type: string
+        summary:
+          type: string
+        before:
+          type:
+            - object
+            - array
+            - string
+            - number
+            - boolean
+            - "null"
+        after:
+          type:
+            - object
+            - array
+            - string
+            - number
+            - boolean
+            - "null"
+
+    AuditListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEntry'
+        next_cursor:
+          type:
+            - string
+            - "null"
+
+    ObservabilitySummary:
+      type: object
+      additionalProperties: false
+      required: [window, generated_at, requests, tasks, queue, workers, accounts]
+      properties:
+        window:
+          type: string
+        generated_at:
+          type: string
+          format: date-time
+        requests:
+          type: object
+          additionalProperties: false
+          required: [total, errors, error_rate, p50_ms, p95_ms]
+          properties:
+            total:
+              type: integer
+              format: int64
+            errors:
+              type: integer
+              format: int64
+            error_rate:
+              type: number
+            p50_ms:
+              type: integer
+              format: int64
+            p95_ms:
+              type: integer
+              format: int64
+        tasks:
+          type: object
+          additionalProperties: false
+          required: [queued, running, succeeded, failed, cancelled]
+          properties:
+            queued:
+              type: integer
+              format: int64
+            running:
+              type: integer
+              format: int64
+            succeeded:
+              type: integer
+              format: int64
+            failed:
+              type: integer
+              format: int64
+            cancelled:
+              type: integer
+              format: int64
+        queue:
+          type: object
+          additionalProperties: false
+          required: [oldest_seconds, p95_wait_ms]
+          properties:
+            oldest_seconds:
+              type: integer
+              format: int64
+            p95_wait_ms:
+              type: integer
+              format: int64
+        workers:
+          type: object
+          additionalProperties: false
+          required: [online, stale]
+          properties:
+            online:
+              type: integer
+              format: int64
+            stale:
+              type: integer
+              format: int64
+        accounts:
+          type: object
+          additionalProperties: false
+          required: [up, down, cooldown]
+          properties:
+            up:
+              type: integer
+              format: int64
+            down:
+              type: integer
+              format: int64
+            cooldown:
+              type: integer
+              format: int64
+
+    ObservabilitySeriesResponse:
+      type: object
+      additionalProperties: false
+      required: [metric, window, step, points]
+      properties:
+        metric:
+          type: string
+        window:
+          type: string
+        step:
+          type: integer
+        points:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+
+    ObservabilityBreakdownItem:
+      type: object
+      additionalProperties: false
+      required: [key, label, tasks, failures, p95_ms, input_tokens, output_tokens, cost_usd, inflight]
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        tasks:
+          type: integer
+          format: int64
+        failures:
+          type: integer
+          format: int64
+        p95_ms:
+          type: integer
+          format: int64
+        input_tokens:
+          type: integer
+          format: int64
+        output_tokens:
+          type: integer
+          format: int64
+        cost_usd:
+          type: number
+        inflight:
+          type: integer
+          format: int64
+
+    ObservabilityBreakdownResponse:
+      type: object
+      additionalProperties: false
+      required: [window, group_by, items]
+      properties:
+        window:
+          type: string
+        group_by:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ObservabilityBreakdownItem'
 
 paths:
   /v1/files:
@@ -2982,6 +4108,35 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
 
   /admin/v1/keys/{id}:
+    patch:
+      tags:
+        - Admin - Applications & Keys
+      summary: Update an application API key rate limit
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/KeyID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppKeyUpdateRequest'
+      responses:
+        "200":
+          description: Key rate limit updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "403":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
     delete:
       tags:
         - Admin - Applications & Keys
@@ -3198,6 +4353,21 @@ paths:
         - $ref: '#/components/parameters/UsageEngineFilter'
         - $ref: '#/components/parameters/UsageFromFilter'
         - $ref: '#/components/parameters/UsageToFilter'
+        - name: window
+          in: query
+          schema:
+            type: string
+            enum: [15m, 1h, 6h, 24h, 7d, 30d]
+        - name: group_by
+          in: query
+          schema:
+            type: string
+            enum: [app, profile, engine, account]
+        - name: cost_basis
+          in: query
+          schema:
+            type: string
+            enum: [provider_reported, computed, subscription, unknown]
       responses:
         '200':
           description: Aggregated request, failure, token, and duration counts.
@@ -3226,6 +4396,21 @@ paths:
         - $ref: '#/components/parameters/UsageEngineFilter'
         - $ref: '#/components/parameters/UsageFromFilter'
         - $ref: '#/components/parameters/UsageToFilter'
+        - name: window
+          in: query
+          schema:
+            type: string
+            enum: [15m, 1h, 6h, 24h, 7d, 30d]
+        - name: group_by
+          in: query
+          schema:
+            type: string
+            enum: [app, profile, engine, account]
+        - name: cost_basis
+          in: query
+          schema:
+            type: string
+            enum: [provider_reported, computed, subscription, unknown]
         - $ref: '#/components/parameters/PageLimit'
         - $ref: '#/components/parameters/PageOffset'
       responses:
@@ -3522,4 +4707,974 @@ paths:
         '500':
           $ref: '#/components/responses/ErrorResponse'
         '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /healthz:
+    get:
+      tags:
+        - Health & Probes
+      summary: Liveness probe
+      description: Returns ok when the gateway HTTP server process is running.
+      security: []
+      responses:
+        "200":
+          description: Process alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /readyz:
+    get:
+      tags:
+        - Health & Probes
+      summary: Readiness probe
+      description: Checks database connectivity and optional worker heartbeat freshness.
+      security: []
+      responses:
+        "200":
+          description: Gateway ready to serve traffic.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+        "503":
+          description: Gateway unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+
+  /v1/tasks/{id}/input:
+    post:
+      tags:
+        - Public - Tasks
+      summary: Send interactive task input
+      description: Delivers a line of user input to a running interactive custom task.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskInputRequest'
+      responses:
+        "202":
+          description: Input queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+        "409":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/images/generations:
+    post:
+      tags:
+        - Public - Chat, Embeddings & Models
+      summary: Generate images
+      description: Routes an OpenAI-compatible image generation request through a profile to an OpenAI or OpenAI-compatible account.
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImageGenerationRequest'
+      responses:
+        "200":
+          description: Generated image payload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageGenerationResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+        "429":
+          $ref: '#/components/responses/ErrorResponse'
+        "502":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/audio/transcriptions:
+    post:
+      tags:
+        - Public - Chat, Embeddings & Models
+      summary: Transcribe audio
+      description: Routes an OpenAI-compatible multipart audio transcription request through a profile.
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [model, file]
+              properties:
+                model:
+                  type: string
+                file:
+                  type: string
+                  format: binary
+                language:
+                  type: string
+                prompt:
+                  type: string
+                response_format:
+                  type: string
+      responses:
+        "200":
+          description: Transcription result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AudioTranscriptionResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+        "429":
+          $ref: '#/components/responses/ErrorResponse'
+        "502":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/auth/config:
+    get:
+      tags:
+        - Admin - Auth & RBAC
+      summary: Get console authentication configuration
+      security: []
+      responses:
+        "200":
+          description: Authentication capabilities.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthConfig'
+
+  /admin/v1/auth/login:
+    get:
+      tags:
+        - Admin - Auth & RBAC
+      summary: Start OIDC login flow
+      security: []
+      parameters:
+        - name: return_to
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect to identity provider authorization endpoint.
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+        "429":
+          $ref: '#/components/responses/ErrorResponse'
+        "502":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/auth/callback:
+    get:
+      tags:
+        - Admin - Auth & RBAC
+      summary: Complete OIDC login callback
+      security: []
+      parameters:
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect back to console with session cookies set.
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "403":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/auth/token:
+    post:
+      tags:
+        - Admin - Auth & RBAC
+      summary: Break-glass admin token sign-in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthTokenRequest'
+      responses:
+        "200":
+          description: Authenticated admin identity and session cookies.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthMe'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "403":
+          $ref: '#/components/responses/ErrorResponse'
+        "429":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/me:
+    get:
+      tags:
+        - Admin - Auth & RBAC
+      summary: Get current authenticated operator identity
+      security:
+        - AdminTokenAuth: []
+      responses:
+        "200":
+          description: Operator identity and RBAC role.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthMe'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "403":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/auth/logout:
+    post:
+      tags:
+        - Admin - Auth & RBAC
+      summary: Sign out of current console session
+      security:
+        - AdminTokenAuth: []
+      responses:
+        "204":
+          description: Session terminated.
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "403":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}/webhook:
+    put:
+      tags:
+        - Admin - Applications & Keys
+      summary: Set or update application webhook
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookSetRequest'
+      responses:
+        "200":
+          description: Webhook updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookSetResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+        "503":
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags:
+        - Admin - Applications & Keys
+      summary: Delete application webhook
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      responses:
+        "204":
+          description: Webhook removed.
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}/webhooks/deliveries:
+    get:
+      tags:
+        - Admin - Applications & Keys
+      summary: List webhook deliveries
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, delivering, retry, delivered, dead]
+        - name: event
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+        - name: cursor
+          in: query
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Webhook deliveries page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDeliveryListResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}/webhooks/deliveries/{deliveryID}:
+    get:
+      tags:
+        - Admin - Applications & Keys
+      summary: Get single webhook delivery
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+        - name: deliveryID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Delivery details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDelivery'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}/webhooks/deliveries/{deliveryID}/retry:
+    post:
+      tags:
+        - Admin - Applications & Keys
+      summary: Manually retry a dead or retrying webhook delivery
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+        - name: deliveryID
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "202":
+          description: Retry queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDelivery'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+        "409":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}/webhooks/rotate-secret:
+    post:
+      tags:
+        - Admin - Applications & Keys
+      summary: Rotate webhook signing secret with overlap window
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      responses:
+        "200":
+          description: New webhook signing secret (returned once).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookRotationResult'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+        "503":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}/webhooks/health:
+    get:
+      tags:
+        - Admin - Applications & Keys
+      summary: Get application webhook health summary
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      responses:
+        "200":
+          description: Webhook health metrics and key state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookHealthSummary'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}/workspace-access:
+    get:
+      tags:
+        - Admin - Applications & Keys
+      summary: Get application workspace ACL settings and last operation
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      responses:
+        "200":
+          description: Workspace access configuration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceAccessInfo'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}/workspace-access/apply:
+    post:
+      tags:
+        - Admin - Applications & Keys
+      summary: Apply POSIX workspace ACLs for an application
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceAccessApplyRequest'
+      responses:
+        "200":
+          description: Applied ACL operation record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceAccessOp'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "403":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/usage/profiles:
+    get:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: Get per-profile latency and usage breakdown
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UsageApplicationFilter'
+        - $ref: '#/components/parameters/UsageEngineFilter'
+        - $ref: '#/components/parameters/AdminFromFilter'
+        - $ref: '#/components/parameters/AdminToFilter'
+      responses:
+        "200":
+          description: Profile usage metrics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileUsageResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/usage/prices:
+    get:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: List model pricing table entries
+      security:
+        - AdminTokenAuth: []
+      responses:
+        "200":
+          description: Model prices.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelPriceListResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+    post:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: Create model price entry
+      security:
+        - AdminTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelPriceInput'
+      responses:
+        "201":
+          description: Price created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelPrice'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "403":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/usage/prices/{id}:
+    put:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: Update model price entry
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelPriceInput'
+      responses:
+        "200":
+          description: Price updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelPrice'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "403":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: Delete model price entry
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "204":
+          description: Price deleted.
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "403":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/sessions:
+    get:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: List active and historical sessions
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UsageApplicationFilter'
+        - $ref: '#/components/parameters/PageLimit'
+        - $ref: '#/components/parameters/PageOffset'
+      responses:
+        "200":
+          description: Paginated sessions list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSessionListResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/sessions/{id}:
+    delete:
+      tags:
+        - Admin - Usage, Activity & Tasks
+      summary: Request deletion of a session
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/SessionID'
+      responses:
+        "202":
+          description: Session deletion queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+        "409":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/engines:
+    get:
+      tags:
+        - Admin - System
+      summary: List registered engines and field schemas
+      security:
+        - AdminTokenAuth: []
+      responses:
+        "200":
+          description: Registered engine descriptors.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnginesListResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/logs:
+    get:
+      tags:
+        - Admin - Observability & Audit
+      summary: Query recent gateway and worker log events
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+        - name: service
+          in: query
+          schema:
+            type: string
+        - name: level
+          in: query
+          schema:
+            type: string
+        - name: task_id
+          in: query
+          schema:
+            type: string
+        - name: request_id
+          in: query
+          schema:
+            type: string
+        - name: after
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: before
+          in: query
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Log events page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogsResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/logs/stream:
+    get:
+      tags:
+        - Admin - Observability & Audit
+      summary: Stream structured log events over SSE
+      security:
+        - AdminTokenAuth: []
+      responses:
+        "200":
+          description: Server-sent event stream of structured log events.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/audit:
+    get:
+      tags:
+        - Admin - Observability & Audit
+      summary: List admin audit log entries
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+        - name: cursor
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: actor
+          in: query
+          schema:
+            type: string
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: resource_type
+          in: query
+          schema:
+            type: string
+        - name: resource_id
+          in: query
+          schema:
+            type: string
+        - name: app_id
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [success, failure]
+        - name: include
+          in: query
+          schema:
+            type: string
+            enum: [summary, full]
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Cursor-paginated audit entries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditListResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/audit/{id}:
+    get:
+      tags:
+        - Admin - Observability & Audit
+      summary: Get a single admin audit log entry
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: Full audit entry including before/after snapshots.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEntry'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+        "403":
+          $ref: '#/components/responses/ErrorResponse'
+        "404":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/observability/summary:
+    get:
+      tags:
+        - Admin - Observability & Audit
+      summary: Get system observability summary metrics
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: window
+          in: query
+          schema:
+            type: string
+            enum: [15m, 1h, 6h, 24h, 7d]
+      responses:
+        "200":
+          description: Summary counters and percentiles.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilitySummary'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/observability/series:
+    get:
+      tags:
+        - Admin - Observability & Audit
+      summary: Get time-series observability data
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: window
+          in: query
+          schema:
+            type: string
+            enum: [15m, 1h, 6h, 24h, 7d]
+        - name: metric
+          in: query
+          schema:
+            type: string
+            enum: [requests, errors, tasks, latency, queue_depth, tokens, cost]
+        - name: step
+          in: query
+          schema:
+            type: integer
+            minimum: 60
+            maximum: 86400
+      responses:
+        "200":
+          description: Time-bucketed points.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilitySeriesResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
+          $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/observability/breakdown:
+    get:
+      tags:
+        - Admin - Observability & Audit
+      summary: Get observability breakdown by dimension
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: window
+          in: query
+          schema:
+            type: string
+            enum: [15m, 1h, 6h, 24h, 7d]
+        - name: group_by
+          in: query
+          schema:
+            type: string
+            enum: [app, profile, engine, account]
+      responses:
+        "200":
+          description: Breakdown table rows.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityBreakdownResponse'
+        "400":
+          $ref: '#/components/responses/ErrorResponse'
+        "401":
           $ref: '#/components/responses/ErrorResponse'

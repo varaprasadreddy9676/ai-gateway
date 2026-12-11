@@ -166,6 +166,7 @@ export async function openOrDownloadTaskFile(
   try {
     const token = getAdminToken()
     const res = await fetch(path, {
+      credentials: 'include',
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     })
     if (!res.ok) {

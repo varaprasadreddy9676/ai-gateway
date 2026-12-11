@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/auth"
 )
 
 func (s *Server) adminSessions(w http.ResponseWriter, r *http.Request) {
@@ -27,10 +28,23 @@ func (s *Server) adminSessions(w http.ResponseWriter, r *http.Request) {
 		}
 		offset = n
 	}
-	sessions, err := s.Store.AdminSessions(r.Context(), r.URL.Query().Get("application"), limit, offset)
+	scopedApp, ok := resolveAppOwnerFilter(w, r, r.URL.Query().Get("application"))
+	if !ok {
+		return
+	}
+	sessions, err := s.Store.AdminSessions(r.Context(), scopedApp, limit, offset)
 	if err != nil {
 		internalError(w, r)
 		return
+	}
+	if id, ok := auth.IdentityFrom(r.Context()); ok && id.Role == auth.RoleAppOwner {
+		filtered := sessions[:0]
+		for _, row := range sessions {
+			if id.CanAccessApp(row.ApplicationID) {
+				filtered = append(filtered, row)
+			}
+		}
+		sessions = filtered
 	}
 	writeJSON(w, 200, map[string]any{"data": sessions, "limit": limit, "offset": offset})
 }

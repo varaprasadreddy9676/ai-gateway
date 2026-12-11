@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,12 +31,32 @@ import (
 
 // Worker is the only login component allowed to talk to Docker.
 type Worker struct {
-	Service        *Service
-	Docker         *client.Client
-	Image          string
-	SessionTimeout time.Duration
-	mu             sync.Mutex
-	active         map[string]bool
+	Service           *Service
+	Docker            *client.Client
+	Image             string
+	WorkerID          string
+	Role              string
+	Instance          string
+	SessionTimeout    time.Duration
+	LeaseTTL          time.Duration
+	HeartbeatEvery    time.Duration
+	IsLeader          func() bool
+	RunningTasksCount func() int
+	mu                sync.Mutex
+	active            map[string]bool
+}
+
+func defaultWorkerID() string {
+	if id := strings.TrimSpace(os.Getenv("GW_WORKER_ID")); id != "" {
+		return id
+	}
+	host, err := os.Hostname()
+	if err != nil || strings.TrimSpace(host) == "" {
+		host = "worker"
+	}
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return host + "-" + hex.EncodeToString(b[:])
 }
 
 func NewWorker(s *Service, d *client.Client) *Worker {
@@ -42,10 +64,74 @@ func NewWorker(s *Service, d *client.Client) *Worker {
 	if image == "" {
 		image = "gw-runner:dev"
 	}
-	return &Worker{Service: s, Docker: d, Image: image, SessionTimeout: sessionLimit, active: map[string]bool{}}
+	return &Worker{
+		Service:        s,
+		Docker:         d,
+		Image:          image,
+		WorkerID:       defaultWorkerID(),
+		Role:           "all",
+		SessionTimeout: sessionLimit,
+		active:         map[string]bool{},
+	}
+}
+
+func (w *Worker) effectiveWorkerID() string {
+	if strings.TrimSpace(w.WorkerID) != "" {
+		return w.WorkerID
+	}
+	return defaultWorkerID()
+}
+
+func (w *Worker) effectiveRole() string {
+	switch w.Role {
+	case "tasks", "maintenance":
+		return w.Role
+	default:
+		return "all"
+	}
+}
+
+func (w *Worker) isLeader() bool {
+	if w.IsLeader != nil {
+		return w.IsLeader()
+	}
+	return true
+}
+
+func (w *Worker) leaseDuration() time.Duration {
+	if w.LeaseTTL > 0 {
+		return w.LeaseTTL
+	}
+	secs := 90
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("GW_LOGIN_LEASE_SECONDS"))); err == nil && n >= 15 {
+		secs = n
+	}
+	return time.Duration(secs) * time.Second
+}
+
+func (w *Worker) heartbeatDuration() time.Duration {
+	if w.HeartbeatEvery > 0 {
+		return w.HeartbeatEvery
+	}
+	lease := w.leaseDuration()
+	secs := 20
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("GW_LOGIN_HEARTBEAT_SECONDS"))); err == nil && n >= 2 {
+		secs = n
+	}
+	d := time.Duration(secs) * time.Second
+	if max := lease / 2; d >= max {
+		d = max - time.Second
+		if d < time.Second {
+			d = lease / 3
+		}
+	}
+	return d
 }
 
 func (w *Worker) Run(ctx context.Context) error {
+	if w.WorkerID == "" {
+		w.WorkerID = defaultWorkerID()
+	}
 	if err := w.recover(ctx); err != nil {
 		return err
 	}
@@ -53,8 +139,10 @@ func (w *Worker) Run(ctx context.Context) error {
 	if err := w.heartbeat(ctx, "worker", os.Getenv("GW_VERSION"), started, "starting"); err != nil {
 		return err
 	}
-	if err := w.refreshEngines(ctx); err != nil {
-		return err
+	if w.effectiveRole() != "maintenance" {
+		if err := w.refreshEngines(ctx); err != nil {
+			return err
+		}
 	}
 	short := time.NewTicker(time.Second)
 	defer short.Stop()
@@ -71,10 +159,13 @@ func (w *Worker) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			_ = w.MarkOffline(context.Background())
 			return nil
 		case <-short.C:
-			if err := w.process(ctx); err != nil {
-				slog.Warn("worker request poll", "error", err)
+			if w.effectiveRole() != "maintenance" {
+				if err := w.process(ctx); err != nil {
+					slog.Warn("worker request poll", "error", err)
+				}
 			}
 		case <-heart.C:
 			if err := w.heartbeat(ctx, "worker", os.Getenv("GW_VERSION"), started, "online"); err != nil {
@@ -86,6 +177,9 @@ func (w *Worker) Run(ctx context.Context) error {
 
 func (w *Worker) runHealthSchedule(ctx context.Context, interval time.Duration) {
 	runSchedule(ctx, interval, func() {
+		if !w.isLeader() {
+			return
+		}
 		if err := w.CheckAll(ctx); err != nil {
 			slog.Warn("scheduled account health check", "error", err)
 		}
@@ -94,6 +188,9 @@ func (w *Worker) runHealthSchedule(ctx context.Context, interval time.Duration) 
 
 func (w *Worker) runModelSchedule(ctx context.Context, interval time.Duration) {
 	refresh := func() {
+		if !w.isLeader() {
+			return
+		}
 		if err := w.refreshAllModels(ctx); err != nil {
 			slog.Warn("scheduled account model refresh", "error", err)
 		}
@@ -116,7 +213,32 @@ func runSchedule(ctx context.Context, interval time.Duration, fn func()) {
 }
 
 func (w *Worker) heartbeat(ctx context.Context, name, version string, started time.Time, detail string) error {
-	_, err := w.Service.Store.DB.Exec(ctx, `INSERT INTO services_heartbeat(name,version,started_at,last_seen,detail) VALUES($1,$2,$3,now(),$4) ON CONFLICT(name) DO UPDATE SET version=EXCLUDED.version,started_at=EXCLUDED.started_at,last_seen=now(),detail=EXCLUDED.detail`, name, version, started, detail)
+	workerID := w.effectiveWorkerID()
+	running := 0
+	if w.RunningTasksCount != nil {
+		running = w.RunningTasksCount()
+	}
+	leader := w.isLeader()
+	if _, err := w.Service.Store.DB.Exec(ctx,
+		`INSERT INTO worker_heartbeats(worker_id,role,version,started_at,last_seen,leader,running_tasks,detail)
+		 VALUES($1,$2,$3,$4,now(),$5,$6,$7)
+		 ON CONFLICT(worker_id) DO UPDATE SET role=EXCLUDED.role,version=EXCLUDED.version,started_at=EXCLUDED.started_at,last_seen=now(),leader=EXCLUDED.leader,running_tasks=EXCLUDED.running_tasks,detail=EXCLUDED.detail`,
+		workerID, w.effectiveRole(), version, started, leader, running, detail); err != nil {
+		return err
+	}
+	if leader || detail == "online" || detail == "starting" {
+		_, err := w.Service.Store.DB.Exec(ctx, `INSERT INTO services_heartbeat(name,version,started_at,last_seen,detail) VALUES($1,$2,$3,now(),$4) ON CONFLICT(name) DO UPDATE SET version=EXCLUDED.version,started_at=EXCLUDED.started_at,last_seen=now(),detail=EXCLUDED.detail`, name, version, started, detail)
+		return err
+	}
+	return nil
+}
+
+// MarkOffline marks this worker instance offline in worker_heartbeats during graceful shutdown.
+func (w *Worker) MarkOffline(ctx context.Context) error {
+	workerID := w.effectiveWorkerID()
+	_, err := w.Service.Store.DB.Exec(ctx,
+		`UPDATE worker_heartbeats SET detail='offline', leader=false, running_tasks=0, last_seen=now() WHERE worker_id=$1`,
+		workerID)
 	return err
 }
 
@@ -143,8 +265,17 @@ func (w *Worker) process(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	workerID := w.effectiveWorkerID()
+	leaseSecs := w.leaseDuration().Seconds()
 	for _, id := range ids {
-		tag, e := w.Service.Store.DB.Exec(ctx, `UPDATE login_sessions SET status='pending' WHERE id=$1 AND status='requested' AND NOT cancel_requested`, id)
+		tag, e := w.Service.Store.DB.Exec(ctx,
+			`UPDATE login_sessions
+			 SET status='pending',
+			     owner_worker=$2,
+			     lease_until=now()+make_interval(secs=>$3),
+			     owner_heartbeat=now()
+			 WHERE id=$1 AND status='requested' AND NOT cancel_requested`,
+			id, workerID, leaseSecs)
 		if e != nil {
 			return e
 		}
@@ -154,16 +285,16 @@ func (w *Worker) process(ctx context.Context) error {
 		w.mu.Lock()
 		w.active[id] = true
 		w.mu.Unlock()
-		go func(id string) {
+		go func(id, owner string) {
 			defer func() { w.mu.Lock(); delete(w.active, id); w.mu.Unlock() }()
-			if e := w.runLogin(ctx, id); e != nil {
+			if e := w.runLogin(ctx, id, owner); e != nil {
 				if strings.Contains(e.Error(), "account already has a login or check in progress") {
-					_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status='requested' WHERE id=$1 AND status='pending'`, id)
+					_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status='requested',owner_worker='',lease_until=NULL,owner_heartbeat=NULL WHERE id=$1 AND status='pending' AND owner_worker=$2`, id, owner)
 					return
 				}
-				_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status='failed',output=$2,finished_at=now() WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id, Redact(e.Error()))
+				_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status='failed',output=$2,finished_at=now() WHERE id=$1 AND owner_worker=$3 AND status IN ('pending','waiting_for_user')`, id, Redact(e.Error()), owner)
 			}
-		}(id)
+		}(id, workerID)
 	}
 	if err = w.processJobs(ctx); err != nil {
 		return err
@@ -171,7 +302,7 @@ func (w *Worker) process(ctx context.Context) error {
 	return w.processRefresh(ctx)
 }
 
-func (w *Worker) runLogin(parent context.Context, id string) error {
+func (w *Worker) runLogin(parent context.Context, id, owner string) error {
 	defer w.Service.Store.DB.Exec(context.Background(), `DELETE FROM login_inputs WHERE session_id=$1`, id)
 	timeout := w.SessionTimeout
 	if timeout <= 0 {
@@ -205,7 +336,11 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 	if dest == "/state" {
 		workingDir = "/state"
 	}
-	cont, err := w.Docker.ContainerCreate(setupCtx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, User: "1000:1000", WorkingDir: workingDir, OpenStdin: true, AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true}, loginHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}, network, false), nil, nil, "")
+	labels := map[string]string{"gw.login": id, "gw.worker": owner}
+	if w.Instance != "" {
+		labels["gw.instance"] = w.Instance
+	}
+	cont, err := w.Docker.ContainerCreate(setupCtx, &container.Config{Image: w.Image, Cmd: cmd, Env: env, Labels: labels, User: "1000:1000", WorkingDir: workingDir, OpenStdin: true, AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: true}, loginHostConfig([]mount.Mount{{Type: mount.TypeVolume, Source: volume, Target: dest}}, network, false), nil, nil, "")
 	if err != nil {
 		return err
 	}
@@ -218,7 +353,7 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 	if err = w.Docker.ContainerStart(setupCtx, cont.ID, container.StartOptions{}); err != nil {
 		return err
 	}
-	_, _ = w.Service.Store.DB.Exec(setupCtx, `UPDATE login_sessions SET container_id=$2 WHERE id=$1`, id, cont.ID)
+	_, _ = w.Service.Store.DB.Exec(setupCtx, `UPDATE login_sessions SET container_id=$2 WHERE id=$1 AND owner_worker=$3`, id, cont.ID, owner)
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	output := make(chan string, 16)
@@ -237,16 +372,33 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 			}
 		}
 	}()
+	leaseSecs := w.leaseDuration().Seconds()
+	leaseTicker := time.NewTicker(w.heartbeatDuration())
+	defer leaseTicker.Stop()
+	pollTicker := time.NewTicker(time.Second)
+	defer pollTicker.Stop()
 	wait, errs := w.Docker.ContainerWait(ctx, cont.ID, container.WaitConditionNotRunning)
 	for {
 		select {
 		case <-ctx.Done():
 			stopTimeout := 0
 			_ = w.Docker.ContainerStop(context.Background(), cont.ID, container.StopOptions{Timeout: &stopTimeout})
-			_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'expired' END,finished_at=now() WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id)
+			_, _ = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'expired' END,finished_at=now() WHERE id=$1 AND owner_worker=$2 AND status IN ('pending','waiting_for_user')`, id, owner)
 			return nil
 		case line := <-output:
 			w.capture(id, line)
+		case <-leaseTicker.C:
+			tag, e := w.Service.Store.DB.Exec(ctx,
+				`UPDATE login_sessions
+				 SET lease_until=now()+make_interval(secs=>$3), owner_heartbeat=now()
+				 WHERE id=$1 AND owner_worker=$2 AND status IN ('pending','waiting_for_user')`,
+				id, owner, leaseSecs)
+			if e == nil && tag.RowsAffected() == 0 {
+				slog.Warn("lost login session lease; stopping container", "session", id, "worker", owner)
+				stopTimeout := 0
+				_ = w.Docker.ContainerStop(context.Background(), cont.ID, container.StopOptions{Timeout: &stopTimeout})
+				return nil
+			}
 		case result := <-wait:
 			if result.Error != nil {
 				return errors.New(result.Error.Message)
@@ -276,17 +428,17 @@ func (w *Worker) runLogin(parent context.Context, id string) error {
 			if cancelled {
 				status = "cancelled"
 			}
-			_, err = w.Service.Store.DB.Exec(ctx, `UPDATE login_sessions SET status=$2,finished_at=now() WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id, status)
+			_, err = w.Service.Store.DB.Exec(ctx, `UPDATE login_sessions SET status=$2,finished_at=now() WHERE id=$1 AND owner_worker=$3 AND status IN ('pending','waiting_for_user')`, id, status, owner)
 			return err
 		case <-errs:
 			return errors.New("login container failed")
-		case <-time.After(time.Second):
+		case <-pollTicker.C:
 			var cancel bool
 			_ = w.Service.Store.DB.QueryRow(ctx, `SELECT cancel_requested FROM login_sessions WHERE id=$1`, id).Scan(&cancel)
 			if cancel {
 				stopTimeout := 0
 				_ = w.Docker.ContainerStop(context.Background(), cont.ID, container.StopOptions{Timeout: &stopTimeout})
-				_, err = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status='cancelled',finished_at=now() WHERE id=$1 AND status IN ('pending','waiting_for_user')`, id)
+				_, err = w.Service.Store.DB.Exec(context.Background(), `UPDATE login_sessions SET status='cancelled',finished_at=now() WHERE id=$1 AND owner_worker=$2 AND status IN ('pending','waiting_for_user')`, id, owner)
 				return err
 			}
 			if err := w.deliverInput(ctx, id, attach.Conn); err != nil {
@@ -912,7 +1064,23 @@ func (l *accountLock) Release() {
 }
 
 func (w *Worker) recover(ctx context.Context) error {
-	rows, err := w.Service.Store.DB.Query(ctx, `SELECT id,COALESCE(container_id,'') FROM login_sessions WHERE status IN ('pending','waiting_for_user')`)
+	return w.RecoverExpired(ctx)
+}
+
+// RecoverExpired expires only login sessions whose lease expired or that have no
+// owner worker (legacy rows). Active sessions held by another live worker are untouched.
+func (w *Worker) RecoverExpired(ctx context.Context) error {
+	tx, err := w.Service.Store.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx,
+		`SELECT id, COALESCE(container_id,'')
+		 FROM login_sessions
+		 WHERE status IN ('pending','waiting_for_user')
+		   AND (lease_until < now() OR (lease_until IS NULL AND owner_worker = ''))
+		 FOR UPDATE SKIP LOCKED`)
 	if err != nil {
 		return err
 	}
@@ -936,12 +1104,14 @@ func (w *Worker) recover(ctx context.Context) error {
 			_ = w.Docker.ContainerStop(ctx, x.cid, container.StopOptions{})
 			_ = w.Docker.ContainerRemove(ctx, x.cid, container.RemoveOptions{Force: true})
 		}
-		_, err = w.Service.Store.DB.Exec(ctx, `UPDATE login_sessions SET status='expired',finished_at=now() WHERE id=$1 AND status IN ('pending','waiting_for_user')`, x.id)
-		if err != nil {
+		if _, err = tx.Exec(ctx,
+			`UPDATE login_sessions
+			 SET status='expired', finished_at=now(), owner_worker='', lease_until=NULL, container_id=NULL
+			 WHERE id=$1 AND status IN ('pending','waiting_for_user')`, x.id); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (w *Worker) refreshEngines(ctx context.Context) error {

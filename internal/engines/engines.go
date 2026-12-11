@@ -34,11 +34,13 @@ type Event struct {
 	Data any    `json:"data,omitempty"`
 }
 type Result struct {
-	Text         string `json:"text"`
-	SessionID    string `json:"session_id,omitempty"`
-	Structured   any    `json:"structured,omitempty"`
-	InputTokens  int64  `json:"input_tokens,omitempty"`
-	OutputTokens int64  `json:"output_tokens,omitempty"`
+	Text              string `json:"text"`
+	SessionID         string `json:"session_id,omitempty"`
+	Structured        any    `json:"structured,omitempty"`
+	InputTokens       int64  `json:"input_tokens,omitempty"`
+	OutputTokens      int64  `json:"output_tokens,omitempty"`
+	CachedInputTokens int64  `json:"cached_input_tokens,omitempty"`
+	ReasoningTokens   int64  `json:"reasoning_tokens,omitempty"`
 }
 type Adapter interface {
 	Engine() string
@@ -216,6 +218,16 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 				u, _ := m["usage"].(map[string]any)
 				out.InputTokens = number(u["input_tokens"])
 				out.OutputTokens = number(u["output_tokens"])
+				out.CachedInputTokens = number(u["cached_input_tokens"])
+				if out.CachedInputTokens == 0 {
+					out.CachedInputTokens = number(u["cached_read_tokens"])
+				}
+				out.ReasoningTokens = number(u["reasoning_tokens"])
+				if out.ReasoningTokens == 0 {
+					if details, _ := u["output_tokens_details"].(map[string]any); details != nil {
+						out.ReasoningTokens = number(details["reasoning_tokens"])
+					}
+				}
 				emit(Event{"usage", u})
 			}
 		case "claude_code":
@@ -256,6 +268,11 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 				u, _ := m["usage"].(map[string]any)
 				out.InputTokens = number(u["input_tokens"])
 				out.OutputTokens = number(u["output_tokens"])
+				out.CachedInputTokens = number(u["cache_read_input_tokens"])
+				if out.CachedInputTokens == 0 {
+					out.CachedInputTokens = number(u["cached_input_tokens"])
+				}
+				out.ReasoningTokens = number(u["reasoning_tokens"])
 				emit(Event{"usage", u})
 			}
 		case "agy":

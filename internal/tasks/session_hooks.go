@@ -27,13 +27,13 @@ type taskSession struct {
 }
 
 // Claim the next queued turn and either pin its first account or enforce the pinned one.
-func (w *Worker) selectTaskCandidate(ctx context.Context, taskID, app, profile string) (router.Candidate, []router.Skip, error) {
+func (w *Worker) selectTaskCandidate(ctx context.Context, taskID, app, profile string, requiredCaps ...string) (router.Candidate, []router.Skip, error) {
 	var sid string
 	if err := w.db.QueryRow(ctx, `SELECT COALESCE(session_id,'') FROM tasks WHERE id=$1`, taskID).Scan(&sid); err != nil {
 		return router.Candidate{}, nil, err
 	}
 	if sid == "" {
-		return router.Select(ctx, w.db, app, profile, nil)
+		return router.SelectCompatible(ctx, w.db, app, profile, nil, requiredCaps)
 	}
 	var s taskSession
 	err := w.db.QueryRow(ctx, `SELECT id,profile,engine,COALESCE(account_id,''),COALESCE(volume,''),COALESCE(agent_session_id,''),
@@ -62,7 +62,7 @@ func (w *Worker) selectTaskCandidate(ctx context.Context, taskID, app, profile s
 			return c, nil, errSessionAccountUnavailable
 		}
 	} else {
-		c, skips, err = router.Select(ctx, w.db, app, profile, nil)
+		c, skips, err = router.SelectCompatible(ctx, w.db, app, profile, nil, requiredCaps)
 	}
 	if err != nil {
 		_, _ = w.db.Exec(ctx, `UPDATE sessions SET busy_task_id=NULL WHERE id=$1 AND busy_task_id=$2`, sid, taskID)

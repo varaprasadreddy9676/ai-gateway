@@ -3,10 +3,15 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strings"
+
+	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
 )
 
 func (s *Store) AccountModels(ctx context.Context, id string) ([]AccountModel, error) {
-	rows, err := s.DB.Query(ctx, `SELECT account_id,model,label,description,efforts,default_effort,speeds,visible,context_window,refreshed_at FROM account_models WHERE account_id=$1 ORDER BY label,model`, id)
+	var engine string
+	_ = s.DB.QueryRow(ctx, `SELECT engine FROM accounts WHERE id=$1`, id).Scan(&engine)
+	rows, err := s.DB.Query(ctx, `SELECT account_id,model,label,description,efforts,default_effort,speeds,visible,context_window,max_output,tools,vision,structured_output,refreshed_at FROM account_models WHERE account_id=$1 ORDER BY label,model`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -15,10 +20,19 @@ func (s *Store) AccountModels(ctx context.Context, id string) ([]AccountModel, e
 	for rows.Next() {
 		var m AccountModel
 		var efforts, speeds []byte
-		if err := rows.Scan(&m.AccountID, &m.Model, &m.Label, &m.Description, &efforts, &m.DefaultEffort, &speeds, &m.Visible, &m.ContextWindow, &m.RefreshedAt); err != nil {
+		if err := rows.Scan(&m.AccountID, &m.Model, &m.Label, &m.Description, &efforts, &m.DefaultEffort, &speeds, &m.Visible, &m.ContextWindow, &m.MaxOutput, &m.Tools, &m.Vision, &m.StructuredOutput, &m.RefreshedAt); err != nil {
 			return nil, err
 		}
 		m.Efforts, m.Speeds = efforts, speeds
+		m.Capabilities = engines.EffectiveCapabilities(engine, &engines.ModelCapabilityOverride{
+			MaxContextTokens: m.ContextWindow,
+			MaxOutputTokens:  m.MaxOutput,
+			Tools:            m.Tools,
+			Vision:           m.Vision,
+			StructuredOutput: m.StructuredOutput,
+			HasSpeed:         strings.Contains(string(speeds), `"priority"`) || strings.Contains(string(speeds), `"fast"`),
+			HasEffort:        len(efforts) > 2,
+		})
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -42,7 +56,7 @@ func (s *Store) SaveAccountModels(ctx context.Context, id string, models []Accou
 		if len(speeds) == 0 {
 			speeds = []byte("[]")
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO account_models(account_id,model,label,description,efforts,default_effort,speeds,visible,context_window,refreshed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now())`, id, m.Model, m.Label, m.Description, efforts, m.DefaultEffort, speeds, m.Visible, m.ContextWindow)
+		_, err = tx.Exec(ctx, `INSERT INTO account_models(account_id,model,label,description,efforts,default_effort,speeds,visible,context_window,max_output,tools,vision,structured_output,refreshed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())`, id, m.Model, m.Label, m.Description, efforts, m.DefaultEffort, speeds, m.Visible, m.ContextWindow, m.MaxOutput, m.Tools, m.Vision, m.StructuredOutput)
 		if err != nil {
 			return err
 		}
@@ -54,7 +68,7 @@ func (s *Store) SaveAccountModels(ctx context.Context, id string, models []Accou
 }
 
 func (s *Store) ModelsUnion(ctx context.Context, engine string) ([]CatalogModel, error) {
-	rows, err := s.DB.Query(ctx, `SELECT am.model,am.label,am.description,am.efforts,am.default_effort,am.speeds,a.id,a.name FROM account_models am JOIN accounts a ON a.id=am.account_id AND a.enabled AND a.engine=$1 WHERE am.visible ORDER BY am.label,a.name`, engine)
+	rows, err := s.DB.Query(ctx, `SELECT am.model,am.label,am.description,am.efforts,am.default_effort,am.speeds,am.context_window,am.max_output,am.tools,am.vision,am.structured_output,a.id,a.name FROM account_models am JOIN accounts a ON a.id=am.account_id AND a.enabled AND a.engine=$1 WHERE am.visible ORDER BY am.label,a.name`, engine)
 	if err != nil {
 		return nil, err
 	}
@@ -64,12 +78,23 @@ func (s *Store) ModelsUnion(ctx context.Context, engine string) ([]CatalogModel,
 	for rows.Next() {
 		var model, label, description, effort, accountID, account string
 		var efforts, speeds []byte
-		if err := rows.Scan(&model, &label, &description, &efforts, &effort, &speeds, &accountID, &account); err != nil {
+		var ctxWin, maxOut *int
+		var tools, vision, structOut *bool
+		if err := rows.Scan(&model, &label, &description, &efforts, &effort, &speeds, &ctxWin, &maxOut, &tools, &vision, &structOut, &accountID, &account); err != nil {
 			return nil, err
 		}
+		caps := engines.EffectiveCapabilities(engine, &engines.ModelCapabilityOverride{
+			MaxContextTokens: ctxWin,
+			MaxOutputTokens:  maxOut,
+			Tools:            tools,
+			Vision:           vision,
+			StructuredOutput: structOut,
+			HasSpeed:         strings.Contains(string(speeds), `"priority"`) || strings.Contains(string(speeds), `"fast"`),
+			HasEffort:        len(efforts) > 2,
+		})
 		item := byModel[model]
 		if item == nil {
-			item = &CatalogModel{Model: model, Label: label, Description: description, Efforts: []string{}, DefaultEffort: effort, Speeds: speeds, Accounts: []ModelAvailability{}}
+			item = &CatalogModel{Model: model, Label: label, Description: description, Efforts: []string{}, DefaultEffort: effort, Speeds: speeds, Capabilities: caps, Accounts: []ModelAvailability{}}
 			_ = json.Unmarshal(efforts, &item.Efforts)
 			byModel[model] = item
 			order = append(order, model)
@@ -82,6 +107,7 @@ func (s *Store) ModelsUnion(ctx context.Context, engine string) ([]CatalogModel,
 				}
 			}
 			item.Speeds = mergeSpeedTiers(item.Speeds, speeds)
+			item.Capabilities = engines.MergeCapabilities([]engines.EngineCapabilities{item.Capabilities, caps})
 		}
 		item.Accounts = append(item.Accounts, ModelAvailability{AccountID: accountID, Account: account})
 	}
@@ -93,6 +119,40 @@ func (s *Store) ModelsUnion(ctx context.Context, engine string) ([]CatalogModel,
 		out = append(out, *byModel[key])
 	}
 	return out, nil
+}
+
+// EffectiveTargetCapabilities returns merged engine + account_models capability flags for a target.
+func (s *Store) EffectiveTargetCapabilities(ctx context.Context, engine, model string) engines.EngineCapabilities {
+	rows, err := s.DB.Query(ctx, `
+		SELECT am.context_window, am.max_output, am.tools, am.vision, am.structured_output, am.speeds, am.efforts
+		FROM account_models am
+		JOIN accounts a ON a.id = am.account_id AND a.enabled AND a.engine = $1
+		WHERE am.model = $2`, engine, model)
+	if err != nil {
+		return engines.EffectiveCapabilities(engine, nil)
+	}
+	defer rows.Close()
+	var merged []engines.EngineCapabilities
+	for rows.Next() {
+		var ctxWin, maxOut *int
+		var tools, vision, structOut *bool
+		var speeds, efforts []byte
+		if err := rows.Scan(&ctxWin, &maxOut, &tools, &vision, &structOut, &speeds, &efforts); err == nil {
+			merged = append(merged, engines.EffectiveCapabilities(engine, &engines.ModelCapabilityOverride{
+				MaxContextTokens: ctxWin,
+				MaxOutputTokens:  maxOut,
+				Tools:            tools,
+				Vision:           vision,
+				StructuredOutput: structOut,
+				HasSpeed:         strings.Contains(string(speeds), `"priority"`) || strings.Contains(string(speeds), `"fast"`),
+				HasEffort:        len(efforts) > 2,
+			}))
+		}
+	}
+	if len(merged) == 0 {
+		return engines.EffectiveCapabilities(engine, nil)
+	}
+	return engines.MergeCapabilities(merged)
 }
 
 func mergeSpeedTiers(a, b []byte) json.RawMessage {

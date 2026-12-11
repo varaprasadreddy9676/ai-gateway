@@ -22,10 +22,11 @@ import { AppActivityTab } from './apps/AppActivityTab'
 import { AppKeysTab } from './apps/AppKeysTab'
 import { AppQuickStartTab } from './apps/AppQuickStartTab'
 import { AppSettingsTab } from './apps/AppSettingsTab'
+import { AppWebhooksTab } from './apps/AppWebhooksTab'
 import { parseAppDetails } from './apps/types'
 import './apps-profiles-playground.css'
 
-type AppDetailTab = 'quickstart' | 'keys' | 'access' | 'activity' | 'settings'
+type AppDetailTab = 'quickstart' | 'keys' | 'access' | 'activity' | 'webhooks' | 'settings'
 
 export function AppDetailPage() {
   const { appId } = useParams({ from: '/apps/$appId' })
@@ -81,6 +82,7 @@ export function AppDetailPage() {
       ) : undefined,
     },
     { value: 'activity', label: 'Activity' },
+    { value: 'webhooks', label: 'Webhooks' },
     { value: 'settings', label: 'Settings' },
   ]
 
@@ -184,6 +186,8 @@ export function AppDetailPage() {
               api={api}
             />
           )}
+
+          {tab === 'webhooks' && <AppWebhooksTab app={app} api={api} />}
 
           {tab === 'settings' && (
             <AppSettingsTab app={app} api={api} budgetSpentUsd={parsed?.budgetSpentUsd} />

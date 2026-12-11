@@ -12,13 +12,18 @@ import (
 	"time"
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/api"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/audit"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/auth"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/logstream"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/metrics"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/sessions"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/telemetry"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/webhooks"
 )
 
 func main() {
@@ -28,6 +33,12 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	shutdownTelemetry := telemetry.Init(ctx)
+	defer func() {
+		shCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = shutdownTelemetry(shCtx)
+	}()
 	dsn := os.Getenv("GW_DATABASE_URL")
 	if dsn == "" {
 		dsn = "postgres://gw:gw@localhost:5432/gw?sslmode=disable"
@@ -78,7 +89,13 @@ func main() {
 			}
 		}
 		go heartbeatLoop(ctx, s, "gateway", env("GW_VERSION", "dev"), started, 15*time.Second)
-		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: (&api.Server{Store: s, AdminToken: path, River: producer, Tasks: &api.DBSubmitter{DB: s.DB, River: producer}, Logins: loginService, ModelGW: models, Sessions: sessions.New(s.DB, nil)}).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+		collector := metrics.New(s.DB)
+		if metricsAddr := metrics.ListenAddress(); metricsAddr != "" {
+			if _, err := collector.Serve(ctx, metricsAddr); err != nil {
+				fatal("metrics listener: ", err)
+			}
+		}
+		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: (&api.Server{Store: s, AdminToken: path, River: producer, Tasks: &api.DBSubmitter{DB: s.DB, River: producer}, Logins: loginService, ModelGW: models, Sessions: sessions.New(s.DB, nil), Metrics: collector}).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 		listener, listenErr := net.Listen("tcp", srv.Addr)
 		if listenErr != nil {
 			fatal(listenErr)
@@ -90,6 +107,12 @@ func main() {
 		slog.Info("gw stopped")
 	case "worker":
 		logstream.Attach(ctx, s.DB, "worker")
+		workerID := tasks.WorkerID()
+		workerRole := tasks.WorkerRole()
+		leaderEnabled := tasks.MaintenanceLeaderEnabled(workerRole)
+		elector := tasks.NewLeaderElector(s.DB, leaderEnabled)
+		defer elector.Release(context.Background())
+
 		runnerClient, err := runner.NewFromEnv()
 		if err != nil {
 			fatal(err)
@@ -102,48 +125,68 @@ func main() {
 			fatal("agent network: ", err)
 		}
 		sessionService := sessions.New(s.DB, runnerClient.Docker)
-		if err = tasks.RemoveOrphans(ctx, s.DB, runnerClient); err != nil {
-			fatal("initial runner cleanup: ", err)
-		}
-		if _, err = sessionService.Cleanup(ctx); err != nil {
-			slog.Warn("session cleanup", "error", err)
-		}
 		worker := tasks.NewWorker(s.DB, runnerClient)
 		loginService, err := logins.New(s)
 		if err != nil {
 			fatal(err)
 		}
 		loginWorker := logins.NewWorker(loginService, runnerClient.Docker)
+		loginWorker.WorkerID = workerID
+		loginWorker.Role = workerRole
+		loginWorker.Instance = runnerClient.Instance
+		loginWorker.IsLeader = elector.IsLeader
+		loginWorker.RunningTasksCount = worker.ActiveCount
+
+		elector.TryAcquire(ctx)
+		if elector.IsLeader() {
+			if err = tasks.RemoveOrphans(ctx, s.DB, runnerClient); err != nil {
+				fatal("initial runner cleanup: ", err)
+			}
+			if _, err = sessionService.Cleanup(ctx); err != nil {
+				slog.Warn("session cleanup", "error", err)
+			}
+		}
+
 		go func() {
 			if err := loginWorker.Run(ctx); err != nil {
 				slog.Warn("login worker stopped", "error", err)
 			}
 		}()
-		client, err := worker.Client()
-		if err != nil {
-			fatal(err)
-		}
-		if err = client.Start(ctx); err != nil {
-			fatal(err)
-		}
-		// Stop waits for in-flight jobs, but only as long as the shutdown timeout: the task
-		// recovery loop re-queues anything a hard exit leaves behind.
-		defer func() {
-			stopCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout())
-			defer cancel()
-			if err := client.Stop(stopCtx); err != nil {
-				slog.Warn("worker stop", "error", err)
+
+		if workerRole != "maintenance" {
+			client, err := worker.Client()
+			if err != nil {
+				fatal(err)
 			}
-		}()
-		if err = worker.RecoverStuckTasks(ctx); err != nil {
-			slog.Warn("task recovery at start-up", "error", err)
+			if err = client.Start(ctx); err != nil {
+				fatal(err)
+			}
+			// Stop waits for in-flight jobs, but only as long as the shutdown timeout: the task
+			// recovery loop re-queues anything a hard exit leaves behind.
+			defer func() {
+				stopCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout())
+				defer cancel()
+				if err := client.Stop(stopCtx); err != nil {
+					slog.Warn("worker stop", "error", err)
+				}
+			}()
 		}
-		if err = worker.CleanupFiles(ctx); err != nil {
-			slog.Warn("file cleanup at start-up", "error", err)
+
+		if elector.IsLeader() {
+			if workerRole != "maintenance" {
+				if err = worker.RecoverStuckTasks(ctx); err != nil {
+					slog.Warn("task recovery at start-up", "error", err)
+				}
+			}
+			if err = worker.CleanupFiles(ctx); err != nil {
+				slog.Warn("file cleanup at start-up", "error", err)
+			}
+			cleanupHistory(ctx, worker)
 		}
-		cleanupHistory(ctx, worker)
 		retention := tasks.RetentionFromEnv()
 		slog.Info("history retention", "tasks", retention.Tasks.String(), "requests", retention.Requests.String())
+		leaderTicker := time.NewTicker(10 * time.Second)
+		defer leaderTicker.Stop()
 		ticker := time.NewTicker(tasks.RecoveryInterval)
 		defer ticker.Stop()
 		sessionTicker := time.NewTicker(5 * time.Second)
@@ -152,27 +195,46 @@ func main() {
 		defer fileTicker.Stop()
 		historyTicker := time.NewTicker(tasks.HistoryCleanupInterval)
 		defer historyTicker.Stop()
-		slog.Info("gw worker started", "queue", "tasks")
+		slog.Info("gw worker started", "queue", "tasks", "worker_id", workerID, "role", workerRole, "leader", elector.IsLeader())
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-leaderTicker.C:
+				elector.TryAcquire(ctx)
 			case <-ticker.C:
-				if err = worker.RecoverStuckTasks(ctx); err != nil {
-					slog.Warn("task recovery", "error", err)
+				if !elector.TryAcquire(ctx) {
+					continue
+				}
+				if worker.ClientInitialized() {
+					if err = worker.RecoverStuckTasks(ctx); err != nil {
+						slog.Warn("task recovery", "error", err)
+					}
+				}
+				if err = loginWorker.RecoverExpired(ctx); err != nil {
+					slog.Warn("login recovery", "error", err)
 				}
 				if err = tasks.RemoveOrphans(ctx, s.DB, runnerClient); err != nil {
 					slog.Warn("runner cleanup", "error", err)
 				}
 			case <-sessionTicker.C:
+				if !elector.IsLeader() {
+					continue
+				}
 				if _, err = sessionService.Cleanup(ctx); err != nil {
 					slog.Warn("session cleanup", "error", err)
 				}
 			case <-fileTicker.C:
+				if !elector.IsLeader() {
+					continue
+				}
 				if err = worker.CleanupFiles(ctx); err != nil {
 					slog.Warn("file cleanup", "error", err)
 				}
 			case <-historyTicker.C:
+				if !elector.IsLeader() {
+					continue
+				}
 				cleanupHistory(ctx, worker)
 			}
 		}
@@ -191,6 +253,23 @@ func cleanupHistory(ctx context.Context, w *tasks.Worker) {
 	}
 	if deletedTasks > 0 || deletedRequests > 0 {
 		slog.Info("history cleanup", "tasks", deletedTasks, "requests", deletedRequests)
+	}
+	if days := audit.RetentionDaysFromEnv(); days > 0 {
+		if deletedAudit, err := audit.Cleanup(ctx, w.DB(), days); err != nil {
+			slog.Warn("audit cleanup", "error", err)
+		} else if deletedAudit > 0 {
+			slog.Info("audit cleanup", "deleted", deletedAudit)
+		}
+	}
+	if deletedAuth, err := auth.CleanupExpired(ctx, w.DB()); err != nil {
+		slog.Warn("admin auth cleanup", "error", err)
+	} else if deletedAuth > 0 {
+		slog.Info("admin auth cleanup", "deleted", deletedAuth)
+	}
+	if deletedWH, err := webhooks.CleanupDeliveries(ctx, w.DB(), webhooks.RetentionDays()); err != nil {
+		slog.Warn("webhook deliveries cleanup", "error", err)
+	} else if deletedWH > 0 {
+		slog.Info("webhook deliveries cleanup", "deleted", deletedWH)
 	}
 }
 

@@ -16,7 +16,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/admission"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
 	filedata "github.com/varaprasadreddy9676/ai-gateway/internal/files"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/profiles"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
 )
 
@@ -53,6 +55,7 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	total := 0
+	hasImage := false
 	fileNames := map[string]bool{}
 	uploadedFileSnapshot := []map[string]any{}
 	for _, f := range in.Input.Files {
@@ -65,6 +68,9 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		if name == "." || filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
 			fail(w, r, 400, "invalid_task", "invalid inline file name", nil)
 			return
+		}
+		if isImageFile(name, "") {
+			hasImage = true
 		}
 		fileNames[name] = true
 	}
@@ -89,6 +95,9 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 			name := filedata.SafeName(m.Name)
 			if name == "" {
 				name = "file"
+			}
+			if isImageFile(name, m.ContentType) {
+				hasImage = true
 			}
 			if fileNames[name] {
 				fail(w, r, 400, "duplicate_file_name", fmt.Sprintf("file name %q is used more than once", name), map[string]string{"name": name})
@@ -122,6 +131,14 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	var profileID string
 	if e := s.Store.DB.QueryRow(r.Context(), "SELECT id FROM profiles WHERE name=$1", in.Profile).Scan(&profileID); e != nil {
 		fail(w, r, 400, "invalid_profile", "unknown profile", nil)
+		return
+	}
+	reqCaps := taskCapabilityRequirements(len(in.OutputSchema) > 0 && string(in.OutputSchema) != "null", hasImage, in.SessionID != "", in.Input.WorkspaceWrite)
+	if comp, compErr := profiles.CheckCompatibility(r.Context(), s.Store, in.Profile, reqCaps); compErr == nil && comp.ProfileExists && comp.TotalTargets > 0 && len(comp.Required) > 0 && comp.CompatibleTargets == 0 {
+		fail(w, r, http.StatusUnprocessableEntity, "incompatible_profile", "no target in profile satisfies required capabilities", map[string]any{
+			"required":          comp.Required,
+			"missing_by_target": comp.MissingByTarget,
+		})
 		return
 	}
 	if e := validateSession(r.Context(), s.Store.DB, appID(r), in.Profile, in.SessionID); errors.Is(e, pgx.ErrNoRows) {
@@ -404,4 +421,33 @@ func (s *Server) getTaskID(w http.ResponseWriter, r *http.Request, id string, st
 		out["error"] = json.RawMessage(errData)
 	}
 	writeJSON(w, status, out)
+}
+
+func isImageFile(name, contentType string) bool {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "image/") {
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(name))) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif":
+		return true
+	default:
+		return false
+	}
+}
+
+func taskCapabilityRequirements(hasSchema, hasImages, hasSession, workspaceWrite bool) []string {
+	var out []string
+	if hasSchema {
+		out = append(out, "structuredOutput")
+	}
+	if hasImages {
+		out = append(out, "vision")
+	}
+	if hasSession {
+		out = append(out, "sessions")
+	}
+	if workspaceWrite {
+		out = append(out, "workspaceWrite")
+	}
+	return engines.UniqueCapabilities(out)
 }
