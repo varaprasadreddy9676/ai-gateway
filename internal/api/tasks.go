@@ -139,6 +139,13 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	id := randomID()
 	idem := r.Header.Get("Idempotency-Key")
 	app := appID(r)
+	if e := s.admitKey(r.Context(), r); e != nil {
+		if keyRateFailure(w, r, e) {
+			return
+		}
+		internalError(w, r)
+		return
+	}
 	tx, e := s.Store.DB.Begin(r.Context())
 	if e != nil {
 		fail(w, r, 500, "internal", "database error", nil)

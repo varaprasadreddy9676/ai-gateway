@@ -20,9 +20,15 @@ var (
 	ErrBudget          = fmt.Errorf("%w: budget_usd cannot be negative", ErrInvalid)
 	ErrBudgetAlert     = fmt.Errorf("%w: budget_alert_pct must be between 1 and 100", ErrInvalid)
 	ErrWorkspaceWrites = fmt.Errorf("%w: allow_workspace_writes requires allow_workspaces", ErrInvalid)
+	ErrRateLimit       = fmt.Errorf("%w: rate_limit_per_minute must be between 0 and 1000000", ErrInvalid)
 )
 
-type CreatedKey struct{ ID, Key, Prefix string }
+type CreatedKey struct {
+	ID        string
+	Key       string
+	Prefix    string
+	RateLimit int
+}
 
 // Create validates and normalizes app in place, then stores it.
 func Create(ctx context.Context, s *store.Store, app *store.Application) error {
@@ -70,7 +76,10 @@ func normalize(a *store.Application) error {
 	return nil
 }
 
-func CreateKey(ctx context.Context, s *store.Store, app string) (CreatedKey, error) {
+func CreateKey(ctx context.Context, s *store.Store, app string, rateLimit int) (CreatedKey, error) {
+	if rateLimit < 0 || rateLimit > 1_000_000 {
+		return CreatedKey{}, ErrRateLimit
+	}
 	ok, err := s.ApplicationExists(ctx, app)
 	if err != nil {
 		return CreatedKey{}, err
@@ -90,8 +99,8 @@ func CreateKey(ctx context.Context, s *store.Store, app string) (CreatedKey, err
 	}
 	id := hex.EncodeToString(idBytes)
 	prefix := key[:12]
-	if err = s.CreateAppKey(ctx, id, app, prefix, sum[:]); err != nil {
+	if err = s.CreateAppKey(ctx, id, app, prefix, sum[:], rateLimit); err != nil {
 		return CreatedKey{}, err
 	}
-	return CreatedKey{ID: id, Key: key, Prefix: prefix}, nil
+	return CreatedKey{ID: id, Key: key, Prefix: prefix, RateLimit: rateLimit}, nil
 }

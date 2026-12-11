@@ -19,7 +19,7 @@ Send an application key in the `Authorization` header:
 Authorization: Bearer gwk_app_xxxx
 ```
 
-Keys are issued per application via `POST /admin/v1/applications/{id}/keys`. Issued keys start with `gwk_` followed by 64 hex characters (the middleware rejects keys that do not start with `gwk_` or are shorter than 12 characters). Requests return `401 unauthorized` when:
+Keys are issued per application via `POST /admin/v1/applications/{id}/keys`. A key can carry its own `rate_limit_per_minute` (default `0`, unlimited), enforced independently of the application's `max_inflight`; over-limit submissions return `429 rate_limited` with `error.details.limit` and `retry_after_seconds`. Issued keys start with `gwk_` followed by 64 hex characters (the middleware rejects keys that do not start with `gwk_` or are shorter than 12 characters). Requests return `401 unauthorized` when:
 
 - The `Authorization: Bearer ` header is missing (`"application key required"`).
 - The key has the wrong prefix or length, does not match an active key, is revoked, or belongs to a disabled application (`"invalid application key"`).
@@ -300,8 +300,9 @@ Local `ollama` and `openai_compatible` accounts require `config.base_url` (valid
 | `GET` | `/admin/v1/applications/{id}/details` | Application (including webhook URL and whether a signing secret is set), allowed accounts, key metadata (including revoked), 7-day volume, last activity | `200 OK` |
 | `PUT` | `/admin/v1/applications/{id}/webhook` | Set the task-event callback URL and signing secret (secret is write-only) | `200 OK` |
 | `DELETE` | `/admin/v1/applications/{id}/webhook` | Remove the callback URL and signing secret | `204 No Content` |
-| `POST` | `/admin/v1/applications/{id}/keys` | Issue a new `gwk_...` key (plaintext returned once) | `201 Created` |
-| `GET` | `/admin/v1/applications/{id}/keys` | List active (non-revoked) keys (`id` and `prefix`) | `200 OK` |
+| `POST` | `/admin/v1/applications/{id}/keys` | Issue a new `gwk_...` key (plaintext returned once); optional `{"rate_limit_per_minute": 0}` | `201 Created` |
+| `GET` | `/admin/v1/applications/{id}/keys` | List active (non-revoked) keys (`id`, `prefix`, `rate_limit_per_minute`) | `200 OK` |
+| `PATCH` | `/admin/v1/keys/{id}` | Change an active key's `{"rate_limit_per_minute": N}` (`0` disables) | `200 OK` |
 | `DELETE` | `/admin/v1/keys/{id}` | Revoke a key | `204 No Content` |
 | `GET` | `/admin/v1/applications/{id}/accounts` | List allowed account IDs (`{"account_ids": [...]}`) | `200 OK` |
 | `PUT` | `/admin/v1/applications/{id}/accounts` | Replace allowed account IDs (body: `["acct1", ...]` or `{"account_ids": ["acct1", ...]}`) | `200 OK` |

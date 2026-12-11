@@ -61,6 +61,13 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := s.admitKey(r.Context(), r); err != nil {
+		if keyRateFailure(w, r, err) {
+			return
+		}
+		internalError(w, r)
+		return
+	}
 	if s.Store != nil && s.Store.DB != nil {
 		candidate, _, routeErr := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, nil)
 		if routeErr == nil && isModelEngine(candidate.Engine) {

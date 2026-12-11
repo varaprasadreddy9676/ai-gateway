@@ -184,6 +184,20 @@ The backend now accepts accounts with `engine: "custom"`; the full config schema
 
 No new API endpoints are needed.
 
+## Fifth handoff: per-key rate limits
+
+Keys now carry `rate_limit_per_minute` (default `0`, unlimited). Console work in
+`web/src/pages/apps/AppKeysTab.tsx` and `web/src/api.ts`:
+
+- Add `rate_limit_per_minute?: number` to the app key types (list and create responses).
+- When issuing a key, show an optional number input "Requests per minute" (0 = unlimited,
+  max 1,000,000) and send it in the create body.
+- Show the limit on each active key (e.g. "60/min" or "unlimited"), with an edit action that
+  calls `PATCH /admin/v1/keys/{id}` with `{"rate_limit_per_minute": N}` and refreshes the list.
+- The 429 response for a key limit is `rate_limited` with
+  `error.details.{limit,window,retry_after_seconds}`; display it like the existing app limit.
+- Revoked keys keep their history; the limit is only meaningful for active keys.
+
 ## Notes
 
 - The console already has sessions, runtime configuration, budgets/alerts, webhooks, workspace

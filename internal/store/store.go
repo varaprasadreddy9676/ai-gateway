@@ -200,9 +200,15 @@ func (s *Store) ApplicationExists(ctx context.Context, id string) (bool, error) 
 	err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM applications WHERE id=$1)`, id).Scan(&ok)
 	return ok, err
 }
-func (s *Store) CreateAppKey(ctx context.Context, id, app, prefix string, hash []byte) error {
-	_, err := s.DB.Exec(ctx, `INSERT INTO app_keys(id,application_id,prefix,key_hash) VALUES($1,$2,$3,$4)`, id, app, prefix, hash)
+func (s *Store) CreateAppKey(ctx context.Context, id, app, prefix string, hash []byte, rateLimit int) error {
+	_, err := s.DB.Exec(ctx, `INSERT INTO app_keys(id,application_id,prefix,key_hash,rate_limit_per_minute) VALUES($1,$2,$3,$4,$5)`, id, app, prefix, hash, rateLimit)
 	return err
+}
+
+// SetAppKeyRateLimit changes an active key's per-minute request limit. Zero disables it.
+func (s *Store) SetAppKeyRateLimit(ctx context.Context, id string, limit int) (bool, error) {
+	tag, err := s.DB.Exec(ctx, `UPDATE app_keys SET rate_limit_per_minute=$2 WHERE id=$1 AND revoked_at IS NULL`, id, limit)
+	return tag.RowsAffected() > 0, err
 }
 func (s *Store) RevokeAppKey(ctx context.Context, id string) (bool, error) {
 	tag, err := s.DB.Exec(ctx, `UPDATE app_keys SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL`, id)
@@ -279,7 +285,7 @@ func (s *Store) ListUsableProfiles(ctx context.Context, app string) ([]string, e
 	return out, rows.Err()
 }
 func (s *Store) AppKeyHashes(ctx context.Context, prefix string) ([]AppKeyHash, error) {
-	rows, err := s.DB.Query(ctx, `SELECT k.application_id,k.key_hash FROM app_keys k JOIN applications a ON a.id=k.application_id WHERE k.prefix=$1 AND k.revoked_at IS NULL AND NOT a.disabled`, prefix)
+	rows, err := s.DB.Query(ctx, `SELECT k.id,k.application_id,k.key_hash,k.rate_limit_per_minute FROM app_keys k JOIN applications a ON a.id=k.application_id WHERE k.prefix=$1 AND k.revoked_at IS NULL AND NOT a.disabled`, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +293,7 @@ func (s *Store) AppKeyHashes(ctx context.Context, prefix string) ([]AppKeyHash, 
 	out := []AppKeyHash{}
 	for rows.Next() {
 		var k AppKeyHash
-		if err := rows.Scan(&k.ApplicationID, &k.Hash); err != nil {
+		if err := rows.Scan(&k.ID, &k.ApplicationID, &k.Hash, &k.RateLimit); err != nil {
 			return nil, err
 		}
 		out = append(out, k)
@@ -296,8 +302,10 @@ func (s *Store) AppKeyHashes(ctx context.Context, prefix string) ([]AppKeyHash, 
 }
 
 type AppKeyHash struct {
+	ID            string
 	ApplicationID string
 	Hash          []byte
+	RateLimit     int
 }
 
 func (s *Store) MarkAppKeyUsed(ctx context.Context, app string, hash []byte) error {

@@ -81,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/applications/{id}/keys", s.createKey)
 		r.Get("/applications/{id}/keys", s.listKeys)
 		r.Delete("/keys/{id}", s.revokeKey)
+		r.Patch("/keys/{id}", s.updateKey)
 		r.Get("/applications/{id}/accounts", s.getApplicationAccounts)
 		r.Put("/applications/{id}/accounts", s.allowAccounts)
 		r.Post("/profiles", s.createProfile)
@@ -163,6 +164,12 @@ func (s *Server) admin(next http.Handler) http.Handler {
 
 type appContextKey struct{}
 
+type appKeyContextKey struct{}
+type appKeyInfo struct {
+	ID        string
+	RateLimit int
+}
+
 func (s *Server) appAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
@@ -182,11 +189,13 @@ func (s *Server) appAuth(next http.Handler) http.Handler {
 			return
 		}
 		app := ""
+		var key appKeyInfo
 		matched := false
 		for _, candidate := range candidates {
 			same := subtle.ConstantTimeCompare(candidate.Hash, sum[:])
 			if same == 1 {
 				app = candidate.ApplicationID
+				key = appKeyInfo{ID: candidate.ID, RateLimit: candidate.RateLimit}
 				matched = true
 			}
 		}
@@ -198,10 +207,16 @@ func (s *Server) appAuth(next http.Handler) http.Handler {
 			internalError(w, r)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), appContextKey{}, app)))
+		ctx := context.WithValue(r.Context(), appContextKey{}, app)
+		ctx = context.WithValue(ctx, appKeyContextKey{}, key)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 func appID(r *http.Request) string { v, _ := r.Context().Value(appContextKey{}).(string); return v }
+func appKey(r *http.Request) appKeyInfo {
+	v, _ := r.Context().Value(appKeyContextKey{}).(appKeyInfo)
+	return v
+}
 func clientRequestID(r *http.Request) string {
 	id := strings.TrimSpace(r.Header.Get("X-Client-Request-ID"))
 	if id == "" {

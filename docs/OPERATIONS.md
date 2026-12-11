@@ -58,6 +58,16 @@ standard library logger is bridged into the structured logger; older call sites 
 structured line. Panics are logged with a stack and returned to the client as the standard
 `500 internal` envelope, without the panic value.
 
+### Per-key rate limits
+
+Each application key can set `rate_limit_per_minute` (default `0`, unlimited). The gateway counts
+every task submission, chat completion and embeddings call that presents the key in a fixed
+one-minute window; over the limit it returns `429 rate_limited` with
+`error.details.retry_after_seconds` and a `Retry-After` header. Requests that are rejected do not
+increase the counter beyond the limit, so retrying cannot raise the quota before the window rolls. Counters live in `app_key_windows` and
+are pruned hourly by the worker. Rotate a key and set a limit when handing it to a separate team,
+so one leaked key cannot use the whole application's concurrency or budget.
+
 ## Admission and queue priority
 
 Each application can cap its own queued plus running tasks with `max_inflight`. `0` inherits

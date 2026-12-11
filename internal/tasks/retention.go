@@ -48,6 +48,10 @@ func retentionEnv(key string, fallback time.Duration) time.Duration {
 // with their task, and a request whose task is pruned keeps its usage row with task_id set to
 // NULL (migration 017).
 func (w *Worker) CleanupHistory(ctx context.Context, r Retention, now time.Time) (deletedTasks, deletedRequests int64, err error) {
+	// Per-key rate-limit counters are only meaningful for the current minute; prune an hour.
+	if _, err := w.db.Exec(ctx, `DELETE FROM app_key_windows WHERE window_start < $1`, now.Add(-time.Hour)); err != nil {
+		return 0, 0, err
+	}
 	if r.Requests > 0 {
 		deletedRequests, err = w.deleteOldRequests(ctx, now.Add(-r.Requests))
 		if err != nil {

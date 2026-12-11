@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -112,16 +113,31 @@ func (s *Server) createApp(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, a)
 }
 func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
-	k, err := apps.CreateKey(r.Context(), s.Store, chi.URLParam(r, "id"))
+	var in struct {
+		RateLimitPerMinute int `json:"rate_limit_per_minute"`
+	}
+	if r.Body != nil {
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+			fail(w, r, 400, "invalid_key", "rate_limit_per_minute must be an integer", nil)
+			return
+		}
+	}
+	k, err := apps.CreateKey(r.Context(), s.Store, chi.URLParam(r, "id"), in.RateLimitPerMinute)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(w, r, 404, "not_found", "application not found", nil)
+		return
+	}
+	if errors.Is(err, apps.ErrRateLimit) {
+		fail(w, r, 400, "invalid_key", "rate_limit_per_minute must be between 0 and 1000000", nil)
 		return
 	}
 	if err != nil {
 		internalError(w, r)
 		return
 	}
-	writeJSON(w, 201, map[string]string{"id": k.ID, "key": k.Key, "prefix": k.Prefix})
+	writeJSON(w, 201, map[string]any{"id": k.ID, "key": k.Key, "prefix": k.Prefix, "rate_limit_per_minute": k.RateLimit})
 }
 func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
 	app := chi.URLParam(r, "id")
@@ -134,20 +150,21 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 404, "not_found", "application not found", nil)
 		return
 	}
-	rows, err := s.Store.DB.Query(r.Context(), "SELECT id,prefix FROM app_keys WHERE application_id=$1 AND revoked_at IS NULL ORDER BY id", app)
+	rows, err := s.Store.DB.Query(r.Context(), "SELECT id,prefix,rate_limit_per_minute FROM app_keys WHERE application_id=$1 AND revoked_at IS NULL ORDER BY id", app)
 	if err != nil {
 		internalError(w, r)
 		return
 	}
 	defer rows.Close()
-	keys := []map[string]string{}
+	keys := []map[string]any{}
 	for rows.Next() {
 		var id, prefix string
-		if err := rows.Scan(&id, &prefix); err != nil {
+		var limit int
+		if err := rows.Scan(&id, &prefix, &limit); err != nil {
 			internalError(w, r)
 			return
 		}
-		keys = append(keys, map[string]string{"id": id, "prefix": prefix})
+		keys = append(keys, map[string]any{"id": id, "prefix": prefix, "rate_limit_per_minute": limit})
 	}
 	if err := rows.Err(); err != nil {
 		internalError(w, r)
@@ -155,6 +172,29 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, keys)
 }
+func (s *Server) updateKey(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		RateLimitPerMinute *int `json:"rate_limit_per_minute"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.RateLimitPerMinute == nil || *in.RateLimitPerMinute < 0 || *in.RateLimitPerMinute > 1_000_000 {
+		fail(w, r, 400, "invalid_key", "rate_limit_per_minute must be between 0 and 1000000", nil)
+		return
+	}
+	ok, err := s.Store.SetAppKeyRateLimit(r.Context(), chi.URLParam(r, "id"), *in.RateLimitPerMinute)
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	if !ok {
+		fail(w, r, 404, "not_found", "active key not found", nil)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"id": chi.URLParam(r, "id"), "rate_limit_per_minute": *in.RateLimitPerMinute})
+}
+
 func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 	ok, err := s.Store.RevokeAppKey(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {

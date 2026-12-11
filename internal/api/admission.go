@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 
@@ -34,6 +36,33 @@ func budgetFailure(w http.ResponseWriter, r *http.Request, err error) bool {
 		"budget_usd": budget.BudgetUSD,
 		"spent_usd":  budget.SpentUSD,
 		"period":     budget.Period,
+	})
+	return true
+}
+
+// admitKey enforces the calling application key's per-minute request limit. Keys created by the
+// admin API carry their limit in the request context; requests without an app key (internal or
+// tests) are unlimited.
+func (s *Server) admitKey(ctx context.Context, r *http.Request) error {
+	key := appKey(r)
+	return admission.AdmitKey(ctx, s.Store.DB, key.ID, key.RateLimit)
+}
+
+// keyRateFailure writes the 429 for an exhausted key limit and reports whether it handled it.
+func keyRateFailure(w http.ResponseWriter, r *http.Request, err error) bool {
+	var limited *admission.KeyRateLimitError
+	if !errors.As(err, &limited) {
+		return false
+	}
+	seconds := int(math.Ceil(limited.RetryAfter.Seconds()))
+	if seconds < 1 {
+		seconds = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	fail(w, r, http.StatusTooManyRequests, "rate_limited", "application key rate limit exceeded", map[string]any{
+		"limit":               limited.Limit,
+		"window":              "minute",
+		"retry_after_seconds": seconds,
 	})
 	return true
 }

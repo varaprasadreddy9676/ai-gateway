@@ -36,6 +36,13 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_request", "model and input are required", nil)
 		return
 	}
+	if err := s.admitKey(r.Context(), r); err != nil {
+		if keyRateFailure(w, r, err) {
+			return
+		}
+		internalError(w, r)
+		return
+	}
 	candidate, _, err := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, nil)
 	if err != nil {
 		s.taskFailure(w, r, err)
