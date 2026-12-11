@@ -66,6 +66,7 @@ export function LogsPanel() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<unknown>(null)
   const [liveEnabled, setLiveEnabled] = useState(true)
+  const [streamMode, setStreamMode] = useState<'stream' | 'polling'>('stream')
   const [scrolledAway, setScrolledAway] = useState(false)
   const [tabHidden, setTabHidden] = useState(
     () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
@@ -85,6 +86,33 @@ export function LogsPanel() {
     },
     [service, level, limit],
   )
+
+  const buildStreamQuery = useCallback(
+    (afterId?: number) => {
+      const qs = new URLSearchParams()
+      if (service !== 'all') qs.set('service', service)
+      if (level !== 'all') qs.set('level', level)
+      if (afterId && afterId > 0) qs.set('after', String(afterId))
+      const raw = qs.toString()
+      return raw ? `?${raw}` : ''
+    },
+    [service, level],
+  )
+
+  const appendEntries = useCallback((incoming: LogEntry[]) => {
+    if (incoming.length === 0) return
+    setEntries((prev) => {
+      const seen = new Set(prev.map((item) => item.id))
+      const fresh = incoming.filter((item) => !seen.has(item.id))
+      if (fresh.length === 0) return prev
+      const merged = [...prev, ...fresh].slice(-MAX_CLIENT_LOGS)
+      highestIdRef.current = merged.reduce(
+        (max, row) => Math.max(max, row.id),
+        highestIdRef.current,
+      )
+      return merged
+    })
+  }, [])
 
   const fetchInitial = useCallback(async () => {
     setLoading(true)
@@ -128,34 +156,93 @@ export function LogsPanel() {
   useEffect(() => {
     if (loading || error || pollingPaused) return
     const controller = new AbortController()
-    const timer = window.setInterval(() => {
-      void api
-        .logs(buildQuery(highestIdRef.current), controller.signal)
-        .then((res) => {
-          const incoming = res.logs ?? []
-          if (incoming.length === 0) return
-          setEntries((prev) => {
-            const seen = new Set(prev.map((item) => item.id))
-            const fresh = incoming.filter((item) => !seen.has(item.id))
-            if (fresh.length === 0) return prev
-            const merged = [...prev, ...fresh].slice(-MAX_CLIENT_LOGS)
-            highestIdRef.current = merged.reduce(
-              (max, row) => Math.max(max, row.id),
-              highestIdRef.current,
-            )
-            return merged
+    let fallbackTimer: number | undefined
+
+    const startPolling = () => {
+      setStreamMode('polling')
+      if (fallbackTimer !== undefined) window.clearInterval(fallbackTimer)
+      fallbackTimer = window.setInterval(() => {
+        void api
+          .logs(buildQuery(highestIdRef.current), controller.signal)
+          .then((res) => appendEntries(res.logs ?? []))
+          .catch(() => {
+            // Ignore transient poll errors; manual refresh / retry remains available
           })
-        })
-        .catch(() => {
-          // Ignore transient poll errors; manual refresh / retry remains available
-        })
-    }, POLL_MS)
+      }, POLL_MS)
+    }
+
+    const startStream = async () => {
+      try {
+        const res = await api.logsStream(
+          buildStreamQuery(highestIdRef.current),
+          highestIdRef.current,
+          controller.signal,
+        )
+        const contentType = res.headers.get('content-type') || ''
+        if (!res.ok || !res.body || !contentType.includes('text/event-stream')) {
+          startPolling()
+          return
+        }
+        setStreamMode('stream')
+
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+
+        while (!controller.signal.aborted) {
+          const part = await reader.read()
+          if (part.done) break
+          buffer += decoder.decode(part.value, { stream: true })
+          const chunks = buffer.split(/\r?\n\r?\n/)
+          buffer = chunks.pop() ?? ''
+
+          const batch: LogEntry[] = []
+          for (const chunk of chunks) {
+            if (!chunk.trim()) continue
+            const lines = chunk.split(/\r?\n/)
+            if (lines.every((l) => l.startsWith(':'))) continue
+            const evType =
+              lines
+                .find((l) => l.startsWith('event:'))
+                ?.slice(6)
+                .trim() || 'message'
+            const idLine = lines.find((l) => l.startsWith('id:'))?.slice(3).trim()
+            const parsedId = idLine ? Number(idLine) : NaN
+            if (Number.isFinite(parsedId) && parsedId > highestIdRef.current) {
+              highestIdRef.current = parsedId
+            }
+            if (evType !== 'log') continue
+            const dataText = lines
+              .filter((l) => l.startsWith('data:'))
+              .map((l) => l.slice(5).trimStart())
+              .join('\n')
+            if (!dataText) continue
+            try {
+              batch.push(JSON.parse(dataText) as LogEntry)
+            } catch {
+              // ignore malformed log chunk
+            }
+          }
+          if (batch.length > 0) appendEntries(batch)
+        }
+
+        if (!controller.signal.aborted) {
+          startPolling()
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          startPolling()
+        }
+      }
+    }
+
+    void startStream()
 
     return () => {
-      window.clearInterval(timer)
+      if (fallbackTimer !== undefined) window.clearInterval(fallbackTimer)
       controller.abort()
     }
-  }, [api, buildQuery, error, loading, pollingPaused])
+  }, [api, appendEntries, buildQuery, buildStreamQuery, error, loading, pollingPaused])
 
   function handleScroll() {
     const el = listRef.current
@@ -205,10 +292,12 @@ export function LogsPanel() {
               {scrolledAway
                 ? 'Resume tail'
                 : !liveEnabled
-                  ? 'Resume polling'
+                  ? 'Resume live'
                   : tabHidden
                     ? 'Paused (hidden)'
-                    : 'Live polling'}
+                    : streamMode === 'stream'
+                      ? 'Live stream'
+                      : 'Live polling'}
             </Button>
             <Button
               size="sm"
@@ -340,7 +429,11 @@ export function LogsPanel() {
           {entries.length > 0 && (
             <span className="g-field-hint">
               Showing {entries.length.toLocaleString()} {entries.length === 1 ? 'entry' : 'entries'}
-              {pollingPaused ? ' · Live updates paused' : ' · Polling every 2.5s'}
+              {pollingPaused
+                ? ' · Live updates paused'
+                : streamMode === 'stream'
+                  ? ' · Streaming via SSE'
+                  : ' · Polling every 2.5s'}
             </span>
           )}
         </div>

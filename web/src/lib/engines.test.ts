@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { formatEngineVersion } from './engines'
+import {
+  cliApiKeyEnvHint,
+  formatEngineVersion,
+  isModelEngine,
+  parseExtraHeadersJson,
+} from './engines'
 
 describe('formatEngineVersion', () => {
   it('extracts a clean semver token from multi-line CLI output with warnings', () => {
@@ -25,5 +30,31 @@ describe('formatEngineVersion', () => {
     expect(formatEngineVersion('')).toBeNull()
     expect(formatEngineVersion('   \n  ')).toBeNull()
     expect(formatEngineVersion('WARNING: proc unavailable')).toBeNull()
+  })
+})
+
+describe('Handoff 9 helpers', () => {
+  it('resolves CLI API key env variables with config.api_key_env override', () => {
+    expect(cliApiKeyEnvHint('codex')).toBe('OPENAI_API_KEY')
+    expect(cliApiKeyEnvHint('claude_code')).toBe('ANTHROPIC_API_KEY')
+    expect(cliApiKeyEnvHint('agy')).toBe('GEMINI_API_KEY')
+    expect(cliApiKeyEnvHint('custom')).toBeNull()
+    expect(cliApiKeyEnvHint('codex', { api_key_env: 'CUSTOM_OPENAI_KEY' })).toBe('CUSTOM_OPENAI_KEY')
+    expect(cliApiKeyEnvHint('custom', { api_key_env: 'MY_AGENT_API_KEY' })).toBe('MY_AGENT_API_KEY')
+  })
+
+  it('identifies model engines from registry or fallback set', () => {
+    expect(isModelEngine('openai')).toBe(true)
+    expect(isModelEngine('openai_compatible')).toBe(true)
+    expect(isModelEngine('codex')).toBe(false)
+    expect(isModelEngine('custom')).toBe(false)
+  })
+
+  it('parses and validates extra_headers JSON objects', () => {
+    expect(parseExtraHeadersJson('')).toBeUndefined()
+    expect(parseExtraHeadersJson('{}')).toBeUndefined()
+    expect(parseExtraHeadersJson('{"X-Custom":"value"}')).toEqual({ 'X-Custom': 'value' })
+    expect(() => parseExtraHeadersJson('[]')).toThrow(/JSON object/)
+    expect(() => parseExtraHeadersJson('{"X-Num": 42}')).toThrow(/string/)
   })
 })

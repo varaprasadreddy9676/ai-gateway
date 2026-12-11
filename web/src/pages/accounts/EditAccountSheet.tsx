@@ -6,7 +6,10 @@ import { Button, ErrorCard, Field, SchemaConfigEditor, Select, Sheet, Switch, Te
 import {
   CUSTOM_ENGINE_DOC_URL,
   CUSTOM_ENGINE_FIELDS_HINT,
+  cliApiKeyEnvHint,
   customEngineTemplate,
+  isModelEngine,
+  parseExtraHeadersJson,
   useEngineRegistry,
 } from '../../lib/engines'
 import { useApi } from '../system/shared'
@@ -30,6 +33,9 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
   const [baseUrl, setBaseUrl] = useState(
     typeof account.config?.base_url === 'string' ? account.config.base_url : '',
   )
+  const [extraHeadersText, setExtraHeadersText] = useState(() =>
+    prettyExtraHeaders(account.config?.extra_headers),
+  )
   const [authMethod, setAuthMethod] = useState(account.auth_method)
   const [configText, setConfigText] = useState(prettyConfig(account.config))
   const [error, setError] = useState<string | null>(null)
@@ -41,6 +47,7 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
     setConcurrency(String(account.max_concurrency))
     setEnabled(account.enabled)
     setBaseUrl(typeof account.config?.base_url === 'string' ? account.config.base_url : '')
+    setExtraHeadersText(prettyExtraHeaders(account.config?.extra_headers))
     setAuthMethod(account.auth_method)
     setConfigText(prettyConfig(account.config))
     setError(null)
@@ -69,6 +76,14 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
           nextConfig.base_url = baseUrl.trim()
         } else {
           delete nextConfig.base_url
+        }
+      }
+      if (isModelEngine(account.engine, registryEngines)) {
+        const headers = parseExtraHeadersJson(extraHeadersText)
+        if (headers) {
+          nextConfig.extra_headers = headers
+        } else {
+          delete nextConfig.extra_headers
         }
       }
       return api.updateAccount(account.id, {
@@ -159,7 +174,21 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
           <Field
             label="Authentication"
             htmlFor="edit-account-auth"
-            hint="How this account authenticates with the provider."
+            hint={(() => {
+              if (authMethod !== 'api_key') {
+                return 'How this account authenticates with the provider.'
+              }
+              let parsedCfg: Record<string, unknown> | undefined
+              try {
+                parsedCfg = JSON.parse(configText || '{}') as Record<string, unknown>
+              } catch {
+                parsedCfg = account.config
+              }
+              const cliVar = cliApiKeyEnvHint(account.engine, parsedCfg)
+              return cliVar
+                ? `CLI receives the API key in ${cliVar} (override via config.api_key_env).`
+                : 'How this account authenticates with the provider.'
+            })()}
           >
             <Select
               id="edit-account-auth"
@@ -199,6 +228,23 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
               placeholder={
                 account.engine === 'ollama' ? 'http://localhost:11434' : 'https://api.example.com/v1'
               }
+            />
+          </Field>
+        )}
+
+        {isModelEngine(account.engine, registryEngines) && (
+          <Field
+            label="Extra headers (JSON)"
+            htmlFor="edit-account-extra-headers"
+            hint="Optional HTTP headers forwarded to Bifrost and direct media calls (sensitive auth headers are rejected)."
+          >
+            <textarea
+              id="edit-account-extra-headers"
+              className="g-textarea g-mono"
+              rows={3}
+              value={extraHeadersText}
+              onChange={(e) => setExtraHeadersText(e.target.value)}
+              placeholder={'{\n  "HTTP-Referer": "https://app.example.com"\n}'}
             />
           </Field>
         )}
@@ -258,6 +304,17 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
       </form>
     </Sheet>
   )
+}
+
+function prettyExtraHeaders(raw: unknown): string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length === 0) {
+    return ''
+  }
+  try {
+    return JSON.stringify(raw, null, 2)
+  } catch {
+    return ''
+  }
 }
 
 function prettyConfig(config?: Record<string, unknown>): string {

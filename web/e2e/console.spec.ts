@@ -510,6 +510,29 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
       return
     }
 
+    if (pathname === '/admin/v1/logs/stream') {
+      const after = Number(req.headers()['last-event-id'] || url.searchParams.get('after') || 0)
+      const service = url.searchParams.get('service') || ''
+      const streamedEntry = {
+        id: 103,
+        at: '2026-12-10T09:15:03Z',
+        service: 'worker',
+        level: 'info',
+        message: 'streamed worker tick',
+        attrs: { streamed: true },
+      }
+      const includeEvent = after < 103 && (!service || service === 'worker')
+      const body =
+        ': connected\n\n' +
+        (includeEvent ? `id: 103\nevent: log\ndata: ${JSON.stringify(streamedEntry)}\n\n` : '')
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream',
+        body,
+      })
+      return
+    }
+
     if (pathname === '/admin/v1/logs') {
       const after = Number(url.searchParams.get('after') || 0)
       const service = url.searchParams.get('service') || ''
@@ -1264,6 +1287,14 @@ test('3. Account detail: models list, refresh models, and remove via confirm dia
   await expect.poll(() => state.refreshedAccountModels).toEqual(['acct-codex'])
   await expect(page.getByText('GPT-5 Codex')).toBeVisible()
 
+  // Edit Personal Codex -> switch auth to API key and check CLI env hint
+  await page.getByRole('button', { name: 'Edit' }).click()
+  const editSheet = page.getByRole('dialog', { name: 'Edit Personal Codex' })
+  await editSheet.getByRole('combobox', { name: 'Authentication' }).click()
+  await page.getByRole('option', { name: 'API key' }).click()
+  await expect(editSheet.getByText(/OPENAI_API_KEY/)).toBeVisible()
+  await editSheet.getByRole('button', { name: 'Cancel' }).click()
+
   await page.getByRole('button', { name: 'Remove' }).click()
   const confirm = page.getByRole('dialog', { name: 'Remove Personal Codex?' })
   await expect(confirm).toBeVisible()
@@ -1430,6 +1461,7 @@ test('5. Profiles: picks engine, model option, effort, Fast, shows validation er
   await page.getByRole('tab', { name: 'Logs' }).click()
   await expect(page.getByText('gateway listening on :8080')).toBeVisible()
   await expect(page.getByText('rate limit backoff scheduled')).toBeVisible()
+  await expect(page.getByText('streamed worker tick')).toBeVisible()
   await page.getByRole('combobox', { name: 'Service filter' }).click()
   await page.getByRole('option', { name: 'worker', exact: true }).click()
   await expect(page.getByText('rate limit backoff scheduled')).toBeVisible()

@@ -156,6 +156,15 @@ export function createApi(token: string, base = '') {
     system: (signal?: AbortSignal) => request<SystemInfo>(admin('/system'), { signal }),
     engines: (signal?: AbortSignal) => request<EnginesResponse>(admin('/engines'), { signal }),
     logs: (query = '', signal?: AbortSignal) => request<LogsResponse>(admin(`/logs${query}`), { signal }),
+    logsStream: (query = '', lastEventId = 0, signal?: AbortSignal) =>
+      fetch(`${base}${admin(`/logs/stream${query}`)}`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          Accept: 'text/event-stream',
+          ...(lastEventId > 0 ? { 'Last-Event-ID': String(lastEventId) } : {}),
+        },
+        signal,
+      }),
     adminSessions: (query = '', signal?: AbortSignal) => request<{ data: AdminSession[]; limit: number; offset: number }>(admin(`/sessions${query}`), { signal }),
     deleteAdminSession: (id: string) => request<{ status: string }>(admin(`/sessions/${encodeURIComponent(id)}`), json('DELETE')),
     overview: (query = '', signal?: AbortSignal) => request<AdminOverview>(admin(`/overview${query}`), { signal }),

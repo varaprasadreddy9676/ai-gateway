@@ -30,8 +30,11 @@ import {
 import {
   CUSTOM_ENGINE_DOC_URL,
   CUSTOM_ENGINE_FIELDS_HINT,
+  cliApiKeyEnvHint,
   customEngineTemplate,
   engineLabel,
+  isModelEngine,
+  parseExtraHeadersJson,
   useEngineRegistry,
 } from '../../lib/engines'
 import { authMethodLabel, useApi } from '../system/shared'
@@ -119,6 +122,7 @@ export function ConnectAccountSheet({
   const [group, setGroup] = useState('')
   const [concurrency, setConcurrency] = useState('1')
   const [baseUrl, setBaseUrl] = useState('')
+  const [extraHeadersText, setExtraHeadersText] = useState('')
   const [customConfigText, setCustomConfigText] = useState(() => customEngineTemplate('api_key'))
   const [apiKey, setApiKey] = useState('')
 
@@ -151,6 +155,7 @@ export function ConnectAccountSheet({
     setGroup('')
     setConcurrency('1')
     setBaseUrl('')
+    setExtraHeadersText('')
     setCustomConfigText(customEngineTemplate('api_key'))
     setApiKey('')
     setCreatedAccount(null)
@@ -293,6 +298,15 @@ export function ConnectAccountSheet({
       }
     }
 
+    if (isModelEngine(engine, registryEngines)) {
+      try {
+        parseExtraHeadersJson(extraHeadersText)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Extra headers must be valid JSON.')
+        return
+      }
+    }
+
     if (authMethod === 'api_key') {
       setStep(3)
       return
@@ -301,6 +315,14 @@ export function ConnectAccountSheet({
     if (authMethod === 'none') {
       setBusy(true)
       try {
+        const config: Record<string, unknown> = { ...customConfig }
+        if (engine !== 'custom' && baseUrl.trim()) {
+          config.base_url = baseUrl.trim()
+        }
+        if (isModelEngine(engine, registryEngines)) {
+          const headers = parseExtraHeadersJson(extraHeadersText)
+          if (headers) config.extra_headers = headers
+        }
         const account =
           createdAccount ??
           (await api.createAccount({
@@ -310,7 +332,7 @@ export function ConnectAccountSheet({
             enabled: true,
             max_concurrency: Math.max(1, Math.min(100, Number(concurrency) || 1)),
             group_name: group.trim() || undefined,
-            config: customConfig,
+            config,
           }))
         setCreatedAccount(account)
         await queryClient.invalidateQueries({ queryKey: ['accounts'] })
@@ -422,8 +444,14 @@ export function ConnectAccountSheet({
           return
         }
         config = parsed
-      } else if (baseUrl.trim()) {
-        config.base_url = baseUrl.trim()
+      } else {
+        if (baseUrl.trim()) {
+          config.base_url = baseUrl.trim()
+        }
+        if (isModelEngine(engine, registryEngines)) {
+          const headers = parseExtraHeadersJson(extraHeadersText)
+          if (headers) config.extra_headers = headers
+        }
       }
 
       const account =
@@ -828,6 +856,13 @@ export function ConnectAccountSheet({
                   { value: 'api_key', label: 'API key' },
                 ]}
               />
+              {authMethod === 'api_key' && (
+                <span className="g-field-hint">
+                  Decrypted key is passed inside the task container as{' '}
+                  <code>{cliApiKeyEnvHint(engine)}</code> (override with{' '}
+                  <code>config.api_key_env</code>).
+                </span>
+              )}
             </div>
           )}
 
@@ -909,6 +944,23 @@ export function ConnectAccountSheet({
                 placeholder={
                   engine === 'ollama' ? 'http://localhost:11434' : 'https://api.example.com/v1'
                 }
+              />
+            </Field>
+          )}
+
+          {isModelEngine(engine, registryEngines) && (
+            <Field
+              label="Extra headers (JSON)"
+              htmlFor="connect-account-extra-headers"
+              hint="Optional HTTP headers forwarded to Bifrost and direct media calls (sensitive auth headers are rejected)."
+            >
+              <textarea
+                id="connect-account-extra-headers"
+                className="g-textarea g-mono"
+                rows={3}
+                value={extraHeadersText}
+                onChange={(e) => setExtraHeadersText(e.target.value)}
+                placeholder={'{\n  "HTTP-Referer": "https://app.example.com"\n}'}
               />
             </Field>
           )}
@@ -1094,11 +1146,23 @@ export function ConnectAccountSheet({
             label="API key"
             htmlFor="connect-account-api-key"
             required={engine !== 'ollama'}
-            hint={
-              engine === 'ollama'
+            hint={(() => {
+              let parsedCfg: Record<string, unknown> | undefined
+              if (engine === 'custom') {
+                try {
+                  parsedCfg = JSON.parse(customConfigText || '{}') as Record<string, unknown>
+                } catch {
+                  parsedCfg = undefined
+                }
+              }
+              const cliVar = cliApiKeyEnvHint(engine, parsedCfg)
+              if (cliVar) {
+                return `Injected into the task container as ${cliVar}. Encrypted on the gateway and not shown again.`
+              }
+              return engine === 'ollama'
                 ? 'Optional for local Ollama. Leave blank if your Ollama server does not require a key.'
                 : 'Your key is encrypted on the gateway and will not be shown again.'
-            }
+            })()}
           >
             <TextInput
               id="connect-account-api-key"

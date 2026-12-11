@@ -228,6 +228,63 @@ export function customEngineTemplate(
   return JSON.stringify(base, null, 2)
 }
 
+const MODEL_ENGINE_NAMES = new Set([
+  'openai',
+  'anthropic',
+  'gemini',
+  'ollama',
+  'openai_compatible',
+])
+
+export function isModelEngine(engine: string, descriptors?: EngineDescriptor[]): boolean {
+  const match = descriptors?.find((item) => item.name === engine)
+  if (match) return match.kind === 'model'
+  return MODEL_ENGINE_NAMES.has(engine)
+}
+
+/**
+ * Environment variable receiving the decrypted API key for CLI `api_key` accounts.
+ */
+export function cliApiKeyEnvHint(engine: string, config?: Record<string, unknown>): string | null {
+  const override = typeof config?.api_key_env === 'string' ? config.api_key_env.trim() : ''
+  if (override) return override
+  switch (engine) {
+    case 'codex':
+      return 'OPENAI_API_KEY'
+    case 'claude_code':
+      return 'ANTHROPIC_API_KEY'
+    case 'agy':
+      return 'GEMINI_API_KEY'
+    default:
+      return null
+  }
+}
+
+export function parseExtraHeadersJson(raw: string): Record<string, string> | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch (err) {
+    throw new Error(
+      `Extra headers must be valid JSON: ${err instanceof Error ? err.message : String(err)}`,
+    )
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Extra headers must be a JSON object mapping header names to string values.')
+  }
+  const out: Record<string, string> = {}
+  for (const [key, val] of Object.entries(parsed)) {
+    if (typeof val !== 'string') {
+      throw new Error(`Header "${key}" value must be a string.`)
+    }
+    const cleanKey = key.trim()
+    if (cleanKey) out[cleanKey] = val
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 /**
  * Extract a clean `vX.Y(.Z)` version string from raw CLI output that may
  * include leading warning lines (e.g. "WARNING: proc...\ncodex-cli 0.175.0").
