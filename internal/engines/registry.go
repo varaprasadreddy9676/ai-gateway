@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"sort"
+	"strings"
 )
 
 // Kind separates CLI agents from model/embedding providers. It decides where a request runs,
@@ -133,4 +134,25 @@ func init() {
 	Register(Descriptor{Name: "gemini", Kind: KindModel, DisplayName: "Google Gemini", Description: "Gemini models through Bifrost", Capabilities: []string{"chat"}})
 	Register(Descriptor{Name: "ollama", Kind: KindModel, DisplayName: "Ollama", Description: "Local Ollama endpoint through Bifrost", Capabilities: []string{"chat", "embeddings"}})
 	Register(Descriptor{Name: "openai_compatible", Kind: KindModel, DisplayName: "OpenAI-compatible", Description: "Any OpenAI-compatible endpoint through Bifrost", Capabilities: []string{"chat", "embeddings"}})
+}
+
+// CLIAPIKeyEnv is the environment variable that receives an API key for a CLI engine.
+// Accounts may override it with config.api_key_env; otherwise each vendor CLI gets its
+// conventional variable.
+func CLIAPIKeyEnv(engine string, config map[string]any) string {
+	if raw, ok := config["api_key_env"].(string); ok && strings.TrimSpace(raw) != "" {
+		return strings.TrimSpace(raw)
+	}
+	switch engine {
+	case "codex":
+		return "OPENAI_API_KEY"
+	case "claude_code":
+		return "ANTHROPIC_API_KEY"
+	case "agy":
+		return "GEMINI_API_KEY"
+	case "custom":
+		return ""
+	default:
+		return ""
+	}
 }

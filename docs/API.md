@@ -180,6 +180,31 @@ curl -fsS -X DELETE http://localhost:8080/v1/files/"${FILE_ID}" \
 
 ---
 
+## Images and Audio
+
+Both endpoints route a profile to an `openai` or `openai_compatible` account and call its
+`config.base_url` **directly** (not through Bifrost). This supports any OpenAI-compatible image or
+transcription endpoint. `config.extra_headers` is applied to the provider request.
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/v1/images/generations` | OpenAI-compatible image generation; body is forwarded with `model` replaced by the target model |
+| `POST` | `/v1/audio/transcriptions` | Multipart OpenAI-compatible transcription; `file` and form fields are forwarded, `model` replaced |
+
+```sh
+curl -fsS -X POST http://localhost:8080/v1/images/generations \
+  -H "Authorization: Bearer gwk_app_xxxx" -H "Content-Type: application/json" \
+  -d '{"model":"images","prompt":"a lighthouse at dusk","size":"1024x1024"}'
+
+curl -fsS -X POST http://localhost:8080/v1/audio/transcriptions \
+  -H "Authorization: Bearer gwk_app_xxxx" \
+  -F model=whisper -F file=@meeting.mp3
+```
+
+The provider response (status and body) is passed through. Requests are recorded in the usage log
+as `image`/`audio`; token usage and cost are not reported by these APIs. Anthropic and Gemini image
+APIs are not covered by this OpenAI-compatible path.
+
 ## Models (Chat & Embeddings)
 
 Model requests use OpenAI-compatible endpoints where `model` is a **gateway profile name**. Model engines (`openai`, `anthropic`, `gemini`, `ollama`, `openai_compatible`) run through the optional Bifrost sidecar (`GW_BIFROST_URL`); CLI agent engines (`codex`, `claude_code`, `agy`, `custom`) run through the task queue. Configure a custom CLI with [CUSTOM-ENGINES.md](CUSTOM-ENGINES.md).
@@ -238,7 +263,9 @@ curl -fsS -X POST http://localhost:8080/v1/embeddings \
 
 ## Account Sign-In
 
-Accounts authenticate using one of three methods: `subscription` (`codex`, `claude_code`, `agy`), `api_key` (any engine except local keyless endpoints; for `custom` this requires `config.api_key_env`), `subscription` for a `custom` CLI with `config.login_command`, or `none` (local `ollama`/`openai_compatible` endpoints, or a `custom` CLI that authenticates another way).
+Accounts authenticate using one of three methods: `subscription` (`codex`, `claude_code`, `agy`), `api_key` (any engine except local keyless endpoints; CLI engines receive it through
+`OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`, overridable with `config.api_key_env`;
+`custom` requires `config.api_key_env`), `subscription` for a `custom` CLI with `config.login_command`, or `none` (local `ollama`/`openai_compatible` endpoints, or a `custom` CLI that authenticates another way).
 
 ### Interactive subscription login (`codex`, `claude_code`)
 
@@ -397,6 +424,7 @@ Each profile target can set `effort`, `speed` (`standard` or `fast`), and `allow
 |---|---|---|---|
 | `GET` | `/admin/v1/engines` | Engine registry: name, kind, display metadata, capabilities and config schema | `200 OK` |
 | `GET` | `/admin/v1/logs` | Persisted structured logs (`limit`, `service`, `level`, `after`, `before`) | `200 OK` |
+| `GET` | `/admin/v1/logs/stream` | Server-Sent Events of new logs (`service`, `level`, `Last-Event-ID`/`after`) | `200 OK` |
 | `GET` | `/admin/v1/system` | Service health (`gateway`, `worker`, `postgres`), CLI engine versions, worker heartbeat, and effective runtime `config` (workspace roots, retentions, workers, logging, webhook policy) | `200 OK` |
 | `POST` | `/admin/v1/system/engines/refresh` | Queue a worker engine version refresh (`{"status": "queued"}`) | `202 Accepted` |
 
@@ -406,6 +434,9 @@ curl -fsS http://localhost:8080/admin/v1/overview \
 ```
 
 ### Logs
+
+`GET /admin/v1/logs/stream` streams new records as SSE (`event: log`, `id: <log id>`), starting at the
+current maximum unless `after`/`Last-Event-ID` is supplied. It sends keep-alive comments every 15s.
 
 `GET /admin/v1/logs` returns up to 1000 persisted records (default 200). Without `after` it returns
 newest first; with `after=<id>` it returns only newer records in ascending order, which is the

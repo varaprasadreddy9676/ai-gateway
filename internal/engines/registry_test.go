@@ -33,3 +33,22 @@ func TestRegistryBuiltins(t *testing.T) {
 		t.Fatal("custom engine has no config schema")
 	}
 }
+
+func TestCLIAPIKeyEnv(t *testing.T) {
+	cases := []struct {
+		engine string
+		config map[string]any
+		want   string
+	}{
+		{"codex", nil, "OPENAI_API_KEY"},
+		{"claude_code", nil, "ANTHROPIC_API_KEY"},
+		{"agy", nil, "GEMINI_API_KEY"},
+		{"codex", map[string]any{"api_key_env": "CUSTOM_KEY"}, "CUSTOM_KEY"},
+		{"custom", map[string]any{"api_key_env": "AGENT_KEY"}, "AGENT_KEY"},
+	}
+	for _, tc := range cases {
+		if got := CLIAPIKeyEnv(tc.engine, tc.config); got != tc.want {
+			t.Fatalf("CLIAPIKeyEnv(%s) = %q, want %q", tc.engine, got, tc.want)
+		}
+	}
+}

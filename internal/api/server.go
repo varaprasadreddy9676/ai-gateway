@@ -102,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/overview", s.overview)
 		r.Get("/system", s.system)
 		r.Get("/logs", s.adminLogs)
+		r.Get("/logs/stream", s.streamLogs)
 		r.Get("/engines", s.listEngines)
 		r.Post("/system/engines/refresh", s.refreshEngines)
 	})
@@ -119,6 +120,8 @@ func (s *Server) Handler() http.Handler {
 		r.Delete("/tasks/{id}", s.cancelTask)
 		r.Post("/chat/completions", s.chatCompletions)
 		r.Post("/embeddings", s.embeddings)
+		r.Post("/images/generations", s.imageGenerations)
+		r.Post("/audio/transcriptions", s.audioTranscriptions)
 		r.Get("/models", s.usableModels)
 	})
 	return r

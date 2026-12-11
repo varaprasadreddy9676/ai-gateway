@@ -55,7 +55,7 @@ A self-hosted gateway that lets any application use AI models and CLI agents wit
 3. **Increment 3, model engines:**
    - Bifrost as an optional Compose profile;
    - API-key accounts, Ollama and the mock provider;
-   - embeddings, images and transcription;
+   - embeddings; images and transcription for OpenAI-compatible accounts;
    - profiles mixing model and agent targets;
    - API-key mode for the CLIs through the gateway.
 4. **Increment 4, files and console:** files and artifacts; the admin console and playground; usage pages.

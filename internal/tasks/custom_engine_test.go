@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/varaprasadreddy9676/ai-gateway/internal/secrets"
 	"time"
 )
 
@@ -65,5 +67,30 @@ func TestCustomEngineReceivesFiles(t *testing.T) {
 	waitStatus(t, id, "succeeded", 15*time.Second)
 	if text := taskResultText(t, id); !strings.Contains(text, "FILE_CONTENT=custom-file-content") {
 		t.Fatalf("custom file input = %s", text)
+	}
+}
+
+func TestBuiltInCLIAPIKeyInjection(t *testing.T) {
+	s := seed(t, 20)
+	key, err := secrets.LoadKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := secrets.Encrypt(key, s.accounts[0], []byte("sk-test-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testDB.Exec(context.Background(), `UPDATE accounts SET auth_method='api_key',config='{}',secret_enc=$2,health='up',health_detail='configured' WHERE id=$1`, s.accounts[0], encrypted); err != nil {
+		t.Fatal(err)
+	}
+	startWorker(t)
+	code, out := submit(t, s, "CHECK_KEY", "", 0)
+	if code != http.StatusAccepted {
+		t.Fatalf("submit status=%d body=%v", code, out)
+	}
+	id := taskID(t, out)
+	waitStatus(t, id, "succeeded", 15*time.Second)
+	if text := taskResultText(t, id); !strings.Contains(text, "KEY_ENV=sk-test-key") {
+		t.Fatalf("api key was not injected: %s", text)
 	}
 }

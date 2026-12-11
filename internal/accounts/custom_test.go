@@ -21,3 +21,18 @@ func TestCustomSubscriptionRequiresLoginCommand(t *testing.T) {
 		t.Fatalf("valid api_key: %v", err)
 	}
 }
+
+func TestExtraHeadersValidation(t *testing.T) {
+	valid := Input{Name: "provider", Engine: "openai_compatible", AuthMethod: "none", Enabled: true, MaxConcurrency: 1,
+		Config: map[string]any{"base_url": "https://example.test/v1", "extra_headers": map[string]any{"X-Tenant": "acme"}}}
+	if _, err := Validate(valid); err != nil {
+		t.Fatalf("valid headers: %v", err)
+	}
+	for _, name := range []string{"Authorization", "Host", "X-Api-Key", "Content-Length"} {
+		bad := Input{Name: "provider", Engine: "openai_compatible", AuthMethod: "none", Enabled: true, MaxConcurrency: 1,
+			Config: map[string]any{"base_url": "https://example.test/v1", "extra_headers": map[string]any{name: "x"}}}
+		if _, err := Validate(bad); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("denied header %s accepted", name)
+		}
+	}
+}

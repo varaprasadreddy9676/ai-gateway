@@ -64,6 +64,17 @@ func (b *Bifrost) Sync(ctx context.Context, a Account) error {
 		}
 		network["base_url"] = base
 	}
+	if raw, ok := cfg["extra_headers"].(map[string]any); ok {
+		headers := map[string]string{}
+		for name, value := range raw {
+			if text, ok := value.(string); ok {
+				headers[name] = text
+			}
+		}
+		if len(headers) > 0 {
+			provider["network_config"].(map[string]any)["extra_headers"] = headers
+		}
+	}
 	if err := b.configureGatewayInference(ctx); err != nil {
 		return err
 	}

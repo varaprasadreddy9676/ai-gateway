@@ -10,7 +10,7 @@ docker compose -f compose.yaml -f models.yaml up --build
 
 ## Accounts
 
-Supported model engines are `openai`, `anthropic`, `gemini`, `ollama`, and `openai_compatible`. OpenAI, Anthropic, and Gemini accounts use `auth_method: api_key`; set their credential through the admin credentials endpoint so it is encrypted at rest. Ollama and OpenAI-compatible local endpoints use `auth_method: none` and a `config.base_url`; they may also use an API key when the endpoint requires one. Bifrost permits private-network access for these account-specific endpoints so local services such as Ollama are reachable.
+Supported model engines are `openai`, `anthropic`, `gemini`, `ollama`, and `openai_compatible`. OpenAI, Anthropic, and Gemini accounts use `auth_method: api_key`; set their credential through the admin credentials endpoint so it is encrypted at rest. For CLI engines the key is injected into `OPENAI_API_KEY` (Codex), `ANTHROPIC_API_KEY` (Claude Code) or `GEMINI_API_KEY` (Antigravity); set `config.api_key_env` to override the variable. Ollama and OpenAI-compatible local endpoints use `auth_method: none` and a `config.base_url`; they may also use an API key when the endpoint requires one. Bifrost permits private-network access for these account-specific endpoints so local services such as Ollama are reachable. Accounts may add provider-level headers with `config.extra_headers`; sensitive headers (Authorization, Cookie, Host, X-Api-Key, ...) are rejected. The same headers are used by the direct image and transcription endpoints.
 
 Example local account:
 

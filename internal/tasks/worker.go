@@ -350,8 +350,12 @@ func (w *Worker) execute(parent context.Context, id string) error {
 				break
 			}
 		}
+		apiKeyEnv := engines.CLIAPIKeyEnv(engine, config)
+		if engine == "custom" {
+			apiKeyEnv = custom.APIKeyEnv
+		}
 		var apiKey string
-		if engine == "custom" && authMethod == "api_key" && custom.APIKeyEnv != "" {
+		if authMethod == "api_key" && apiKeyEnv != "" {
 			if len(secretEnc) == 0 {
 				finalErr = &engines.Failure{Engine: "custom", Kind: engines.FailureAuth, Message: "API key is not configured"}
 				break
@@ -383,7 +387,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			inputCh = make(chan string, 16)
 			go w.pumpTaskInputs(ctx, id, attempt, inputCh)
 		}
-		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Custom: custom, APIKey: apiKey, Interactive: interactive, Input: inputCh, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
+		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Custom: custom, APIKey: apiKey, APIKeyEnv: apiKeyEnv, Interactive: interactive, Input: inputCh, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
 			fs, storeErr := w.fileStore()
 			if storeErr != nil {
 				return storeErr

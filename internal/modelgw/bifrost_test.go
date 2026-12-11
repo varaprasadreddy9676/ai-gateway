@@ -268,3 +268,36 @@ func TestBifrostChatPromptCachePassthrough(t *testing.T) {
 		t.Fatalf("cached usage = %+v", out.Usage)
 	}
 }
+
+func TestBifrostSyncForwardsExtraHeaders(t *testing.T) {
+	var createBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/config" && r.Method == http.MethodPut:
+			w.WriteHeader(200)
+		case r.URL.Path == "/api/providers/acct-openai-1" && r.Method == http.MethodGet:
+			http.NotFound(w, r)
+		case r.URL.Path == "/api/providers" && r.Method == http.MethodPost:
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &createBody)
+			w.WriteHeader(201)
+		case r.URL.Path == "/api/providers/acct-openai-1/keys" && r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `{"keys":[]}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	b, _ := NewBifrost(srv.URL, "")
+	a := Account{ID: "openai-1", Engine: "openai", AuthMethod: "api_key",
+		Config: json.RawMessage(`{"extra_headers":{"HTTP-Referer":"https://example.test","X-Tenant":"acme"}}`)}
+	if err := b.Sync(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	network := createBody["network_config"].(map[string]any)
+	headers := network["extra_headers"].(map[string]any)
+	if headers["HTTP-Referer"] != "https://example.test" || headers["X-Tenant"] != "acme" {
+		t.Fatalf("extra headers = %v", headers)
+	}
+}

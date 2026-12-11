@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
@@ -12,6 +13,14 @@ import (
 )
 
 var ErrInvalid = errors.New("invalid account")
+
+var headerNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+
+var deniedHeaders = map[string]bool{
+	"authorization": true, "proxy-authorization": true, "host": true,
+	"content-length": true, "connection": true, "transfer-encoding": true,
+	"cookie": true, "x-api-key": true, "x-goog-api-key": true,
+}
 
 type Input struct {
 	ID, Name, Engine, AuthMethod, GroupName string
@@ -45,6 +54,21 @@ func Validate(in Input) (store.Account, error) {
 			u, err := url.Parse(strings.TrimSpace(base))
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 				return store.Account{}, ErrInvalid
+			}
+		}
+		if raw, ok := in.Config["extra_headers"]; ok {
+			headers, ok := raw.(map[string]any)
+			if !ok || len(headers) > 32 {
+				return store.Account{}, ErrInvalid
+			}
+			for name, value := range headers {
+				if !headerNameRE.MatchString(name) || len(name) > 100 || deniedHeaders[strings.ToLower(name)] {
+					return store.Account{}, ErrInvalid
+				}
+				text, ok := value.(string)
+				if !ok || len(text) > 2048 || strings.ContainsAny(text, "\r\n") {
+					return store.Account{}, ErrInvalid
+				}
 			}
 		}
 	} else if in.Engine == "custom" {

@@ -42,6 +42,7 @@ type Request struct {
 	Policy                     engines.Policy
 	Custom                     engines.CustomConfig
 	APIKey                     string
+	APIKeyEnv                  string
 	Files                      []File
 	OutputSchema               json.RawMessage
 	StateVolume                string
@@ -238,8 +239,12 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	if req.FakeCLIAuthFailureDisabled {
 		env = append(env, "FAKECLI_AUTH_FAILURE=0")
 	}
-	if req.APIKey != "" && req.Custom.APIKeyEnv != "" {
-		env = append(env, req.Custom.APIKeyEnv+"="+req.APIKey)
+	keyEnv := req.APIKeyEnv
+	if keyEnv == "" {
+		keyEnv = req.Custom.APIKeyEnv
+	}
+	if req.APIKey != "" && keyEnv != "" {
+		env = append(env, keyEnv+"="+req.APIKey)
 	}
 	args := adapter.Command(spec)
 	if req.ResumeSessionID != "" {

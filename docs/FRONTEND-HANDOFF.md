@@ -210,8 +210,9 @@ Setup) with:
 - A table/list with time, level pill, service, message; expandable `attrs` JSON.
 - Filters: service (`all`, `gateway`, `worker`), level (`all`, `debug`, `info`, `warn`, `error`),
   and a limit (default 200). Fetch once without `after` for the newest page.
-- Poll every 2–3s with `after=<highest id>`; append new rows and cap the client list (e.g. 1000).
-  Pause polling while the user has scrolled away or the tab is hidden.
+- Prefer `GET /admin/v1/logs/stream?service=…&level=…` (SSE; `event: log`, `id`), resuming with
+  `Last-Event-ID`; fall back to polling `after=<highest id>` if SSE is unavailable. Cap the client
+  list (e.g. 1000) and pause rendering while the tab is hidden.
 - States: empty ("No logs at this level"), error + retry, and a note that only warnings/errors are
   persisted by default (`GW_LOG_STREAM_LEVEL`).
 - The System runtime-config card should also show `log_stream_level`, `log_retention` and
@@ -244,6 +245,15 @@ profile target editors and `engineLabel` with this response:
    version command on Test connection).
 5. Task files are already available to custom CLIs at `/inputs`/`/workspace`; no UI change is
    needed beyond the existing file upload.
+
+## Ninth handoff: media and provider headers
+
+- Add image generation and transcription surfaces if useful: `POST /v1/images/generations`
+  (JSON) and `POST /v1/audio/transcriptions` (multipart). Both use the selected profile's
+  OpenAI-compatible account directly.
+- Account editor: expose `extra_headers` for model accounts (JSON object), and show the CLI key
+  variable (`OPENAI_API_KEY`/`ANTHROPIC_API_KEY`/`GEMINI_API_KEY`, or `config.api_key_env`).
+- Settings/Playground can remain unchanged; media is API-only for now.
 
 ## Notes
 

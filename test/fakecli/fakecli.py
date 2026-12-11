@@ -17,6 +17,8 @@ if name == "custom" and "--interactive" in args:
     answer = sys.stdin.readline().strip()
     print(json.dumps({"text": "INTERACTIVE ANSWER: " + answer}), flush=True)
     sys.exit(0)
+if "CHECK_KEY" in prompt:
+    prompt += " KEY_ENV=" + os.environ.get("OPENAI_API_KEY", os.environ.get("ANTHROPIC_API_KEY", "<missing>"))
 if "READ_FILE" in prompt:
     requested = prompt.split("READ_FILE", 1)[1].strip().split()[0]
     try:

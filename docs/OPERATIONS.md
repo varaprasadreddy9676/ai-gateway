@@ -68,14 +68,15 @@ is always on stderr. Only records at or above `GW_LOG_STREAM_LEVEL` (default `wa
 because request logs are INFO and would otherwise dominate the table. Set it to `info` briefly when
 debugging, with a short `GW_LOG_RETENTION`.
 
-Admins read them with `GET /admin/v1/logs` (see `docs/API.md`); filters are service, level and log
-id, so the console can poll with `after=<last id>`.
+Admins read them with `GET /admin/v1/logs` or stream new records with
+`GET /admin/v1/logs/stream` (SSE, optional `service`/`level` filters). The console can use the stream
+and fall back to polling `after=<last id>`.
 
 ### Per-key rate limits
 
 Each application key can set `rate_limit_per_minute` (default `0`, unlimited). The gateway counts
-every task submission, chat completion and embeddings call that presents the key in a fixed
-one-minute window; over the limit it returns `429 rate_limited` with
+every task submission, chat completion, embeddings, image generation and transcription call that
+presents the key in a fixed one-minute window; over the limit it returns `429 rate_limited` with
 `error.details.retry_after_seconds` and a `Retry-After` header. Requests that are rejected do not
 increase the counter beyond the limit, so retrying cannot raise the quota before the window rolls. Counters live in `app_key_windows` and
 are pruned hourly by the worker. Rotate a key and set a limit when handing it to a separate team,
