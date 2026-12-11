@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   FileText,
+  HelpCircle,
   KeyRound,
   LoaderCircle,
   MessageSquare,
@@ -179,6 +180,10 @@ export function PlaygroundPage() {
   const [events, setEvents] = useState<PlaygroundEvent[]>([])
   const [runStatus, setRunStatus] = useState<string | null>(null)
   const [taskId, setTaskId] = useState('')
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null)
+  const [questionReply, setQuestionReply] = useState('')
+  const [sendingQuestion, setSendingQuestion] = useState(false)
+  const [questionError, setQuestionError] = useState<string | null>(null)
   const [requestId, setRequestId] = useState('')
   const [elapsedMs, setElapsedMs] = useState<number | null>(null)
   const [resultUsage, setResultUsage] = useState<{
@@ -403,6 +408,23 @@ export function PlaygroundPage() {
             }
           } else if (type === 'attempt_started') {
             setRunStatus('running')
+          } else if (type === 'question') {
+            let promptMsg = 'The agent is waiting for your input.'
+            try {
+              const parsed = JSON.parse(data) as Record<string, unknown>
+              const candidate =
+                (typeof parsed.text === 'string' && parsed.text) ||
+                (typeof parsed.question === 'string' && parsed.question) ||
+                (typeof parsed.prompt === 'string' && parsed.prompt) ||
+                (typeof parsed.message === 'string' && parsed.message)
+              if (candidate) promptMsg = candidate
+            } catch {
+              if (data.trim()) promptMsg = data.trim()
+            }
+            setPendingQuestion(promptMsg)
+            setQuestionError(null)
+          } else if (type === 'input' || type === 'completed' || type === 'result' || type === 'failed') {
+            setPendingQuestion(null)
           }
         }
       }
@@ -445,6 +467,9 @@ export function PlaygroundPage() {
     setError(null)
     setEvents([])
     setTaskId('')
+    setPendingQuestion(null)
+    setQuestionReply('')
+    setQuestionError(null)
     setRequestId('')
     setResultUsage({})
     setRunStatus('running')
@@ -726,7 +751,29 @@ export function PlaygroundPage() {
     } finally {
       setElapsedMs((prev) => prev ?? Date.now() - began)
       setBusy(false)
+      setPendingQuestion(null)
       controllerRef.current = null
+    }
+  }
+
+  async function handleSendQuestionReply(e: FormEvent) {
+    e.preventDefault()
+    const text = questionReply.trim()
+    if (!text || !taskId || !effectiveKey || sendingQuestion) return
+    setSendingQuestion(true)
+    setQuestionError(null)
+    try {
+      const res = await api.sendTaskInput(effectiveKey, taskId, text)
+      if (!res.ok) {
+        throw await parseErrorResponse(res)
+      }
+      setQuestionReply('')
+      setPendingQuestion(null)
+      toast.success('Input sent to task')
+    } catch (err) {
+      setQuestionError(err instanceof Error ? err.message : 'Failed to send input')
+    } finally {
+      setSendingQuestion(false)
     }
   }
 
@@ -758,6 +805,9 @@ export function PlaygroundPage() {
     setStreamingContent('')
     setEvents([])
     setTaskId('')
+    setPendingQuestion(null)
+    setQuestionReply('')
+    setQuestionError(null)
     setRequestId('')
     setRunStatus(null)
     setElapsedMs(null)
@@ -1161,6 +1211,51 @@ export function PlaygroundPage() {
                           </span>
                         )}
                       </div>
+                      {pendingQuestion && taskId && runStatus === 'running' && (
+                        <form
+                          onSubmit={handleSendQuestionReply}
+                          className="g-play-question-box"
+                          style={{
+                            marginTop: '12px',
+                            padding: '12px',
+                            borderRadius: 'var(--radius-md)',
+                            border: '1px solid var(--border-strong)',
+                            background: 'var(--surface-2)',
+                          }}
+                        >
+                          <div className="g-row g-gap-2" style={{ alignItems: 'center', marginBottom: '8px' }}>
+                            <HelpCircle size={14} style={{ color: 'var(--warn)', flexShrink: 0 }} aria-hidden="true" />
+                            <strong className="g-text-sm">Agent question</strong>
+                          </div>
+                          <p className="g-text-sm" style={{ margin: '0 0 8px' }}>
+                            {pendingQuestion}
+                          </p>
+                          <div className="g-row g-gap-2" style={{ alignItems: 'center' }}>
+                            <TextInput
+                              aria-label="Reply to agent question"
+                              value={questionReply}
+                              onChange={(e) => setQuestionReply(e.target.value)}
+                              placeholder="Type your reply..."
+                              disabled={sendingQuestion}
+                              style={{ flex: 1 }}
+                            />
+                            <Button
+                              type="submit"
+                              variant="primary"
+                              size="sm"
+                              disabled={!questionReply.trim() || sendingQuestion}
+                            >
+                              <Send size={13} aria-hidden="true" />
+                              {sendingQuestion ? 'Sending…' : 'Send reply'}
+                            </Button>
+                          </div>
+                          {questionError && (
+                            <p className="g-text-xs" style={{ color: 'var(--danger)', margin: '6px 0 0' }}>
+                              {questionError}
+                            </p>
+                          )}
+                        </form>
+                      )}
                     </div>
                   )}
 

@@ -67,7 +67,107 @@ interface MockState {
   savedProfiles: unknown[]
   requestQueries: URLSearchParams[]
   taskQueries: URLSearchParams[]
+  taskInputs: { id: string; text: string; auth: string }[]
 }
+
+const DEFAULT_ENGINES = [
+  {
+    name: 'codex',
+    kind: 'agent',
+    display_name: 'Codex',
+    description: 'OpenAI Codex CLI',
+    capabilities: ['tasks', 'sessions', 'subscription', 'api_key'],
+  },
+  {
+    name: 'claude_code',
+    kind: 'agent',
+    display_name: 'Claude Code',
+    description: 'Anthropic Claude Code CLI',
+    capabilities: ['tasks', 'sessions', 'subscription', 'api_key'],
+  },
+  {
+    name: 'agy',
+    kind: 'agent',
+    display_name: 'Antigravity',
+    description: 'Google Antigravity CLI',
+    capabilities: ['tasks', 'sessions', 'subscription'],
+  },
+  {
+    name: 'custom',
+    kind: 'agent',
+    display_name: 'Custom CLI',
+    description: 'Operator-supplied CLI agent',
+    capabilities: ['tasks', 'sessions', 'resume', 'subscription', 'api_key'],
+    config_schema: {
+      type: 'object',
+      required: ['command'],
+      properties: {
+        command: { type: 'array', items: { type: 'string' } },
+        input: { type: 'string', enum: ['stdin', 'arg'], default: 'stdin' },
+        output: { type: 'string', enum: ['text', 'json', 'jsonl'], default: 'text' },
+        interactive: { type: 'boolean', default: false },
+        login_command: { type: 'array', items: { type: 'string' } },
+        health_command: { type: 'array', items: { type: 'string' } },
+        version_command: { type: 'array', items: { type: 'string' } },
+        version_regex: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'openai',
+    kind: 'model',
+    display_name: 'OpenAI',
+    description: 'OpenAI models through Bifrost',
+    capabilities: ['chat', 'embeddings'],
+  },
+  {
+    name: 'anthropic',
+    kind: 'model',
+    display_name: 'Anthropic',
+    description: 'Anthropic models through Bifrost',
+    capabilities: ['chat'],
+  },
+  {
+    name: 'gemini',
+    kind: 'model',
+    display_name: 'Google Gemini',
+    description: 'Gemini models through Bifrost',
+    capabilities: ['chat'],
+  },
+  {
+    name: 'ollama',
+    kind: 'model',
+    display_name: 'Ollama',
+    description: 'Local Ollama endpoint through Bifrost',
+    capabilities: ['chat', 'embeddings'],
+  },
+  {
+    name: 'openai_compatible',
+    kind: 'model',
+    display_name: 'OpenAI-compatible',
+    description: 'Any OpenAI-compatible endpoint through Bifrost',
+    capabilities: ['chat', 'embeddings'],
+  },
+]
+
+const DEFAULT_LOGS = [
+  {
+    id: 101,
+    at: '2026-12-10T09:15:01Z',
+    service: 'gateway',
+    level: 'info',
+    message: 'gateway listening on :8080',
+    attrs: { addr: ':8080' },
+  },
+  {
+    id: 102,
+    at: '2026-12-10T09:15:02Z',
+    service: 'worker',
+    level: 'warn',
+    message: 'rate limit backoff scheduled',
+    attrs: { account_id: 'acct-codex', retry_in_s: 15 },
+  },
+]
 
 const DEFAULT_ACCOUNT = {
   id: 'acct-codex',
@@ -231,6 +331,70 @@ const DEFAULT_TASK_DETAILS = {
   ],
 }
 
+const INTERACTIVE_TASK = {
+  id: 'task-ask-1',
+  application: 'Console demo',
+  application_id: 'app-demo',
+  profile: 'custom-agent',
+  engine: 'custom',
+  account: 'My Local CLI',
+  status: 'running',
+  attempt: 1,
+  created_at: '2026-12-10T09:14:00Z',
+  started_at: '2026-12-10T09:14:01Z',
+  duration_ms: null,
+}
+
+const INTERACTIVE_TASK_DETAILS = {
+  task: INTERACTIVE_TASK,
+  request: {
+    application: { id: 'app-demo', name: 'Console demo' },
+    profile: 'custom-agent',
+    instructions: 'Deploy latest migration interactively',
+    inline_files: [],
+    uploaded_files: [],
+    output_schema: null,
+    submitted_at: '2026-12-10T09:14:00Z',
+  },
+  timeline: [
+    {
+      id: 1,
+      type: 'attempt_started',
+      attempt: 1,
+      timestamp: '2026-12-10T09:14:01Z',
+      offset_ms: 1000,
+      data: {
+        engine: 'custom',
+        model: 'my-agent-v1',
+        account_id: 'acct-custom',
+        account_name: 'My Local CLI',
+      },
+    },
+    {
+      id: 2,
+      type: 'question',
+      attempt: 1,
+      timestamp: '2026-12-10T09:14:03Z',
+      offset_ms: 3000,
+      data: { text: 'Approve running migration?' },
+    },
+  ],
+  response: null,
+  events: [],
+  artifacts: [],
+  attempts: [
+    {
+      attempt: 1,
+      status: 'running',
+      engine: 'custom',
+      model: 'my-agent-v1',
+      account_id: 'acct-custom',
+      account: 'My Local CLI',
+      started_at: '2026-12-10T09:14:01Z',
+    },
+  ],
+}
+
 test.beforeEach(async ({ page }) => {
   page.on('dialog', (dialog) => {
     void dialog.dismiss()
@@ -256,6 +420,7 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
     savedProfiles: [],
     requestQueries: [],
     taskQueries: [],
+    taskInputs: [],
   }
 
   let accountModels = [
@@ -328,7 +493,36 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
             },
           ],
           worker: { online: true, last_heartbeat: '2026-12-10T09:15:00Z' },
+          config: {
+            log_stream_level: 'info',
+            log_retention: '168h',
+            cli_dir: '/var/lib/gw/clis',
+          },
         },
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/engines') {
+      await route.fulfill({
+        json: { engines: DEFAULT_ENGINES },
+      })
+      return
+    }
+
+    if (pathname === '/admin/v1/logs') {
+      const after = Number(url.searchParams.get('after') || 0)
+      const service = url.searchParams.get('service') || ''
+      const level = url.searchParams.get('level') || ''
+      const minRank: Record<string, number> = { debug: 0, info: 1, warn: 2, error: 3 }
+      const filtered = DEFAULT_LOGS.filter((entry) => {
+        if (after && entry.id <= after) return false
+        if (service && entry.service !== service) return false
+        if (level && minRank[entry.level] < (minRank[level] ?? 0)) return false
+        return true
+      })
+      await route.fulfill({
+        json: { logs: [...filtered].reverse(), limit: Number(url.searchParams.get('limit') || 200) },
       })
       return
     }
@@ -825,6 +1019,11 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
       return
     }
 
+    if (pathname === `/admin/v1/tasks/${INTERACTIVE_TASK.id}`) {
+      await route.fulfill({ json: INTERACTIVE_TASK_DETAILS })
+      return
+    }
+
     if (pathname === '/admin/v1/sessions') {
       await route.fulfill({
         json: {
@@ -884,6 +1083,23 @@ async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState
         'data: [DONE]\n\n',
     }),
   )
+
+  await page.route('**/v1/tasks/*/input', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    const segments = url.pathname.split('/')
+    const id = segments[segments.length - 2] ?? ''
+    const body = (req.postDataJSON() ?? {}) as { text?: string }
+    state.taskInputs.push({
+      id,
+      text: body.text ?? '',
+      auth: req.headers()['authorization'] ?? '',
+    })
+    await route.fulfill({
+      status: 202,
+      json: { status: 'queued' },
+    })
+  })
 
   await page.route('**/v1/tasks', (route) =>
     route.fulfill({
@@ -1005,11 +1221,14 @@ test('2c. Accounts: connects Custom CLI account with No authentication and custo
   await page.goto('/console/accounts')
   await page.getByRole('button', { name: 'Connect account' }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: /API key providers/ }).click()
   await dialog.getByRole('button', { name: /Custom CLI/ }).click()
 
   await dialog.getByLabel(/Account name/).fill('My Local CLI')
+  await expect(dialog.getByRole('radio', { name: 'CLI sign-in' })).toBeVisible()
   await dialog.getByRole('radio', { name: 'No authentication' }).click()
+  // Schema-driven config editor starts in Form mode and toggles to JSON mode
+  await expect(dialog.getByRole('radiogroup', { name: 'Configuration editor mode' })).toBeVisible()
+  await dialog.getByRole('radio', { name: 'JSON' }).click()
   await expect(dialog.getByLabel(/Configuration \(JSON\)/)).toBeVisible()
   await dialog.getByRole('button', { name: 'Continue' }).click()
 
@@ -1206,6 +1425,19 @@ test('5. Profiles: picks engine, model option, effort, Fast, shows validation er
   await expect(page.getByText('repos/ai-gateway')).toBeVisible()
   await expect(page.getByText('copy', { exact: true })).toBeVisible()
   await expect(page.getByText('Workspace: none')).toBeVisible()
+
+  // Verify System -> Logs streams filtered entries and Settings displays log config
+  await page.getByRole('tab', { name: 'Logs' }).click()
+  await expect(page.getByText('gateway listening on :8080')).toBeVisible()
+  await expect(page.getByText('rate limit backoff scheduled')).toBeVisible()
+  await page.getByRole('combobox', { name: 'Service filter' }).click()
+  await page.getByRole('option', { name: 'worker', exact: true }).click()
+  await expect(page.getByText('rate limit backoff scheduled')).toBeVisible()
+  await expect(page.getByText('gateway listening on :8080')).not.toBeVisible()
+
+  await page.getByRole('tab', { name: 'Settings' }).click()
+  await expect(page.getByText('/var/lib/gw/clis')).toBeVisible()
+  await expect(page.getByText('168h')).toBeVisible()
 })
 
 test('6. Playground: sends prompt and shows streamed answer + inspector routing details', async ({
@@ -1292,6 +1524,23 @@ test('7. Activity: filter chips update query params and row opens task trace wit
   await expect
     .poll(() => state.requestQueries.some((q) => q.get('profile') === 'rag-answer'))
     .toBe(true)
+
+  // Interactive task detail shows question event and submits reply via POST /v1/tasks/{id}/input
+  await page.goto(`/console/activity/tasks/${INTERACTIVE_TASK.id}`)
+  await expect(page.getByText('Agent question')).toBeVisible()
+  await expect(page.getByText('Approve running migration?', { exact: true })).toBeVisible()
+  await page.getByLabel('App API key').fill('gwk_demo_key_123')
+  await page.getByLabel('Answer').fill('yes')
+  await page.getByRole('button', { name: 'Send input' }).click()
+  await expect
+    .poll(() => state.taskInputs)
+    .toEqual([
+      {
+        id: INTERACTIVE_TASK.id,
+        text: 'yes',
+        auth: 'Bearer gwk_demo_key_123',
+      },
+    ])
 })
 
 test('8. Command palette: Ctrl+K opens, typing profiles and Enter navigates to Profiles', async ({

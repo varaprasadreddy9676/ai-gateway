@@ -63,6 +63,24 @@ export type AdminSession = {
   last_used_at?: string | null
 }
 export type SystemInfo = { config?: Record<string, unknown>; services: { name: string; status: 'up' | 'down' | 'unknown'; version?: string; uptime_s?: number; last_check?: string; detail?: string; managed: boolean; actions: string[] }[]; engines: { engine: string; installed: boolean; version?: string; auth_methods: string[]; capabilities: string[] }[]; worker: { online: boolean; last_heartbeat?: string } }
+export type EngineDescriptor = {
+  name: string
+  kind: 'agent' | 'model'
+  display_name: string
+  description: string
+  capabilities?: string[]
+  config_schema?: Record<string, unknown>
+}
+export type EnginesResponse = { engines: EngineDescriptor[] }
+export type LogEntry = {
+  id: number
+  at: string
+  level: string
+  service: string
+  message: string
+  attrs?: unknown
+}
+export type LogsResponse = { logs: LogEntry[]; limit: number }
 export type ApiErrorBody = { type: string; message: string; request_id: string; details?: unknown }
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly type = 'request_failed', readonly requestId?: string, readonly details?: unknown) { super(message); this.name = 'ApiError' }
@@ -136,6 +154,8 @@ export function createApi(token: string, base = '') {
       request<ProfileUsageResponse>(admin(`/usage/profiles${query}`), { signal }),
     requests: (query = '', signal?: AbortSignal) => request<{ data: RequestRow[]; limit: number; offset: number }>(admin(`/requests${query}`), { signal }),
     system: (signal?: AbortSignal) => request<SystemInfo>(admin('/system'), { signal }),
+    engines: (signal?: AbortSignal) => request<EnginesResponse>(admin('/engines'), { signal }),
+    logs: (query = '', signal?: AbortSignal) => request<LogsResponse>(admin(`/logs${query}`), { signal }),
     adminSessions: (query = '', signal?: AbortSignal) => request<{ data: AdminSession[]; limit: number; offset: number }>(admin(`/sessions${query}`), { signal }),
     deleteAdminSession: (id: string) => request<{ status: string }>(admin(`/sessions/${encodeURIComponent(id)}`), json('DELETE')),
     overview: (query = '', signal?: AbortSignal) => request<AdminOverview>(admin(`/overview${query}`), { signal }),
@@ -150,6 +170,13 @@ export function createApi(token: string, base = '') {
     task: (key: string, profile: string, instructions: string, signal?: AbortSignal, files: { name: string; text: string }[] = []) => fetch(`${base}/v1/tasks`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ profile, input: { instructions, files } }), signal }),
     taskEvents: (key: string, id: string, signal: AbortSignal) => fetch(`${base}/v1/tasks/${encodeURIComponent(id)}/events`, { headers: { Authorization: `Bearer ${key}`, Accept: 'text/event-stream' }, signal }),
     getTask: (key: string, id: string, signal?: AbortSignal) => fetch(`${base}/v1/tasks/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${key}` }, signal }),
+    sendTaskInput: (key: string, id: string, text: string, signal?: AbortSignal) =>
+      fetch(`${base}/v1/tasks/${encodeURIComponent(id)}/input`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+        signal,
+      }),
     cancelTask: (key: string, id: string, signal?: AbortSignal) => fetch(`${base}/v1/tasks/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${key}` }, signal }),
   }
 }

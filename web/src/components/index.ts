@@ -12,6 +12,7 @@ export { FlowGuide, type FlowGuideProps, type FlowGuideStepKey } from './FlowGui
 export { IconButton, type IconButtonProps, type IconButtonSize, type IconButtonVariant } from './IconButton'
 export { Kbd, type KbdProps } from './Kbd'
 export { PageHeader, type BreadcrumbItem, type PageHeaderProps } from './PageHeader'
+export { SchemaConfigEditor, type SchemaConfigEditorProps } from './SchemaConfigEditor'
 export {
   Avatar,
   ProviderMark,

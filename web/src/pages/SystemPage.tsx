@@ -35,6 +35,7 @@ import { clearAdminToken, getAdminToken } from '../lib/auth'
 import { engineLabel, formatEngineVersion } from '../lib/engines'
 import { useTheme, type ThemeMode } from '../lib/useTheme'
 import { ConnectAccountSheet } from './accounts/ConnectAccountSheet'
+import { LogsPanel } from './system/LogsPanel'
 import { SetupChecklist } from './system/SetupChecklist'
 import { SessionsPanel } from './system/SessionsPanel'
 import {
@@ -49,11 +50,12 @@ import {
 } from './system/shared'
 import './home-accounts-system.css'
 
-export type SystemTab = 'services' | 'sessions' | 'settings' | 'setup'
+export type SystemTab = 'services' | 'sessions' | 'logs' | 'settings' | 'setup'
 
 const SYSTEM_TABS: TabItem<SystemTab>[] = [
   { value: 'services', label: 'Services' },
   { value: 'sessions', label: 'Sessions' },
+  { value: 'logs', label: 'Logs' },
   { value: 'settings', label: 'Settings' },
   { value: 'setup', label: 'Setup guide' },
 ]
@@ -440,6 +442,8 @@ export function SystemPage() {
 
       {tab === 'sessions' && <SessionsPanel />}
 
+      {tab === 'logs' && <LogsPanel />}
+
       {tab === 'settings' && (
         <div className="g-stack">
           <Card
@@ -591,6 +595,9 @@ function RuntimeConfig({ config }: { config?: Record<string, unknown> }) {
     { label: 'File retention', value: configValue(config.file_retention), hint: 'GW_FILE_RETENTION' },
     { label: 'Log format', value: configValue(config.log_format), hint: 'GW_LOG_FORMAT' },
     { label: 'Log level', value: configValue(config.log_level), hint: 'GW_LOG_LEVEL' },
+    { label: 'Log stream level', value: configValue(config.log_stream_level), hint: 'GW_LOG_STREAM_LEVEL' },
+    { label: 'Log retention', value: configValue(config.log_retention), hint: 'GW_LOG_RETENTION' },
+    { label: 'Custom CLI directory', value: configValue(config.cli_dir), hint: 'GW_CLI_DIR' },
     { label: 'Capture request bodies', value: configValue(config.trace_bodies), hint: 'GW_TRACE_BODIES' },
     { label: 'Private webhook targets', value: configValue(config.webhook_allow_private), hint: 'GW_WEBHOOK_ALLOW_PRIVATE' },
   ]

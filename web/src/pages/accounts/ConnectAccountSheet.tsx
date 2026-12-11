@@ -13,13 +13,14 @@ import {
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import type { Account, LoginSession } from '../../api'
+import type { Account, EngineDescriptor, LoginSession } from '../../api'
 import {
   Badge,
   Button,
   ErrorCard,
   Field,
   ProviderMark,
+  SchemaConfigEditor,
   SegmentedControl,
   Sheet,
   StatusPill,
@@ -31,6 +32,7 @@ import {
   CUSTOM_ENGINE_FIELDS_HINT,
   customEngineTemplate,
   engineLabel,
+  useEngineRegistry,
 } from '../../lib/engines'
 import { authMethodLabel, useApi } from '../system/shared'
 
@@ -47,60 +49,36 @@ type ProviderDef = {
   badge?: string
 }
 
-const PRIMARY_PROVIDERS: ProviderDef[] = [
-  {
-    engine: 'codex',
-    defaultAuth: 'subscription',
-    signInNote: 'Sign in with your OpenAI account using a one-time device code.',
-    badge: 'Device code',
-  },
-  {
-    engine: 'claude_code',
-    defaultAuth: 'subscription',
-    signInNote: 'Sign in at claude.ai and paste back the authorization code.',
-    badge: 'Auth code',
-  },
-  {
-    engine: 'agy',
-    defaultAuth: 'api_key',
-    signInNote: 'Connect using an Antigravity API key.',
-    badge: 'API key',
-  },
-]
+function providerFromDescriptor(desc: EngineDescriptor): ProviderDef {
+  const caps = new Set(desc.capabilities ?? [])
+  const badgeByName: Record<string, string> = {
+    codex: 'Device code',
+    claude_code: 'Auth code',
+    agy: 'API key',
+    custom: 'Custom CLI',
+  }
+  const defaultAuth: ProviderDef['defaultAuth'] =
+    desc.name === 'codex' || desc.name === 'claude_code'
+      ? 'subscription'
+      : caps.has('api_key') || desc.kind === 'model' || desc.name === 'agy' || desc.name === 'custom'
+        ? 'api_key'
+        : caps.has('subscription')
+          ? 'subscription'
+          : 'none'
+  return {
+    engine: desc.name,
+    defaultAuth,
+    signInNote: desc.description || `Connect a ${desc.display_name} account.`,
+    badge: badgeByName[desc.name],
+  }
+}
 
-const API_KEY_PROVIDERS: ProviderDef[] = [
-  {
-    engine: 'openai',
-    defaultAuth: 'api_key',
-    signInNote: 'Connect with an OpenAI API key for chat and embeddings.',
-  },
-  {
-    engine: 'anthropic',
-    defaultAuth: 'api_key',
-    signInNote: 'Connect with an Anthropic API key for Claude models.',
-  },
-  {
-    engine: 'gemini',
-    defaultAuth: 'api_key',
-    signInNote: 'Connect with a Google Gemini API key.',
-  },
-  {
-    engine: 'ollama',
-    defaultAuth: 'api_key',
-    signInNote: 'Connect to a local or self-hosted Ollama server.',
-  },
-  {
-    engine: 'openai_compatible',
-    defaultAuth: 'api_key',
-    signInNote: 'Connect any OpenAI-compatible API endpoint with a key.',
-  },
-  {
-    engine: 'custom',
-    defaultAuth: 'api_key',
-    signInNote: 'Run an operator-supplied CLI inside the task container (auth none or api_key).',
-    badge: 'Custom CLI',
-  },
-]
+const AGENT_ORDER = new Map<string, number>([
+  ['codex', 0],
+  ['claude_code', 1],
+  ['agy', 2],
+  ['custom', 3],
+])
 
 const TERMINAL_LOGIN_STATUSES = new Set([
   'succeeded',
@@ -306,6 +284,13 @@ export function ConnectAccountSheet({
       const parsed = parseCustomConfigOrError()
       if (!parsed) return
       customConfig = parsed
+      if (
+        authMethod === 'subscription' &&
+        (!Array.isArray(customConfig.login_command) || customConfig.login_command.length === 0)
+      ) {
+        setError('Subscription sign-in requires login_command in the custom CLI configuration.')
+        return
+      }
     }
 
     if (authMethod === 'api_key') {
@@ -343,7 +328,6 @@ export function ConnectAccountSheet({
     // Subscription login: create account + start login session
     setBusy(true)
     try {
-      const config: Record<string, unknown> = {}
       const account =
         createdAccount ??
         (await api.createAccount({
@@ -353,7 +337,7 @@ export function ConnectAccountSheet({
           enabled: true,
           max_concurrency: Math.max(1, Math.min(100, Number(concurrency) || 1)),
           group_name: group.trim() || undefined,
-          config,
+          config: customConfig,
         }))
       setCreatedAccount(account)
       void queryClient.invalidateQueries({ queryKey: ['accounts'] })
@@ -530,8 +514,17 @@ export function ConnectAccountSheet({
     }
   }
 
-  const allProviders = [...PRIMARY_PROVIDERS, ...API_KEY_PROVIDERS]
-  const currentProvider = allProviders.find((p) => p.engine === engine) ?? PRIMARY_PROVIDERS[0]
+  const { engines: registryEngines } = useEngineRegistry()
+  const primaryProviders = [...registryEngines]
+    .filter((e) => e.kind === 'agent')
+    .sort((a, b) => (AGENT_ORDER.get(a.name) ?? 99) - (AGENT_ORDER.get(b.name) ?? 99))
+    .map(providerFromDescriptor)
+  const modelProviders = registryEngines
+    .filter((e) => e.kind === 'model')
+    .map(providerFromDescriptor)
+  const allProviders = [...primaryProviders, ...modelProviders]
+  const currentDescriptor = registryEngines.find((e) => e.name === engine)
+  const currentProvider = allProviders.find((p) => p.engine === engine) ?? allProviders[0]
   const countdown = formatCountdown(deadlineMs, nowMs)
   const loginFailed = session?.status === 'failed' || session?.status === 'expired'
 
@@ -540,8 +533,8 @@ export function ConnectAccountSheet({
     : step === 1
       ? 'Connect an account'
       : step === 2
-        ? `Configure ${engineLabel(engine)}`
-        : `Sign in to ${engineLabel(engine)}`
+        ? `Configure ${engineLabel(engine, registryEngines)}`
+        : `Sign in to ${engineLabel(engine, registryEngines)}`
 
   const sheetDescription = done
     ? 'Your account is saved and ready to use in routing profiles.'
@@ -720,7 +713,7 @@ export function ConnectAccountSheet({
       ) : step === 1 ? (
         <div className="g-stack">
           <div className="g-provider-tiles">
-            {PRIMARY_PROVIDERS.map((provider) => (
+            {primaryProviders.map((provider) => (
               <button
                 key={provider.engine}
                 type="button"
@@ -730,7 +723,7 @@ export function ConnectAccountSheet({
                 <ProviderMark engine={provider.engine} size="lg" showTitle={false} />
                 <div className="g-provider-tile-body">
                   <span className="g-provider-tile-title">
-                    <span>{engineLabel(provider.engine)}</span>
+                    <span>{engineLabel(provider.engine, registryEngines)}</span>
                     {provider.badge && <Badge size="sm">{provider.badge}</Badge>}
                   </span>
                   <span className="g-provider-tile-desc">{provider.signInNote}</span>
@@ -749,8 +742,8 @@ export function ConnectAccountSheet({
             >
               <span className="g-row-wrap">
                 <KeyRound size={15} aria-hidden="true" />
-                <span>API key providers</span>
-                <Badge size="sm">{API_KEY_PROVIDERS.length}</Badge>
+                <span>API key &amp; model providers</span>
+                <Badge size="sm">{modelProviders.length}</Badge>
               </span>
               {apiProvidersOpen ? (
                 <ChevronDown size={15} aria-hidden="true" />
@@ -761,7 +754,7 @@ export function ConnectAccountSheet({
 
             {apiProvidersOpen && (
               <div className="g-provider-tiles">
-                {API_KEY_PROVIDERS.map((provider) => (
+                {modelProviders.map((provider) => (
                   <button
                     key={provider.engine}
                     type="button"
@@ -771,7 +764,7 @@ export function ConnectAccountSheet({
                     <ProviderMark engine={provider.engine} size="lg" showTitle={false} />
                     <div className="g-provider-tile-body">
                       <span className="g-provider-tile-title">
-                        <span>{engineLabel(provider.engine)}</span>
+                        <span>{engineLabel(provider.engine, registryEngines)}</span>
                         {provider.badge && <Badge size="sm">{provider.badge}</Badge>}
                       </span>
                       <span className="g-provider-tile-desc">{provider.signInNote}</span>
@@ -842,9 +835,15 @@ export function ConnectAccountSheet({
             <>
               <div className="g-field">
                 <span className="g-field-label">Authentication method</span>
-                <SegmentedControl<'none' | 'api_key'>
+                <SegmentedControl<'api_key' | 'none' | 'subscription'>
                   ariaLabel="Authentication method"
-                  value={authMethod === 'none' ? 'none' : 'api_key'}
+                  value={
+                    authMethod === 'none'
+                      ? 'none'
+                      : authMethod === 'subscription'
+                        ? 'subscription'
+                        : 'api_key'
+                  }
                   onChange={(next) => {
                     setAuthMethod(next)
                     setCustomConfigText(customEngineTemplate(next))
@@ -852,13 +851,33 @@ export function ConnectAccountSheet({
                   options={[
                     { value: 'api_key', label: 'API key' },
                     { value: 'none', label: 'No authentication' },
+                    { value: 'subscription', label: 'CLI sign-in' },
                   ]}
                 />
               </div>
 
-              <Field
-                label="Configuration (JSON)"
-                htmlFor="connect-account-custom-config"
+              <SchemaConfigEditor
+                schema={currentDescriptor?.config_schema}
+                value={customConfigText}
+                onChange={setCustomConfigText}
+                textareaId="connect-account-custom-config"
+                jsonLabel="Configuration (JSON)"
+                templateAction={
+                  <button
+                    type="button"
+                    className="g-inline-link"
+                    style={{
+                      border: 0,
+                      background: 'transparent',
+                      padding: 0,
+                      fontSize: 'var(--text-xs)',
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => setCustomConfigText(customEngineTemplate(authMethod))}
+                  >
+                    Load template
+                  </button>
+                }
                 hint={
                   <>
                     {CUSTOM_ENGINE_FIELDS_HINT}{' '}
@@ -870,27 +889,9 @@ export function ConnectAccountSheet({
                     >
                       CUSTOM-ENGINES.md
                     </a>
-                    {' · '}
-                    <button
-                      type="button"
-                      className="g-inline-link"
-                      style={{ border: 0, background: 'transparent', padding: 0, cursor: 'pointer' }}
-                      onClick={() => setCustomConfigText(customEngineTemplate(authMethod))}
-                    >
-                      Load template
-                    </button>
                   </>
                 }
-              >
-                <textarea
-                  id="connect-account-custom-config"
-                  className="g-textarea is-mono"
-                  rows={10}
-                  spellCheck={false}
-                  value={customConfigText}
-                  onChange={(e) => setCustomConfigText(e.target.value)}
-                />
-              </Field>
+              />
             </>
           )}
 
@@ -997,7 +998,7 @@ export function ConnectAccountSheet({
             </div>
           )}
 
-          {engine === 'codex' && session?.user_code && (
+          {session?.user_code && (
             <div className="g-device-code-box">
               <span className="g-field-label">2. Enter this device code</span>
               <code className="g-device-code-value">{session.user_code}</code>
@@ -1019,12 +1020,16 @@ export function ConnectAccountSheet({
             </div>
           )}
 
-          {engine === 'claude_code' && (
+          {(engine === 'claude_code' || engine === 'custom') && (
             <form className="g-stack-sm" onSubmit={(e) => void handleSubmitClaudeCode(e)}>
               <Field
-                label="2. Authorization code"
+                label={engine === 'custom' ? '2. Sign-in response / code' : '2. Authorization code'}
                 htmlFor="claude-auth-code"
-                hint="Paste the code claude.ai shows after approving."
+                hint={
+                  engine === 'custom'
+                    ? 'If your CLI prompts for a code or confirmation line, paste it below.'
+                    : 'Paste the code claude.ai shows after approving.'
+                }
               >
                 <div className="g-row-wrap">
                   <div style={{ flex: '1 1 240px', minWidth: 0 }}>

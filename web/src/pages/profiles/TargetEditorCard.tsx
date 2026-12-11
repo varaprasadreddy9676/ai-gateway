@@ -23,7 +23,7 @@ import {
   TextInput,
   type SegmentedOption,
 } from '../../components'
-import { engineLabel } from '../../lib/engines'
+import { engineLabel, useEngineRegistry } from '../../lib/engines'
 
 export const SUPPORTED_ENGINES = [
   'codex',
@@ -80,8 +80,19 @@ export function TargetEditorCard({
 }: TargetEditorCardProps) {
   const queryClient = useQueryClient()
   const [refreshing, setRefreshing] = useState(false)
+  const { engines: registryEngines } = useEngineRegistry()
 
   const isCustomEngine = target.engine === 'custom'
+
+  const engineOptions = [
+    ...registryEngines.map((e) => ({
+      value: e.name,
+      label: e.display_name,
+    })),
+    ...(!registryEngines.some((e) => e.name === target.engine) && target.engine
+      ? [{ value: target.engine, label: engineLabel(target.engine, registryEngines) }]
+      : []),
+  ]
 
   const modelsQuery = useQuery({
     queryKey: ['models', target.engine],
@@ -270,10 +281,7 @@ export function TargetEditorCard({
             label={`Target ${index + 1} engine`}
             value={target.engine}
             onChange={handleEngineChange}
-            options={SUPPORTED_ENGINES.map((eng) => ({
-              value: eng,
-              label: engineLabel(eng),
-            }))}
+            options={engineOptions}
           />
         </Field>
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import {
@@ -16,15 +16,17 @@ import {
   Eye,
   EyeOff,
   FileText,
+  HelpCircle,
   MessageSquare,
   Play,
   RotateCcw,
+  Send,
   Terminal,
   Timer,
   Wrench,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { createApi } from '../api'
+import { ApiError, createApi } from '../api'
 import {
   Badge,
   Button,
@@ -34,12 +36,14 @@ import {
   CopyText,
   EmptyState,
   ErrorCard,
+  Field,
   LiveStatusPill,
   PageHeader,
   ProviderMark,
   Skeleton,
   SkeletonList,
   StatusPill,
+  TextInput,
   ThinkingOrb,
   TraceView,
   type TraceSpan,
@@ -61,6 +65,7 @@ import {
   openOrDownloadTaskFile,
 } from './activity/format'
 import { formatToolOutput, summarizeToolCallInput } from './activity/toolEvents'
+import { getRememberedAppKey, setRememberedAppKey } from './playground/storage'
 import './activity.css'
 
 const MarkdownAnswer = lazy(() => import('./activity/MarkdownAnswer'))
@@ -80,6 +85,8 @@ function TimelineEventIcon({ type }: { type: string }) {
   if (type === 'tool_call') return <Wrench size={12} aria-hidden="true" />
   if (type === 'tool_result') return <Terminal size={12} aria-hidden="true" />
   if (type === 'reasoning') return <Brain size={12} aria-hidden="true" />
+  if (type === 'question') return <HelpCircle size={12} aria-hidden="true" />
+  if (type === 'input') return <Send size={12} aria-hidden="true" />
   if (type === 'usage') return <Coins size={12} aria-hidden="true" />
   if (type === 'requeued') return <RotateCcw size={12} aria-hidden="true" />
   if (type === 'result' || type === 'succeeded')
@@ -101,6 +108,8 @@ function timelineTone(
   if (type === 'attempt_failed' || type === 'failed' || type === 'timed_out')
     return 'danger'
   if (type === 'tool_result' && data?.is_error === true) return 'danger'
+  if (type === 'question') return 'warn'
+  if (type === 'input') return 'info'
   if (type === 'requeued') return 'warn'
   return 'neutral'
 }
@@ -170,11 +179,15 @@ function buildTaskSpans(
                 : 'Tool result'
               : type === 'reasoning'
                 ? 'Reasoning'
-                : type === 'usage'
-                  ? 'Token accounting'
-                  : type === 'result'
-                    ? 'Complete task'
-                    : humanizeToken(type),
+                : type === 'question'
+                  ? 'Question asked'
+                  : type === 'input'
+                    ? 'Answer sent'
+                    : type === 'usage'
+                      ? 'Token accounting'
+                      : type === 'result'
+                        ? 'Complete task'
+                        : humanizeToken(type),
       kind:
         type === 'delta' || type === 'message' || type === 'result' || type === 'reasoning'
           ? 'llm'
@@ -190,7 +203,9 @@ function buildTaskSpans(
             ? formatToolOutput(data.output).slice(0, 120) || undefined
             : typeof data.text === 'string'
               ? data.text.slice(0, 120)
-              : undefined),
+              : typeof data.question === 'string'
+                ? data.question.slice(0, 120)
+                : undefined),
     }
 
     if (currentAttempt?.children) {
@@ -219,6 +234,9 @@ export function TaskDetailPage() {
   const [expandedInlineFiles, setExpandedInlineFiles] = useState<Set<number>>(
     () => new Set(),
   )
+  const [replyText, setReplyText] = useState('')
+  const [replyKeyInput, setReplyKeyInput] = useState('')
+  const [replyError, setReplyError] = useState<unknown>(null)
 
   const appsQuery = useQuery({
     queryKey: ['applications'],
@@ -401,6 +419,64 @@ export function TaskDetailPage() {
     task?.created_at
 
   const isActive = task?.status === 'queued' || task?.status === 'running'
+  const isRunning = task?.status === 'running'
+  const resolvedAppId =
+    task?.application_id ||
+    (typeof reqApp.id === 'string' ? reqApp.id : '') ||
+    (typeof task?.application === 'string' && appNameMap.has(task.application)
+      ? task.application
+      : '')
+  const rememberedAppKey = resolvedAppId ? getRememberedAppKey(resolvedAppId) : ''
+  const effectiveReplyKey = replyKeyInput.trim() || rememberedAppKey
+
+  const replyMutation = useMutation({
+    mutationFn: async () => {
+      const text = replyText.trim()
+      if (!text || !effectiveReplyKey) return
+      if (resolvedAppId && replyKeyInput.trim()) {
+        setRememberedAppKey(resolvedAppId, replyKeyInput.trim())
+      }
+      const res = await api.sendTaskInput(effectiveReplyKey, taskId, text)
+      if (!res.ok) {
+        let body: unknown
+        try {
+          body = await res.json()
+        } catch {
+          body = undefined
+        }
+        const errBody =
+          body && typeof body === 'object' && 'error' in body
+            ? (body as { error?: { message?: string; type?: string; request_id?: string; details?: unknown } }).error
+            : undefined
+        throw new ApiError(
+          errBody?.message || `${res.status} ${res.statusText}`,
+          res.status,
+          errBody?.type || 'request_failed',
+          errBody?.request_id,
+          errBody?.details,
+        )
+      }
+    },
+    onSuccess: async () => {
+      setReplyText('')
+      setReplyError(null)
+      toast.success('Answer sent')
+      await queryClient.invalidateQueries({ queryKey: ['admin-task-details', taskId] })
+    },
+    onError: (err) => {
+      setReplyError(err)
+      toast.error(err instanceof Error ? err.message : 'Failed to send input')
+    },
+  })
+
+  function handleSendReply(e: FormEvent) {
+    e.preventDefault()
+    if (!isRunning || !replyText.trim() || !effectiveReplyKey || replyMutation.isPending) return
+    setReplyError(null)
+    replyMutation.mutate()
+  }
+
+  const hasQuestionEvent = timeline.some((ev) => ev.type === 'question')
 
   const instructions =
     typeof request.instructions === 'string' ? request.instructions : ''
@@ -790,6 +866,26 @@ export function TaskDetailPage() {
                     type === 'reasoning' && typeof data.text === 'string'
                       ? data.text
                       : ''
+                  const streamedText =
+                    typeof data.text === 'string'
+                      ? data.text
+                      : typeof data.content === 'string'
+                        ? data.content
+                        : typeof data.message === 'string'
+                          ? data.message
+                          : ''
+                  const questionText =
+                    type === 'question'
+                      ? typeof data.text === 'string'
+                        ? data.text
+                        : typeof data.question === 'string'
+                          ? data.question
+                          : typeof data.prompt === 'string'
+                            ? data.prompt
+                            : streamedText
+                      : ''
+                  const inputAnswerText =
+                    type === 'input' && typeof data.text === 'string' ? data.text : ''
 
                   const offsetMs =
                     typeof event.offset_ms === 'number' ? event.offset_ms : null
@@ -817,14 +913,6 @@ export function TaskDetailPage() {
                   const effort =
                     typeof data.effort === 'string' && data.effort ? data.effort : ''
                   const isFast = data.speed === 'fast'
-                  const streamedText =
-                    typeof data.text === 'string'
-                      ? data.text
-                      : typeof data.content === 'string'
-                        ? data.content
-                        : typeof data.message === 'string'
-                          ? data.message
-                          : ''
                   const failureCause =
                     extractErrorMessage(data.error) ||
                     extractErrorMessage(data.message) ||
@@ -919,6 +1007,10 @@ export function TaskDetailPage() {
                     )
                   } else if (type === 'reasoning') {
                     summaryNode = <span style={{ color: 'var(--text-3)' }}>Reasoning</span>
+                  } else if (type === 'question') {
+                    summaryNode = 'Agent question'
+                  } else if (type === 'input') {
+                    summaryNode = 'Answer sent'
                   } else if (type === 'message') {
                     summaryNode = streamedText ? 'Message emitted' : 'Message'
                   }
@@ -998,6 +1090,18 @@ export function TaskDetailPage() {
                           </details>
                         )}
 
+                        {type === 'question' && questionText && (
+                          <pre className="g-trace-block" style={{ margin: 0 }}>
+                            {questionText}
+                          </pre>
+                        )}
+
+                        {type === 'input' && inputAnswerText && (
+                          <pre className="g-trace-block" style={{ margin: 0 }}>
+                            {inputAnswerText}
+                          </pre>
+                        )}
+
                         {(type === 'delta' || type === 'message') && streamedText && (
                           <details className="g-trace-details">
                             <summary>
@@ -1042,6 +1146,84 @@ export function TaskDetailPage() {
                   )
                 })}
               </ol>
+
+                {hasQuestionEvent && (
+                  <form
+                    className="g-form-stack"
+                    onSubmit={handleSendReply}
+                    aria-label="Reply to interactive task"
+                    style={{
+                      padding: 'var(--space-4)',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface-2)',
+                    }}
+                  >
+                    <div className="g-trace-subhead">
+                      <span className="g-trace-subhead-label">Interactive input</span>
+                      {!isRunning && (
+                        <StatusPill status={task.status} label="Task finished — input disabled" />
+                      )}
+                    </div>
+
+                    {Boolean(replyError) && (
+                      <ErrorCard
+                        title="Could not send input"
+                        error={replyError}
+                      />
+                    )}
+
+                    {!rememberedAppKey && (
+                      <Field
+                        label="App API key"
+                        htmlFor="task-reply-app-key"
+                        hint="App bearer key required by POST /v1/tasks/{id}/input (remembered for this session)."
+                      >
+                        <TextInput
+                          id="task-reply-app-key"
+                          type="password"
+                          allowReveal
+                          autoComplete="off"
+                          disabled={!isRunning}
+                          value={replyKeyInput}
+                          onChange={(e) => setReplyKeyInput(e.target.value)}
+                          placeholder="gwk_…"
+                        />
+                      </Field>
+                    )}
+
+                    <div className="g-row-wrap" style={{ alignItems: 'flex-end' }}>
+                      <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+                        <Field
+                          label="Answer"
+                          htmlFor="task-reply-text"
+                          hint={
+                            isRunning
+                              ? 'Sent to the running custom CLI stdin (POST /v1/tasks/{id}/input).'
+                              : 'Input is disabled because the task is no longer running.'
+                          }
+                        >
+                          <TextInput
+                            id="task-reply-text"
+                            disabled={!isRunning}
+                            value={replyText}
+                            onChange={(e) => setReplyText(e.target.value)}
+                            placeholder={isRunning ? 'Type your answer…' : 'Task finished'}
+                          />
+                        </Field>
+                      </div>
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        icon={<Send size={14} />}
+                        disabled={!isRunning || !replyText.trim() || !effectiveReplyKey}
+                        loading={replyMutation.isPending}
+                      >
+                        Send input
+                      </Button>
+                    </div>
+                  </form>
+                )}
               </>
             )}
 

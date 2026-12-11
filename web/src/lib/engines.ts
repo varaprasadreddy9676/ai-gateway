@@ -1,3 +1,8 @@
+import { useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { createApi, type EngineDescriptor } from '../api'
+import { getAdminToken } from './auth'
+
 export type EngineMeta = {
   id: string
   label: string
@@ -5,6 +10,72 @@ export type EngineMeta = {
   color: string
   bg: string
 }
+
+export const FALLBACK_ENGINES: EngineDescriptor[] = [
+  {
+    name: 'codex',
+    kind: 'agent',
+    display_name: 'Codex',
+    description: 'OpenAI Codex CLI',
+    capabilities: ['tasks', 'sessions', 'subscription', 'api_key'],
+  },
+  {
+    name: 'claude_code',
+    kind: 'agent',
+    display_name: 'Claude Code',
+    description: 'Anthropic Claude Code CLI',
+    capabilities: ['tasks', 'sessions', 'subscription', 'api_key'],
+  },
+  {
+    name: 'agy',
+    kind: 'agent',
+    display_name: 'Antigravity',
+    description: 'Google Antigravity CLI',
+    capabilities: ['tasks', 'sessions', 'subscription'],
+  },
+  {
+    name: 'custom',
+    kind: 'agent',
+    display_name: 'Custom CLI',
+    description: 'Operator-supplied CLI agent',
+    capabilities: ['tasks', 'sessions', 'resume', 'api_key'],
+  },
+  {
+    name: 'openai',
+    kind: 'model',
+    display_name: 'OpenAI',
+    description: 'OpenAI models through Bifrost',
+    capabilities: ['chat', 'embeddings'],
+  },
+  {
+    name: 'anthropic',
+    kind: 'model',
+    display_name: 'Anthropic',
+    description: 'Anthropic models through Bifrost',
+    capabilities: ['chat'],
+  },
+  {
+    name: 'gemini',
+    kind: 'model',
+    display_name: 'Google Gemini',
+    description: 'Gemini models through Bifrost',
+    capabilities: ['chat'],
+  },
+  {
+    name: 'ollama',
+    kind: 'model',
+    display_name: 'Ollama',
+    description: 'Local Ollama endpoint through Bifrost',
+    capabilities: ['chat', 'embeddings'],
+  },
+  {
+    name: 'openai_compatible',
+    kind: 'model',
+    display_name: 'OpenAI-compatible',
+    description: 'Any OpenAI-compatible endpoint through Bifrost',
+    capabilities: ['chat', 'embeddings'],
+  },
+]
 
 const ENGINES: Record<string, EngineMeta> = {
   codex: {
@@ -72,10 +143,18 @@ const ENGINES: Record<string, EngineMeta> = {
   },
 }
 
-export function getEngineMeta(engine?: string | null): EngineMeta {
+export function getEngineMeta(
+  engine?: string | null,
+  registry?: EngineDescriptor[],
+): EngineMeta {
   const key = (engine || '').toLowerCase().trim()
-  if (key && ENGINES[key]) return ENGINES[key]
-  const clean = engine?.trim() || 'Unknown'
+  const registered = registry?.find((d) => d.name.toLowerCase() === key)
+  if (key && ENGINES[key]) {
+    return registered?.display_name
+      ? { ...ENGINES[key], label: registered.display_name }
+      : ENGINES[key]
+  }
+  const clean = registered?.display_name || engine?.trim() || 'Unknown'
   const short = clean.slice(0, 2).toUpperCase() || '??'
   return {
     id: key || 'unknown',
@@ -86,8 +165,32 @@ export function getEngineMeta(engine?: string | null): EngineMeta {
   }
 }
 
-export function engineLabel(engine?: string | null): string {
-  return getEngineMeta(engine).label
+export function engineLabel(
+  engine?: string | null,
+  registry?: EngineDescriptor[],
+): string {
+  return getEngineMeta(engine, registry).label
+}
+
+export function useEngineRegistry() {
+  const token = getAdminToken()
+  const api = useMemo(() => createApi(token), [token])
+  const query = useQuery({
+    queryKey: ['engines'],
+    queryFn: ({ signal }) => api.engines(signal),
+    enabled: Boolean(token),
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+  const engines = useMemo(() => {
+    const list = query.data?.engines
+    return Array.isArray(list) && list.length > 0 ? list : FALLBACK_ENGINES
+  }, [query.data])
+
+  return {
+    ...query,
+    engines,
+  }
 }
 
 /**
@@ -97,9 +200,11 @@ export const CUSTOM_ENGINE_DOC_URL =
   'https://github.com/varaprasadreddy9676/ai-gateway/blob/main/docs/CUSTOM-ENGINES.md'
 
 export const CUSTOM_ENGINE_FIELDS_HINT =
-  'Config fields: command, input, output, text_path, session_id_path, resume_command, env, api_key_env, network, state_paths.'
+  'Fields: command, input, output, text_path, delta_path, session_id_path, resume_command, env, api_key_env, network, state_paths, interactive, events, login_command, logout_command, health_command, version_command, version_regex.'
 
-export function customEngineTemplate(authMethod: 'none' | 'api_key' | string = 'api_key'): string {
+export function customEngineTemplate(
+  authMethod: 'none' | 'api_key' | 'subscription' | string = 'api_key',
+): string {
   const base: Record<string, unknown> = {
     command: ['my-agent', 'run', '--json'],
     input: 'stdin',
@@ -108,11 +213,17 @@ export function customEngineTemplate(authMethod: 'none' | 'api_key' | string = '
     session_id_path: 'result.session_id',
     resume_command: ['my-agent', 'run', '--json', '--resume', '{session_id}'],
     env: { MY_AGENT_HOME: '{state}' },
-    network: authMethod === 'api_key' ? 'agent' : 'none',
+    network: authMethod === 'api_key' || authMethod === 'subscription' ? 'agent' : 'none',
     state_paths: ['.config/my-agent/auth.json'],
+    interactive: false,
   }
   if (authMethod === 'api_key') {
     base.api_key_env = 'MY_AGENT_API_KEY'
+  }
+  if (authMethod === 'subscription') {
+    base.login_command = ['my-agent', 'login', '--state', '{state}']
+    base.logout_command = ['my-agent', 'logout']
+    base.health_command = ['my-agent', 'status']
   }
   return JSON.stringify(base, null, 2)
 }

@@ -7,9 +7,11 @@ import {
   CheckCircle2,
   Coins,
   ExternalLink,
+  HelpCircle,
   MessageSquare,
   Play,
   RotateCcw,
+  Send,
   Terminal,
   Timer,
   Wrench,
@@ -78,6 +80,17 @@ function EventIcon({ type }: { type: string }) {
       return <Terminal size={13} className="g-play-timeline-icon" aria-hidden="true" />
     case 'reasoning':
       return <Brain size={13} className="g-play-timeline-icon" aria-hidden="true" />
+    case 'question':
+      return (
+        <HelpCircle
+          size={13}
+          className="g-play-timeline-icon"
+          style={{ color: 'var(--warn)' }}
+          aria-hidden="true"
+        />
+      )
+    case 'input':
+      return <Send size={13} className="g-play-timeline-icon" style={{ color: 'var(--accent)' }} aria-hidden="true" />
     case 'usage':
       return <Coins size={13} className="g-play-timeline-icon" aria-hidden="true" />
     case 'requeued':
@@ -171,6 +184,20 @@ function buildDisplayTimeline(
       line = d.is_error === true ? `Tool error · ${name}` : `Tool result · ${name}`
     } else if (ev.type === 'reasoning') {
       line = 'Reasoning step'
+    } else if (ev.type === 'question') {
+      const qText =
+        (d &&
+          ((typeof d.text === 'string' && d.text) ||
+            (typeof d.question === 'string' && d.question) ||
+            (typeof d.prompt === 'string' && d.prompt) ||
+            (typeof d.message === 'string' && d.message))) ||
+        (ev.data && !ev.data.startsWith('{') ? ev.data : '')
+      line = qText ? `Question · ${qText}` : 'Question'
+    } else if (ev.type === 'input') {
+      const inputText =
+        (d && typeof d.text === 'string' && d.text) ||
+        (ev.data && !ev.data.startsWith('{') ? ev.data : '')
+      line = inputText ? `Input sent · ${inputText}` : 'Input sent'
     } else if (ev.type === 'usage' && d) {
       const inTok = d.input_tokens ?? d.prompt_tokens
       const outTok = d.output_tokens ?? d.completion_tokens

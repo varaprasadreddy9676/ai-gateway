@@ -2,11 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import type { Account } from '../../api'
-import { Button, ErrorCard, Field, Select, Sheet, Switch, TextInput } from '../../components'
+import { Button, ErrorCard, Field, SchemaConfigEditor, Select, Sheet, Switch, TextInput } from '../../components'
 import {
   CUSTOM_ENGINE_DOC_URL,
   CUSTOM_ENGINE_FIELDS_HINT,
   customEngineTemplate,
+  useEngineRegistry,
 } from '../../lib/engines'
 import { useApi } from '../system/shared'
 
@@ -19,6 +20,8 @@ export interface EditAccountSheetProps {
 export function EditAccountSheet({ account, open, onOpenChange }: EditAccountSheetProps) {
   const api = useApi()
   const queryClient = useQueryClient()
+  const { engines: registryEngines } = useEngineRegistry()
+  const descriptor = registryEngines.find((e) => e.name === account.engine)
 
   const [name, setName] = useState(account.name)
   const [group, setGroup] = useState(account.group_name ?? '')
@@ -200,9 +203,32 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
           </Field>
         )}
 
-        <Field
-          label={account.engine === 'custom' ? 'Custom CLI configuration (JSON)' : 'Advanced configuration'}
-          htmlFor="edit-account-config"
+        <SchemaConfigEditor
+          schema={descriptor?.config_schema}
+          value={configText}
+          onChange={setConfigText}
+          textareaId="edit-account-config"
+          jsonLabel={
+            account.engine === 'custom' ? 'Custom CLI configuration (JSON)' : 'Advanced configuration'
+          }
+          templateAction={
+            account.engine === 'custom' ? (
+              <button
+                type="button"
+                className="g-inline-link"
+                style={{
+                  border: 0,
+                  background: 'transparent',
+                  padding: 0,
+                  fontSize: 'var(--text-xs)',
+                  cursor: 'pointer',
+                }}
+                onClick={() => setConfigText(customEngineTemplate(authMethod))}
+              >
+                Load template
+              </button>
+            ) : undefined
+          }
           hint={
             account.engine === 'custom' ? (
               <>
@@ -215,30 +241,12 @@ export function EditAccountSheet({ account, open, onOpenChange }: EditAccountShe
                 >
                   Read CUSTOM-ENGINES.md
                 </a>
-                {' · '}
-                <button
-                  type="button"
-                  className="g-inline-link"
-                  style={{ border: 0, background: 'transparent', padding: 0, cursor: 'pointer' }}
-                  onClick={() => setConfigText(customEngineTemplate(authMethod))}
-                >
-                  Load template
-                </button>
               </>
             ) : (
               'JSON forwarded to the engine or Bifrost. Common keys: base_url, prompt_cache, memory_bytes, nano_cpus, fakecli_auth_failure.'
             )
           }
-        >
-          <textarea
-            id="edit-account-config"
-            className="g-textarea is-mono"
-            rows={10}
-            spellCheck={false}
-            value={configText}
-            onChange={(e) => setConfigText(e.target.value)}
-          />
-        </Field>
+        />
 
         <Switch
           id="edit-account-enabled"
@@ -276,8 +284,9 @@ function authOptionsFor(engine: string): { value: string; label: string }[] {
       ]
     case 'custom':
       return [
-        { value: 'none', label: 'No authentication' },
+        { value: 'subscription', label: 'CLI sign-in' },
         { value: 'api_key', label: 'API key' },
+        { value: 'none', label: 'No authentication' },
       ]
     default:
       return [{ value: 'api_key', label: 'API key' }]
