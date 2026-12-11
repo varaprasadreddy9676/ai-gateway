@@ -103,6 +103,8 @@ original task. Set the cap together with priority:
 | `GW_RUNNER_IMAGE` | `gw-runner:dev` (Compose) | Image for agent task containers; must contain the CLI binaries you use. |
 | `GW_CLI_DIR` | empty (off) | Host directory of Linux CLI binaries, mounted read-only at `/opt/gw/cli` in task containers. |
 | `GW_AGENT_NETWORK` | `gw-agents` | Docker network for CLI accounts that need provider access. |
+| `GW_LOGIN_PIDS_LIMIT` | `512` | PID/thread limit for the interactive sign-in container. Node CLIs need far more than 64. |
+| `GW_TASK_PIDS_LIMIT` | `1024` | PID/thread limit for task containers. |
 | `GW_WEBHOOK_ALLOW_PRIVATE` | off | Allow `http` and private/loopback webhook targets. Leave off unless the receiver is on the same private network. |
 
 ## Webhooks

@@ -274,7 +274,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 			mounts = append(mounts, mount.Mount{Type: mount.TypeBind, Source: cliDir, Target: "/opt/gw/cli", ReadOnly: true})
 		}
 	}
-	hostConfig := &containertypes.HostConfig{ReadonlyRootfs: true, NetworkMode: containertypes.NetworkMode(req.Network), CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, Resources: containertypes.Resources{PidsLimit: ptrInt64(256), Memory: req.Memory, NanoCPUs: req.NanoCPUs}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=536870912"}, Mounts: mounts}
+	hostConfig := &containertypes.HostConfig{ReadonlyRootfs: true, NetworkMode: containertypes.NetworkMode(req.Network), CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, Resources: containertypes.Resources{PidsLimit: ptrInt64(taskPidsLimit()), Memory: req.Memory, NanoCPUs: req.NanoCPUs}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=536870912"}, Mounts: mounts}
 	created, err := r.Docker.ContainerCreate(runCtx, containerConfig, hostConfig, nil, nil, "")
 	if err != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
@@ -566,7 +566,23 @@ func taskMemory() int64 {
 	return 2 << 30
 }
 func ptrInt64(v int64) *int64 { return &v }
-func ptrInt(v int) *int       { return &v }
+
+// taskPidsLimit bounds runaway process creation while leaving Node-based agents room to start.
+func taskPidsLimit() int64 {
+	raw := strings.TrimSpace(os.Getenv("GW_TASK_PIDS_LIMIT"))
+	if raw == "" {
+		return 1024
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 128 {
+		return 1024
+	}
+	if n > 100000 {
+		return 100000
+	}
+	return n
+}
+func ptrInt(v int) *int { return &v }
 
 type tailBuffer struct {
 	data      []byte

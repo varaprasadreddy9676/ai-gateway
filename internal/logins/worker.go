@@ -991,13 +991,30 @@ func loginHostConfig(mounts []mount.Mount, network string, prepare bool) *contai
 	if n, err := strconv.ParseInt(os.Getenv("GW_TASK_MEMORY"), 10, 64); err == nil && n > 0 {
 		memory = n
 	}
-	host := &container.HostConfig{ReadonlyRootfs: true, SecurityOpt: []string{"no-new-privileges:true"}, Resources: container.Resources{Memory: memory, PidsLimit: loginInt64(64)}, NetworkMode: container.NetworkMode(network), CapDrop: []string{"ALL"}, LogConfig: container.LogConfig{Type: "none"}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=67108864"}, Mounts: mounts}
+	host := &container.HostConfig{ReadonlyRootfs: true, SecurityOpt: []string{"no-new-privileges:true"}, Resources: container.Resources{Memory: memory, PidsLimit: loginInt64(loginPidsLimit())}, NetworkMode: container.NetworkMode(network), CapDrop: []string{"ALL"}, LogConfig: container.LogConfig{Type: "none"}, Tmpfs: map[string]string{"/tmp": "rw,noexec,nosuid,nodev,size=67108864"}, Mounts: mounts}
 	if prepare {
 		host.CapAdd = []string{"CHOWN", "DAC_READ_SEARCH"}
 	}
 	return host
 }
 func loginInt64(v int64) *int64 { return &v }
+
+// loginPidsLimit leaves room for Node-based CLIs (Codex and Claude create far more threads than
+// a small shell utility). The previous 64 was hit immediately and the login process could not fork.
+func loginPidsLimit() int64 {
+	raw := strings.TrimSpace(os.Getenv("GW_LOGIN_PIDS_LIMIT"))
+	if raw == "" {
+		return 512
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 64 {
+		return 512
+	}
+	if n > 100000 {
+		return 100000
+	}
+	return n
+}
 func (w *Worker) processRefresh(ctx context.Context) error {
 	var requested bool
 	if err := w.Service.Store.DB.QueryRow(ctx, `SELECT requested FROM engine_refresh WHERE id=1`).Scan(&requested); err != nil {
