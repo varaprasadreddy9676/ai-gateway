@@ -95,9 +95,9 @@ func TestExecutionContractMalformedOutputRepairsAtMostOnce(t *testing.T) {
 }
 
 func TestExecutionContractRateLimitFallsBack(t *testing.T) {
-	s := seed(t, 30, "rate-primary", "rate-fallback")
+	s := seed(t, 30, "rate-a-primary", "rate-b-fallback")
 	// Only the primary account is rate limited.
-	if _, err := testDB.Exec(context.Background(), `UPDATE accounts SET config='{"fakecli_auth_failure":false}' WHERE id='rate-fallback'`); err != nil {
+	if _, err := testDB.Exec(context.Background(), `UPDATE accounts SET config='{"fakecli_auth_failure":false}' WHERE id='rate-b-fallback'`); err != nil {
 		t.Fatal(err)
 	}
 	_, _, _ = startWorker(t)
@@ -107,12 +107,14 @@ func TestExecutionContractRateLimitFallsBack(t *testing.T) {
 	}
 	id := taskID(t, out)
 	waitStatus(t, id, "succeeded", 30*time.Second)
-	var attempts int
-	if err := testDB.QueryRow(context.Background(), "SELECT attempt FROM tasks WHERE id=$1", id).Scan(&attempts); err != nil {
+	// Fallback happens inside one worker attempt; the request row records the account chain.
+	var chain []byte
+	if err := testDB.QueryRow(context.Background(), "SELECT attempts FROM requests WHERE task_id=$1", id).Scan(&chain); err != nil {
 		t.Fatal(err)
 	}
-	if attempts < 2 {
-		t.Fatalf("rate-limit fallback made only %d attempt(s)", attempts)
+	first, second := strings.Index(string(chain), "rate-a-primary"), strings.Index(string(chain), "rate-b-fallback")
+	if first < 0 || second < first {
+		t.Fatalf("expected the limited account then the fallback, got %s", chain)
 	}
 }
 
