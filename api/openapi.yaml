@@ -439,6 +439,17 @@ components:
           type: string
           description: Alias for source_revision; conflicting values are rejected.
 
+    SessionMessageRequest:
+      type: object
+      required:
+        - input
+      additionalProperties: false
+      properties:
+        input:
+          $ref: '#/components/schemas/TaskInput'
+        output_schema:
+          type: [object, boolean, "null"]
+
     SubmitTaskRequest:
       type: object
       required:
@@ -3252,56 +3263,6 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '503':
           $ref: '#/components/responses/ErrorResponse'
-
-  /v1/sessions/{id}/messages:
-    post:
-      tags: [Public - Sessions]
-      summary: Append a session turn
-      description: Appends one task turn using the session's profile and application ownership.
-      security:
-        - AppKeyAuth: []
-      parameters:
-        - $ref: '#/components/parameters/SessionID'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TaskInput'
-      responses:
-        '202':
-          description: Turn accepted and queued.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Task'
-        '400': {$ref: '#/components/responses/ErrorResponse'}
-        '401': {$ref: '#/components/responses/ErrorResponse'}
-        '404': {$ref: '#/components/responses/ErrorResponse'}
-        '409': {$ref: '#/components/responses/ErrorResponse'}
-        '503': {$ref: '#/components/responses/ErrorResponse'}
-
-  /v1/profiles/{profile}/capabilities:
-    get:
-      tags: [Public - Tasks]
-      summary: Get profile capabilities
-      security:
-        - AppKeyAuth: []
-      parameters:
-        - name: profile
-          in: path
-          required: true
-          schema: {type: string}
-      responses:
-        '200':
-          description: Current application-scoped profile targets and limits.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProfileCapabilitiesResponse'
-        '401': {$ref: '#/components/responses/ErrorResponse'}
-        '404': {$ref: '#/components/responses/ErrorResponse'}
-        '500': {$ref: '#/components/responses/ErrorResponse'}
     delete:
       tags:
         - Public - Sessions
@@ -3341,6 +3302,55 @@ paths:
         '503':
           $ref: '#/components/responses/ErrorResponse'
 
+  /v1/sessions/{id}/messages:
+    post:
+      tags: [Public - Sessions]
+      summary: Append a session turn
+      description: Appends one task turn using the session's profile and application ownership.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/SessionID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionMessageRequest'
+      responses:
+        '202':
+          description: Turn accepted and queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
+  /v1/profiles/{profile}/capabilities:
+    get:
+      tags: [Public - Tasks]
+      summary: Get profile capabilities
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: profile
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Current application-scoped profile targets and limits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileCapabilitiesResponse'
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '500': {$ref: '#/components/responses/ErrorResponse'}
   /v1/tasks:
     post:
       tags:
@@ -3436,26 +3446,6 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
-
-  /v1/tasks/{id}/cancel:
-    post:
-      tags: [Public - Tasks]
-      summary: Cancel a task idempotently
-      description: Cancels an active task or returns its unchanged terminal state on repeat calls.
-      security:
-        - AppKeyAuth: []
-      parameters:
-        - $ref: '#/components/parameters/TaskID'
-      responses:
-        '200':
-          description: Task state after the cancellation request.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Task'
-        '401': {$ref: '#/components/responses/ErrorResponse'}
-        '404': {$ref: '#/components/responses/ErrorResponse'}
-        '500': {$ref: '#/components/responses/ErrorResponse'}
     delete:
       tags:
         - Public - Tasks
@@ -3482,6 +3472,25 @@ paths:
         '404':
           $ref: '#/components/responses/ErrorResponse'
 
+  /v1/tasks/{id}/cancel:
+    post:
+      tags: [Public - Tasks]
+      summary: Cancel a task idempotently
+      description: Cancels an active task or returns its unchanged terminal state on repeat calls.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskID'
+      responses:
+        '200':
+          description: Task state after the cancellation request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '500': {$ref: '#/components/responses/ErrorResponse'}
   /v1/tasks/{id}/artifacts:
     get:
       tags:
