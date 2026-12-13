@@ -290,7 +290,7 @@ export function AccountsPage() {
                       {account.group_name && <Badge size="sm">{account.group_name}</Badge>}
                       {coolingDown && (
                         <Badge size="sm" variant="warn" title={formatDateTime(account.cooldown_until!)}>
-                          Cooldown · ends {formatRelativeTime(account.cooldown_until!)}
+                          {cooldownReason(account)} · resets {formatDateTime(account.cooldown_until!)}
                         </Badge>
                       )}
                       {account.health_detail && !isAccountConnected(account) && (
