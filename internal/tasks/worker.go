@@ -78,10 +78,7 @@ func taskWorkers() int {
 
 func (w *Worker) fileStore() (*filedata.Store, error) {
 	w.filesOnce.Do(func() {
-		cfg := filedata.Config{Dir: envOr("GW_FILES_DIR", "/data/files")}
-		cfg.UploadQuotaBytes = envInt64("GW_FILE_APP_QUOTA_BYTES", filedata.DefaultAppUploadQuota)
-		cfg.ArtifactMaxCount = envInt("GW_TASK_ARTIFACT_MAX_COUNT", filedata.DefaultArtifactCount)
-		cfg.ArtifactMaxBytes = envInt64("GW_TASK_ARTIFACT_MAX_BYTES", filedata.DefaultArtifactBytes)
+		cfg := filedata.ConfigFromEnv()
 		w.files, w.filesErr = filedata.New(w.db, cfg)
 	})
 	return w.files, w.filesErr
@@ -180,7 +177,7 @@ func (w *Worker) RecoverStuckTasks(ctx context.Context) error {
 			}
 			continue
 		}
-		data, _ := json.Marshal(map[string]string{"type": "worker_lost", "message": "The worker stopped while running this task, and no attempts are left."})
+		data, _ := json.Marshal(map[string]any{"type": "worker_lost", "error_code": "worker_lost", "stage": "engine_execution", "message": "The worker stopped while running this task, and no attempts are left.", "retryable": true, "request_id": t.id, "recovery": "Submit the task again with a new idempotency key."})
 		if _, err = tx.Exec(ctx, `UPDATE tasks SET status = 'failed', error = $3, heartbeat_at = NULL, finished_at = now()
 			WHERE id = $1 AND status = 'running' AND attempt = $2`, t.id, t.attempt, data); err != nil {
 			return err
@@ -240,6 +237,10 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			return err
 		}
 		paths, resolveErr := fs.Resolve(parent, app, fileIDs)
+		if errors.Is(resolveErr, filedata.ErrNotFound) || errors.Is(resolveErr, filedata.ErrContentUnavailable) || errors.Is(resolveErr, filedata.ErrTaskInputTooLarge) {
+			// Retrying cannot bring the input back, so end the task instead of leaving it queued.
+			return w.failQueued(parent, id, "input_unavailable", "input_preparation", "an input file was deleted, expired or is unreadable", "Upload the files again and submit a new task.")
+		}
 		if resolveErr != nil {
 			return resolveErr
 		}
@@ -258,7 +259,9 @@ func (w *Worker) execute(parent context.Context, id string) error {
 	if string(schemaRaw) != "null" {
 		schema = schemaRaw
 	}
-	if err = w.db.QueryRow(parent, "SELECT timeout_s FROM profiles WHERE name=$1", profile).Scan(&timeout); err != nil {
+	if err = w.db.QueryRow(parent, "SELECT timeout_s FROM profiles WHERE name=$1", profile).Scan(&timeout); errors.Is(err, pgx.ErrNoRows) {
+		return w.failQueued(parent, id, "profile_unavailable", "routing", "the task's profile no longer exists", "Submit a new task with an existing profile.")
+	} else if err != nil {
 		return err
 	}
 	reqCaps := deriveWorkerTaskRequirements(input, schema)
@@ -268,7 +271,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 	}
 	if err != nil {
 		if errors.Is(err, errSessionAccountUnavailable) {
-			data, _ := json.Marshal(map[string]string{"type": "session_account_unavailable", "message": "the account pinned to this session is unavailable"})
+			data, _ := json.Marshal(map[string]any{"type": "session_account_unavailable", "error_code": "session_account_unavailable", "stage": "routing", "message": "the account pinned to this session is unavailable", "retryable": true, "request_id": id, "recovery": "Retry later, or start a new session and pass the context again."})
 			tag, _ := w.db.Exec(parent, `UPDATE tasks SET status='failed',error=$2,finished_at=now() WHERE id=$1 AND status='queued'`, id, data)
 			if tag.RowsAffected() > 0 {
 				w.notifyWebhook(parent, id)
@@ -281,7 +284,11 @@ func (w *Worker) execute(parent context.Context, id string) error {
 				return river.JobSnooze(2 * time.Second)
 			}
 			raw, _ := json.Marshal(skips)
-			data, _ := json.Marshal(map[string]string{"type": "no_eligible_account", "message": fmt.Sprintf("no eligible account: %s", raw)})
+			detail := map[string]any{"type": "no_eligible_account", "error_code": "no_eligible_account", "stage": "routing", "message": fmt.Sprintf("no eligible account: %s", raw), "retryable": onlyTemporarySkips(skips), "request_id": id, "recovery": "Retry after the reported time, or ask the gateway operator to check the profile's accounts."}
+			if wait := w.cooldownRemaining(parent, skips); wait > 0 {
+				detail["retry_after_seconds"], detail["retry_after_source"] = wait, "gateway_cooldown"
+			}
+			data, _ := json.Marshal(detail)
 			tag, _ := w.db.Exec(parent, `UPDATE tasks SET status='failed',error=$3,finished_at=now() WHERE id=$1 AND attempt=$2 AND status IN ('queued','running')`, id, previousAttempt, data)
 			if tag.RowsAffected() > 0 {
 				w.notifyWebhook(parent, id)
@@ -318,6 +325,8 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		}
 		_ = skips
 	}
+	inSession := sessionID(parent, w.db, id) != ""
+	var retryAfter int
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	w.active.Store(id, cancel)
@@ -418,8 +427,12 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			}
 		}
 		res, runErr := w.runSessionTask(ctx, req, emit)
-		if runner.Isolated(req.WorkspaceMode) && runErr != nil && !retried && ctx.Err() == nil {
+		if runErr != nil && !retried && ctx.Err() == nil {
 			reason := retryReason(runErr)
+			// Outside isolated modes only a schema repair is retried, and never after in-place writes.
+			if !runner.Isolated(req.WorkspaceMode) && (reason != "schema_correction" || (workspaceWritable && !workspaceCopy)) {
+				reason = ""
+			}
 			if reason != "" && time.Since(started)+2*time.Second < time.Duration(timeout)*time.Second {
 				retried = true
 				emit(engines.Event{Type: "execution_retry", Data: map[string]any{"reason": reason, "mode": req.WorkspaceMode}})
@@ -448,6 +461,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			break
 		}
 		finalErr = runErr
+		final = res
 		state := "failed"
 		kind := engines.KindOf(runErr)
 		if errors.Is(runErr, runner.ErrTimeout) {
@@ -464,13 +478,18 @@ func (w *Worker) execute(parent context.Context, id string) error {
 				reason = "Rate limit reached; cooling down"
 			}
 			_, _ = w.db.Exec(ctx, `UPDATE accounts SET health_detail = $2 WHERE id = $1`, accountID, reason)
+			if kind == engines.FailureRateLimited {
+				retryAfter = w.cooldownRemaining(ctx, []router.Skip{{AccountID: accountID}})
+			}
 		}
 		candidates = append(candidates, attemptInfo{accountID, engine, model, state})
 		_ = w.event(ctx, id, attempt, "attempt_failed", map[string]any{"account_id": accountID, "error": runErr.Error(), "kind": string(kind)})
 		if runner.Isolated(input.WorkspaceMode) && state == "failed" && modelUnavailable(runErr) {
 			state = "model_unavailable"
 		}
-		if (state != "account_failure" && state != "model_unavailable") || len(tried) > 5 {
+		// A session is pinned to one account's credentials and provider state, so it never
+		// falls back to another account mid-turn.
+		if inSession || (state != "account_failure" && state != "model_unavailable") || len(tried) > 5 {
 			break
 		}
 		candidate, _, err = router.SelectCompatible(ctx, w.db, app, profile, tried, reqCaps)
@@ -522,6 +541,8 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		Chain:     chain,
 		Result:    final,
 		Cost:      cost,
+
+		RetryAfter: retryAfter,
 	}
 	finished, err := w.finishTask(writeCtx, id, attempt, reqArgs)
 	if err != nil {
@@ -559,6 +580,8 @@ type taskRequestRecord struct {
 	Chain     []byte
 	Result    runner.Result
 	Cost      usage.CostResult
+	// RetryAfter is the gateway cooldown left on a rate-limited account, in seconds.
+	RetryAfter int
 }
 
 func (w *Worker) finishTask(ctx context.Context, id string, attempt int, rec taskRequestRecord) (bool, error) {
@@ -575,7 +598,7 @@ func (w *Worker) finishTask(ctx context.Context, id string, attempt int, rec tas
 		eventType = "result"
 		eventData, _ = json.Marshal(rec.Result)
 	} else {
-		errorData := taskErrorJSON(rec.FinalErr)
+		errorData := describeTaskError(rec.FinalErr, id, rec.Engine, rec.RetryAfter)
 		errorJSON = errorData
 		eventType = rec.Status
 		eventData = errorData
@@ -748,11 +771,6 @@ func nullJSON(e error) any {
 	return taskErrorJSON(e)
 }
 
-func taskErrorJSON(e error) []byte {
-	kind := engines.KindOf(e)
-	b, _ := json.Marshal(map[string]any{"message": errorString(e), "error_code": kind, "retryable": kind == engines.FailureRateLimited || retryReason(e) == "transient_network"})
-	return b
-}
 func int64From(v any, d int64) int64 {
 	switch x := v.(type) {
 	case float64:
@@ -923,7 +941,7 @@ func deriveWorkerTaskRequirements(input taskInput, schema []byte) []string {
 func retryReason(err error) string {
 	m := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(m, "structured output does not match schema"):
+	case engines.KindOf(err) == engines.FailureInvalidOutput:
 		return "schema_correction"
 	case strings.Contains(m, "connection reset by peer"), strings.Contains(m, "temporary failure in name resolution"), strings.Contains(m, "service unavailable"), strings.Contains(m, "connection timed out"):
 		return "transient_network"

@@ -67,56 +67,90 @@ func Select(ctx context.Context, db *pgxpool.Pool, appID, profile string, exclud
 
 // SelectCompatible returns the first eligible account whose effective capabilities satisfy all requiredCaps.
 func SelectCompatible(ctx context.Context, db *pgxpool.Pool, appID, profile string, exclude map[string]bool, requiredCaps []string) (Candidate, []Skip, error) {
+	var chosen Candidate
+	found := false
+	var skips []Skip
+	err := walk(ctx, db, appID, profile, exclude, requiredCaps, func(o Option) bool {
+		if o.Reason != "" {
+			skips = append(skips, Skip{AccountID: o.AccountID, Name: o.AccountName, Reason: o.Reason})
+			return true
+		}
+		chosen, found = o.Candidate, true
+		return false
+	})
+	if err != nil {
+		return Candidate{}, skips, err
+	}
+	if !found {
+		return Candidate{}, skips, ErrNoEligibleAccount
+	}
+	return chosen, skips, nil
+}
+
+// Option is one allowed account for a profile target, eligible or not.
+type Option struct {
+	Candidate
+	AccountName   string
+	Reason        string // empty when the account can take work now
+	CooldownUntil *time.Time
+	Capabilities  engines.EngineCapabilities
+}
+
+// Options lists every account the application may use through the profile, in routing order.
+func Options(ctx context.Context, db *pgxpool.Pool, appID, profile string) ([]Option, error) {
+	var out []Option
+	err := walk(ctx, db, appID, profile, nil, nil, func(o Option) bool {
+		out = append(out, o)
+		return true
+	})
+	return out, err
+}
+
+// walk visits the profile's allowed accounts in routing order until visit returns false.
+func walk(ctx context.Context, db *pgxpool.Pool, appID, profile string, exclude map[string]bool, requiredCaps []string, visit func(Option) bool) error {
 	rows, err := db.Query(ctx, candidatesSQL, appID, profile)
 	if err != nil {
-		return Candidate{}, nil, err
+		return err
 	}
 	defer rows.Close()
 
 	now := time.Now()
-	var skips []Skip
 	for rows.Next() {
 		var (
 			position                 int
-			c                        Candidate
-			name, health, authMethod string
+			o                        Option
+			health, authMethod       string
 			enabled                  bool
 			credentialConfigured     bool
-			cooldownUntil            *time.Time
 			ctxWin, maxOut           *int
 			tools, vision, structOut *bool
 			speeds, efforts          []byte
 		)
-		if err := rows.Scan(&position, &c.Engine, &c.Model, &c.Effort, &c.Speed, &c.AccountID, &name, &enabled, &health,
-			&cooldownUntil, &c.MaxConcurrency, &c.Busy, &authMethod, &credentialConfigured,
+		c := &o.Candidate
+		if err := rows.Scan(&position, &c.Engine, &c.Model, &c.Effort, &c.Speed, &c.AccountID, &o.AccountName, &enabled, &health,
+			&o.CooldownUntil, &c.MaxConcurrency, &c.Busy, &authMethod, &credentialConfigured,
 			&ctxWin, &maxOut, &tools, &vision, &structOut, &speeds, &efforts); err != nil {
-			return Candidate{}, skips, err
+			return err
 		}
-		if len(requiredCaps) > 0 {
-			caps := engines.EffectiveCapabilities(c.Engine, &engines.ModelCapabilityOverride{
-				MaxContextTokens: ctxWin,
-				MaxOutputTokens:  maxOut,
-				Tools:            tools,
-				Vision:           vision,
-				StructuredOutput: structOut,
-				HasSpeed:         strings.Contains(string(speeds), `"priority"`) || strings.Contains(string(speeds), `"fast"`),
-				HasEffort:        len(efforts) > 2,
-			})
-			if missing := engines.MissingCapabilities(caps, requiredCaps); len(missing) > 0 {
-				skips = append(skips, Skip{AccountID: c.AccountID, Name: name, Reason: "incompatible_capabilities:" + strings.Join(missing, ",")})
-				continue
-			}
+		o.Capabilities = engines.EffectiveCapabilities(c.Engine, &engines.ModelCapabilityOverride{
+			MaxContextTokens: ctxWin,
+			MaxOutputTokens:  maxOut,
+			Tools:            tools,
+			Vision:           vision,
+			StructuredOutput: structOut,
+			HasSpeed:         strings.Contains(string(speeds), `"priority"`) || strings.Contains(string(speeds), `"fast"`),
+			HasEffort:        len(efforts) > 2,
+		})
+		if missing := engines.MissingCapabilities(o.Capabilities, requiredCaps); len(requiredCaps) > 0 && len(missing) > 0 {
+			o.Reason = "incompatible_capabilities:" + strings.Join(missing, ",")
+		} else {
+			o.Reason = skipReason(*c, enabled, health, o.CooldownUntil, now, exclude, authMethod, credentialConfigured)
 		}
-		if reason := skipReason(c, enabled, health, cooldownUntil, now, exclude, authMethod, credentialConfigured); reason != "" {
-			skips = append(skips, Skip{AccountID: c.AccountID, Name: name, Reason: reason})
-			continue
+		if !visit(o) {
+			return nil
 		}
-		return c, skips, nil
 	}
-	if err := rows.Err(); err != nil {
-		return Candidate{}, skips, err
-	}
-	return Candidate{}, skips, ErrNoEligibleAccount
+	return rows.Err()
 }
 
 func skipReason(c Candidate, enabled bool, health string, cooldownUntil *time.Time, now time.Time, exclude map[string]bool, authMethod string, credentialConfigured bool) string {

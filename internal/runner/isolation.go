@@ -98,6 +98,17 @@ func isolatedCommand(req Request, args []string) ([]string, error) {
 	}
 }
 
+// blockProjectConfig stops Claude Code from loading settings, hooks or MCP servers that a checkout
+// or an uploaded file places in the working directory. GW_ALLOW_PROJECT_CONFIG=true restores them
+// for operators who trust every workspace they allow. Codex ignores project config in directories
+// it has not been told to trust, and the gateway never records that trust.
+func blockProjectConfig(engine string, args []string) []string {
+	if engine != "claude_code" || len(args) == 0 || strings.EqualFold(os.Getenv("GW_ALLOW_PROJECT_CONFIG"), "true") {
+		return args
+	}
+	return append([]string{args[0], "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--setting-sources", "user"}, args[1:]...)
+}
+
 // The caller supplies a sanitized checkout, pinned by detached HEAD. Do not invoke repository code.
 func verifySource(dir, revision string) error {
 	root, err := os.OpenRoot(dir)

@@ -71,6 +71,9 @@ type Result struct {
 	engines.Result
 	Artifacts          []Artifact `json:"files,omitempty"`
 	ArtifactsTruncated bool       `json:"files_truncated,omitempty"`
+	// SessionContinuity is "native" when the provider conversation was resumed and
+	// "reconstructed" when it was gone and earlier turns were replayed as context.
+	SessionContinuity string `json:"session_continuity,omitempty"`
 }
 type EventFunc func(engines.Event)
 type Runner struct {
@@ -200,27 +203,31 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 			return result, err
 		}
 	}
-	var validateOutput func(engines.Result) bool
-	if Isolated(req.WorkspaceMode) && len(req.OutputSchema) > 0 {
+	var validateOutput func(*engines.Result) bool
+	if len(req.OutputSchema) > 0 {
 		schema, schemaErr := compileSchema(req.OutputSchema)
 		if schemaErr != nil {
-			return result, engines.NewFailure(req.Engine, "invalid schema: cannot compile isolated output contract")
+			return result, engines.NewFailure(req.Engine, "invalid schema: cannot compile output contract")
 		}
-		if req.Engine == "codex" {
+		if req.Engine == "codex" && Isolated(req.WorkspaceMode) {
 			var doc any
 			_ = json.Unmarshal(req.OutputSchema, &doc)
 			if e := strictObject(doc, "root"); e != nil {
 				return result, engines.NewFailure(req.Engine, e.Error())
 			}
 		}
-		validateOutput = func(out engines.Result) bool {
+		validateOutput = func(out *engines.Result) bool {
 			data := out.Structured
 			if data == nil {
 				if json.Unmarshal([]byte(out.Text), &data) != nil {
 					return false
 				}
 			}
-			return schema.Validate(data) == nil
+			if schema.Validate(data) != nil {
+				return false
+			}
+			out.Structured = data
+			return true
 		}
 	}
 	adapter, err := adapterFor(req.Engine, req.Custom)
@@ -290,6 +297,9 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	}
 	if req.ResumeSessionID != "" {
 		args = adapter.Resume(spec, req.ResumeSessionID)
+	}
+	if !Isolated(req.WorkspaceMode) {
+		args = blockProjectConfig(req.Engine, args)
 	}
 	containerConfig := &containertypes.Config{Image: r.Image, Cmd: args, Env: env, WorkingDir: "/workspace", User: "1000:1000", Labels: map[string]string{"gw.task": req.TaskID, "gw.attempt": fmt.Sprint(req.Attempt), "gw.instance": r.Instance}}
 	if usesStdin(req) || req.Interactive {
@@ -434,6 +444,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 			return result, engines.CustomExitFailure(req.Custom, int(exitCode), stderr.String())
 		}
 		failure := exitFailure(req.Engine, exitCode, stderr.String(), parseErr)
+		failure.ExitCode = exitCode
 		emit(engines.Event{Type: "execution_diagnostic", Data: map[string]any{
 			"diagnostic_id": req.TaskID, "stage": "engine_execution", "exit_code": exitCode, "engine": req.Engine,
 			"mode": req.WorkspaceMode, "kind": failure.Kind, "message": failure.Message, "stderr": stderr.String(), "stderr_truncated": stderr.truncated,
@@ -446,8 +457,10 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	if parseErr != nil {
 		return result, parseErr
 	}
-	if validateOutput != nil && !validateOutput(parsed) {
-		return result, engines.NewFailure(req.Engine, "structured output does not match schema")
+	if validateOutput != nil && !validateOutput(&parsed) {
+		// Keep the provider's usage: the turn was spent even though the answer is rejected.
+		result.Result = engines.Result{InputTokens: parsed.InputTokens, OutputTokens: parsed.OutputTokens, CachedInputTokens: parsed.CachedInputTokens, ReasoningTokens: parsed.ReasoningTokens}
+		return result, &engines.Failure{Engine: req.Engine, Kind: engines.FailureInvalidOutput, Message: "structured output does not match schema"}
 	}
 	result.Result = parsed
 	if req.WorkspaceCopy && copySource != "" {

@@ -7,33 +7,14 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"os"
 	"strconv"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	filedata "github.com/varaprasadreddy9676/ai-gateway/internal/files"
 )
 
 func (s *Server) fileStore() (*filedata.Store, error) {
-	dir := os.Getenv("GW_FILES_DIR")
-	if dir == "" {
-		dir = "/data/files"
-	}
-	cfg := filedata.Config{Dir: dir}
-	if n, err := strconv.ParseInt(os.Getenv("GW_FILE_APP_QUOTA_BYTES"), 10, 64); err == nil && n > 0 {
-		cfg.UploadQuotaBytes = n
-	}
-	if n, err := strconv.ParseInt(os.Getenv("GW_FILE_MAX_BYTES"), 10, 64); err == nil && n > 0 {
-		cfg.MaxFileBytes = n
-	}
-	if n, err := strconv.ParseInt(os.Getenv("GW_TASK_FILES_MAX_BYTES"), 10, 64); err == nil && n > 0 {
-		cfg.MaxTaskInputBytes = n
-	}
-	if d, err := time.ParseDuration(os.Getenv("GW_FILE_RETENTION")); err == nil && d > 0 {
-		cfg.Retention = d
-	}
-	return filedata.New(s.Store.DB, cfg)
+	return filedata.New(s.Store.DB, filedata.ConfigFromEnv())
 }
 
 func (s *Server) fileRoutes() http.Handler {
@@ -131,7 +112,7 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	m, _, err := fs.Get(r.Context(), appID(r), chi.URLParam(r, "id"))
+	m, _, err := fs.Live(r.Context(), appID(r), chi.URLParam(r, "id"))
 	if fileNotFound(err) {
 		fail(w, r, 404, "not_found", "file not found", nil)
 		return

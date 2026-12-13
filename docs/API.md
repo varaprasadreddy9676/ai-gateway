@@ -113,6 +113,22 @@ curl -fsS -X POST "http://localhost:8080/v1/tasks?wait=60" \
 
 ---
 
+## Additions for reliable execution
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/v1/tasks/{id}/cancel` | Idempotent cancel. Returns the task even if it already finished. `DELETE /v1/tasks/{id}` is unchanged. |
+| `GET` | `/v1/profiles/{profile}/capabilities` | Targets, their availability, capabilities and limits for the calling application. |
+| `POST` | `/v1/sessions/{id}/messages` | Append a turn: body `{"input": {...}, "output_schema": {...}}`. |
+| `GET` | `/v1/sessions/{id}` | Now includes `context_version` and up to 100 `turns`. |
+| `GET` | `/v1/tasks/{id}/events?cursor=N` | Resume after event `N`, like `Last-Event-ID`. |
+
+`input.workspace_revision` is an accepted alias of `input.source_revision`. Typed task errors are
+described in the [consumer guide](CONSUMER-GUIDE.md); upgrade notes are in
+[release operations](RELEASE-OPERATIONS.md).
+
+---
+
 ## Sessions
 
 Sessions keep multi-turn CLI agent conversations on the same pinned engine, account, and Docker state volume across turns. Sessions are private to the application that created them.

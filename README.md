@@ -111,10 +111,14 @@ reserved for generic capabilities, security, reliability and new engines/provide
 | [Models](docs/MODELS.md) | Bifrost, API-key accounts, prompt caching, provider headers |
 | [Custom CLI agents](docs/CUSTOM-ENGINES.md) | Command/output mapping, sign-in, health, sessions, files, interactive tasks |
 | [Files](docs/FILES.md) | Uploads, task inputs, artifacts and retention |
+| [Consumer guide](docs/CONSUMER-GUIDE.md) | Integrating an application: tasks, files, workspaces, sessions, errors, recovery |
+| [Release operations](docs/RELEASE-OPERATIONS.md) | Migrations, deployment, rollback, monitoring |
 | [Operations](docs/OPERATIONS.md) | Probes, logging, retention, admission, workspaces, webhooks, budgets |
 | [Security](docs/SECURITY.md) | Sandbox, credentials, workspaces, webhooks, trust boundaries |
 | [Runner](docs/RUNNER.md) | Task container lifecycle and images |
 | [Reliability](docs/RELIABILITY.md) | Failure and recovery testing |
+| [Agent execution implementation guide](docs/AGENT-EXECUTION-GUIDE.md) | Proposed generic task execution, sessions, files, provider routing, recovery and release gates |
+| [Deployment test plan](docs/GATEWAY-DEPLOYMENT-TEST-PLAN.md) | A01–A15 release checks and [results sheet](docs/GATEWAY-TEST-RESULTS.csv) |
 | [Development](docs/DEVELOPMENT.md) | Local build and test workflow |
 | [Frontend](docs/FRONTEND.md) | Console structure and conventions |
 | [Plugin architecture](docs/PLUGIN-ARCHITECTURE.md) | Engine registry and the phased extensibility plan |

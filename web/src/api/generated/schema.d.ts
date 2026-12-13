@@ -312,6 +312,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Append a session turn
+         * @description Appends one task turn using the session's profile and application ownership.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Session ID. */
+                    id: components["parameters"]["SessionID"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SessionMessageRequest"];
+                };
+            };
+            responses: {
+                /** @description Turn accepted and queued. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Task"];
+                    };
+                };
+                400: components["responses"]["ErrorResponse"];
+                401: components["responses"]["ErrorResponse"];
+                404: components["responses"]["ErrorResponse"];
+                409: components["responses"]["ErrorResponse"];
+                503: components["responses"]["ErrorResponse"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/profiles/{profile}/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get profile capabilities */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    profile: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current application-scoped profile targets and limits. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProfileCapabilitiesResponse"];
+                    };
+                };
+                401: components["responses"]["ErrorResponse"];
+                404: components["responses"]["ErrorResponse"];
+                500: components["responses"]["ErrorResponse"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tasks": {
         parameters: {
             query?: never;
@@ -456,6 +548,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tasks/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a task idempotently
+         * @description Cancels an active task or returns its unchanged terminal state on repeat calls.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Task ID. */
+                    id: components["parameters"]["TaskID"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Task state after the cancellation request. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Task"];
+                    };
+                };
+                401: components["responses"]["ErrorResponse"];
+                404: components["responses"]["ErrorResponse"];
+                500: components["responses"]["ErrorResponse"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tasks/{id}/artifacts": {
         parameters: {
             query?: never;
@@ -517,7 +654,10 @@ export interface paths {
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Replay only events with numeric ID greater than this value. */
+                    cursor?: number;
+                };
                 header?: {
                     /** @description Replay only events with numeric ID greater than this value. */
                     "Last-Event-ID"?: string;
@@ -3914,6 +4054,9 @@ export interface components {
         CreateSessionRequest: {
             /** @description Existing routing profile name. */
             profile: string;
+            workspace?: string;
+            workspace_write?: boolean;
+            workspace_copy?: boolean;
         };
         CreateSessionResponse: {
             id: string;
@@ -3929,6 +4072,19 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             last_used_at?: string | null;
+            /** Format: int64 */
+            context_version: number;
+            turns: components["schemas"]["SessionTurn"][];
+        };
+        SessionTurn: {
+            task_id: string;
+            /** Format: int64 */
+            sequence: number;
+            status: string;
+            instructions: string;
+            text?: string;
+            /** Format: date-time */
+            created_at: string;
         };
         InlineFile: {
             /** @description Relative path mounted read-only under `/workspace`. Must not be empty, `.`, `..`, absolute, or escape the workspace. */
@@ -3943,6 +4099,14 @@ export interface components {
             files?: components["schemas"]["InlineFile"][] | null;
             /** @description IDs returned by `POST /v1/files`; each must belong to the calling application and refer to an input file. */
             file_ids?: string[] | null;
+            workspace_mode?: string;
+            source_revision?: string;
+            /** @description Alias for source_revision; conflicting values are rejected. */
+            workspace_revision?: string;
+        };
+        SessionMessageRequest: {
+            input: components["schemas"]["TaskInput"];
+            output_schema?: Record<string, never> | boolean | null;
         };
         SubmitTaskRequest: {
             /**
@@ -3976,6 +4140,14 @@ export interface components {
         TaskErrorBody: {
             type?: string;
             message: string;
+            error_code: string;
+            stage: string;
+            retryable: boolean;
+            recovery: string;
+            request_id?: string;
+            engine?: string;
+            retry_after_seconds?: number;
+            retry_after_source?: string;
         } & {
             [key: string]: unknown;
         };
@@ -3987,6 +4159,13 @@ export interface components {
             input: components["schemas"]["TaskInput"];
             /** Format: date-time */
             created_at: string;
+            attempt: number;
+            session_id?: string;
+            engine?: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
             result?: components["schemas"]["TaskResult"];
             error?: components["schemas"]["TaskErrorBody"];
         };
@@ -4579,6 +4758,23 @@ export interface components {
             maxContextTokens?: number;
             maxOutputTokens?: number;
             speed?: boolean;
+        };
+        ProfileCapabilitiesResponse: {
+            profile: string;
+            available: boolean;
+            timeout_seconds: number;
+            targets: components["schemas"]["ProfileCapabilityTarget"][];
+            limits: {
+                [key: string]: unknown;
+            };
+        };
+        ProfileCapabilityTarget: {
+            engine: string;
+            model: string;
+            status: string;
+            /** Format: date-time */
+            cooldown_until?: string;
+            capabilities: components["schemas"]["EngineCapabilities"];
         };
         ProfilePolicy: {
             /** @enum {string} */

@@ -137,7 +137,22 @@ export function extractErrorMessage(err: unknown): string {
 
 export function extractErrorType(err: unknown): string {
   const rec = asRecord(err)
-  return typeof rec.type === 'string' ? rec.type : ''
+  if (typeof rec.type === 'string' && rec.type) return rec.type
+  return typeof rec.error_code === 'string' && rec.error_code !== 'unknown' ? rec.error_code : ''
+}
+
+/** What an operator can do about a typed task error: where it failed, when to retry, next step. */
+export function extractErrorGuidance(err: unknown): string[] {
+  const rec = asRecord(err)
+  const lines: string[] = []
+  if (typeof rec.stage === 'string' && rec.stage) lines.push(`Failed during ${rec.stage.replaceAll('_', ' ')}.`)
+  if (typeof rec.retry_after_seconds === 'number') {
+    lines.push(`Gateway cooldown: retry in ${rec.retry_after_seconds}s. This is not a provider quota reset.`)
+  } else if (rec.retryable === true) {
+    lines.push('Safe to retry.')
+  }
+  if (typeof rec.recovery === 'string' && rec.recovery) lines.push(rec.recovery)
+  return lines
 }
 
 export function humanizeToken(raw?: string | null, fallback = 'Unknown'): string {

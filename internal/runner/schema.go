@@ -28,6 +28,13 @@ func compileSchema(raw []byte) (*jsonschema.Schema, error) {
 	return c.Compile(name)
 }
 
+// ValidateSchema reports whether raw is a usable output schema, so a bad one is rejected before
+// any model turn is spent.
+func ValidateSchema(raw []byte) error {
+	_, err := compileSchema(raw)
+	return err
+}
+
 // Check the strict subset used by Codex before consuming a model turn.
 func strictObject(node any, path string) error {
 	obj, ok := node.(map[string]any)
