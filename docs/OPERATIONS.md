@@ -103,9 +103,26 @@ original task. Set the cap together with priority:
 | `GW_RUNNER_IMAGE` | `gw-runner:dev` (Compose) | Image for agent task containers; must contain the CLI binaries you use. |
 | `GW_CLI_DIR` | empty (off) | Host directory of Linux CLI binaries, mounted read-only at `/opt/gw/cli` in task containers. |
 | `GW_AGENT_NETWORK` | `gw-agents` | Docker network for CLI accounts that need provider access. |
+| `GW_AGENT_BRIDGE` | `gw-agents-br` for the default network | Stable host bridge interface guarded by the private-network egress firewall. |
 | `GW_LOGIN_PIDS_LIMIT` | `512` | PID/thread limit for the interactive sign-in container. Node CLIs need far more than 64. |
 | `GW_TASK_PIDS_LIMIT` | `1024` | PID/thread limit for task containers. |
 | `GW_WEBHOOK_ALLOW_PRIVATE` | off | Allow `http` and private/loopback webhook targets. Leave off unless the receiver is on the same private network. |
+
+### Agent private-network egress
+
+Subscription-backed agents need public egress, but must not inherit access to services on the
+gateway host's private networks. The gateway creates the `gw-agents` bridge with a stable
+`gw-agents-br` host interface. Before starting a worker, install and enable the host firewall
+unit in [deploy/host](../deploy/host/README.md). It blocks private, loopback, link-local and
+special-use IPv4 destinations in `DOCKER-USER` while leaving public provider access available.
+If `GW_AGENT_NETWORK` or `GW_AGENT_BRIDGE` is customized, configure the firewall service with
+the matching bridge interface. Existing agent networks created before the stable interface
+option must be drained and recreated; the worker now refuses an unguarded existing bridge.
+
+Verify both `systemctl is-active ai-gateway-agent-egress.service` and
+`sudo /usr/local/sbin/ai-gateway-agent-egress-firewall check` after deployment and after
+host/network maintenance. This limits private-network reachability; it does not prevent an
+agent from sending data to a public internet endpoint.
 
 ## Webhooks
 

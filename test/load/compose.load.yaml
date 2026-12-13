@@ -6,3 +6,7 @@ services:
     volumes:
       - "${GW_LOAD_MASTER_KEY_FILE:?GW_LOAD_MASTER_KEY_FILE must be set}:/run/secrets/master_key:ro"
     ports: !override ["127.0.0.1:18280:8080"]
+  gw-worker:
+    environment:
+      GW_AGENT_EGRESS_GUARD_REQUIRED: "false"
+      GW_AGENT_NETWORK: gw-agents-load

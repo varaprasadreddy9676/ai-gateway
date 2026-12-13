@@ -1,0 +1,15 @@
+[Unit]
+Description=Block private-network access from AI Gateway agent containers
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/ai-gateway/agent-egress.env
+ExecStart=/usr/local/sbin/ai-gateway-agent-egress-firewall apply
+ExecReload=/usr/local/sbin/ai-gateway-agent-egress-firewall apply
+
+[Install]
+WantedBy=multi-user.target

@@ -24,6 +24,8 @@ jobs:
           docker build -t gw-fakelogin:test test/fakelogin
       - name: Check the console embed placeholder is tracked
         run: git ls-files --error-unmatch web/dist/NOT_BUILT.txt
+      - name: Check agent egress firewall rules
+        run: bash scripts/test-agent-egress-firewall.sh
       - name: Check formatting
         run: |
           unformatted=$(gofmt -l .)

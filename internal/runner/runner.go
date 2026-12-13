@@ -103,6 +103,11 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	if req.Network == "" {
 		req.Network = env("GW_RUNNER_NETWORK", "none")
 	}
+	if req.Network != "none" {
+		if runErr = verifyAgentEgressGuard(agentBridgeName(req.Network)); runErr != nil {
+			return result, runErr
+		}
+	}
 	if req.Memory <= 0 {
 		req.Memory = taskMemory()
 	}

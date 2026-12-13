@@ -135,7 +135,7 @@ record actual observations and evidence paths. Treat each clause as a separate a
 | A10 | Upload, attach, retrieve and hash fixtures. Test duplicate names, byte and count limits, unsupported type, expired reference and generated artifact download before and after expiry. | Correct bytes by ID, no overwrite, deterministic limit errors, bounded storage and inaccessible expired objects. Verify cleanup after the documented grace period. |
 | A11 | Cancel queued and running tasks. Repeat cancel, race it with completion, disconnect client and poll again after a delayed provider response. | One terminal state wins. No overwrite or lingering runner. Queued cancellation consumes no provider call. Account for any work already started. |
 | A12 | Simulate slow provider, network interruption, 5xx, CLI failure with empty stderr and 429 with and without reset. Exercise application quota separately. | Typed stage and correlation ID, bounded attempts and elapsed time, useful sanitized diagnosis. Unknown reset remains unknown. Caller quota cannot be bypassed through provider fallback. |
-| A13 | Have operator verify runner identity, secret mounts, environment variable names and egress policy. Use a test-only denied sink and synthetic credential canary outside the runner. | Policy excludes business DB access. Denied fixture receives no connection. Canary absent from task, runner, artifacts, events, logs and console. No real support database contacted. Gateway's own PostgreSQL dependency remains functional. |
+| A13 | Verify the runner network, secret mounts and environment variable names. Confirm the guard blocks a test-only sink on the host private address and a second Docker network while public provider access still works. Use a synthetic credential canary outside the runner. | Guard is active and bridge-matched; missing/mismatched readiness blocks work. Denied fixtures receive no connection. Canary absent from task, runner, artifacts, events, logs and console. No real support database contacted. Gateway's own PostgreSQL dependency remains functional. |
 | A14 | Leave an old console tab on a lazy route. Deploy new assets in staging, navigate to an uncached old chunk, then simulate persistent chunk failure. | One automatic refresh for obsolete assets, usable current screen and no reload loop. Persistent failure gives recovery action. Verify browser network trace. |
 | A15 | Run the load, mixed-version and rollback sequence below. | Both applications make progress within agreed targets. No lost accepted tasks, incompatible records, duplicate outputs or unexplained usage. Previous release serves the expanded schema. |
 
@@ -156,6 +156,17 @@ the local checkout. Check the effective read-only mount and inert config sentine
 runner evidence. Repeat with an approved large checkout and a known cross-file question.
 Record startup time, elapsed time, peak disk, cleanup time and the evidence for the answer.
 Repeat after cancellation and worker restart. No abandoned writable state or source changes.
+
+### Private-network egress boundary
+
+Provider-backed runner containers need public egress. Verify the host egress guard is active
+before any internal support workload is sent. From a disposable runner on the provider bridge,
+confirm HTTPS to a public test endpoint works and a test-only listener on the gateway host's
+private address is unreachable. The guard must cover traffic addressed to the host and traffic
+forwarded to another Docker network. Inspect the task container's network mode, environment
+variable names and mount targets without printing values. Verify the worker refuses a task when
+the readiness marker is absent or names a different bridge. Never probe a real database to test
+this boundary; no database credential or support-specific configuration belongs in the gateway.
 
 ### Simulate a support investigation without installing Argus
 
