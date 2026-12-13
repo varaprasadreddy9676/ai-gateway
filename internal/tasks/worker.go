@@ -468,11 +468,11 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		if (state != "account_failure" && state != "model_unavailable") || len(tried) > 5 {
 			break
 		}
-		candidate, skips, err = router.SelectCompatible(ctx, w.db, app, profile, tried, reqCaps)
+		candidate, _, err = router.SelectCompatible(ctx, w.db, app, profile, tried, reqCaps)
 		if err != nil {
 			if errors.Is(err, router.ErrNoEligibleAccount) {
-				raw, _ := json.Marshal(skips)
-				finalErr = fmt.Errorf("no eligible account: %s", raw)
+				// Preserve the provider cause and its classification after exhausting approved routes.
+				finalErr = fmt.Errorf("%w (no eligible fallback)", runErr)
 			} else {
 				finalErr = err
 			}
@@ -570,7 +570,7 @@ func (w *Worker) finishTask(ctx context.Context, id string, attempt int, rec tas
 		eventType = "result"
 		eventData, _ = json.Marshal(rec.Result)
 	} else {
-		errorData, _ := json.Marshal(map[string]string{"message": errorString(rec.FinalErr)})
+		errorData := taskErrorJSON(rec.FinalErr)
 		errorJSON = errorData
 		eventType = rec.Status
 		eventData = errorData
@@ -740,8 +740,12 @@ func nullJSON(e error) any {
 	if e == nil {
 		return nil
 	}
+	return taskErrorJSON(e)
+}
+
+func taskErrorJSON(e error) []byte {
 	kind := engines.KindOf(e)
-	b, _ := json.Marshal(map[string]any{"message": logins.Redact(e.Error()), "error_code": kind, "retryable": kind == engines.FailureRateLimited || retryReason(e) == "transient_network"})
+	b, _ := json.Marshal(map[string]any{"message": errorString(e), "error_code": kind, "retryable": kind == engines.FailureRateLimited || retryReason(e) == "transient_network"})
 	return b
 }
 func int64From(v any, d int64) int64 {
