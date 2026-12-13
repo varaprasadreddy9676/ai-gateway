@@ -115,7 +115,7 @@ reserved for generic capabilities, security, reliability and new engines/provide
 | [Security](docs/SECURITY.md) | Sandbox, credentials, workspaces, webhooks, trust boundaries |
 | [Runner](docs/RUNNER.md) | Task container lifecycle and images |
 | [Reliability](docs/RELIABILITY.md) | Failure and recovery testing |
-| [Agent execution implementation guide](docs/AGENT-EXECUTION-GUIDE.md) | Proposed durable execution, portable sessions, workspaces, tools, recovery and release gates |
+| [Agent execution implementation guide](docs/AGENT-EXECUTION-GUIDE.md) | Proposed generic task execution, sessions, files, provider routing, recovery and release gates |
 | [Development](docs/DEVELOPMENT.md) | Local build and test workflow |
 | [Frontend](docs/FRONTEND.md) | Console structure and conventions |
 | [Plugin architecture](docs/PLUGIN-ARCHITECTURE.md) | Engine registry and the phased extensibility plan |
