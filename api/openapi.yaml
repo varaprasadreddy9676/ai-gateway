@@ -324,6 +324,12 @@ components:
           type: string
           minLength: 1
           description: Existing routing profile name.
+        workspace:
+          type: string
+        workspace_write:
+          type: boolean
+        workspace_copy:
+          type: boolean
 
     CreateSessionResponse:
       type: object
@@ -340,6 +346,8 @@ components:
         - profile
         - engine
         - created_at
+        - context_version
+        - turns
       properties:
         id:
           type: string
@@ -364,6 +372,24 @@ components:
             - string
             - "null"
           format: date-time
+        context_version:
+          type: integer
+          format: int64
+        turns:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionTurn'
+
+    SessionTurn:
+      type: object
+      required: [task_id, sequence, status, instructions, created_at]
+      properties:
+        task_id: {type: string}
+        sequence: {type: integer, format: int64}
+        status: {type: string}
+        instructions: {type: string}
+        text: {type: string}
+        created_at: {type: string, format: date-time}
 
     InlineFile:
       type: object
@@ -405,6 +431,13 @@ components:
           items:
             type: string
           description: IDs returned by `POST /v1/files`; each must belong to the calling application and refer to an input file.
+        workspace_mode:
+          type: string
+        source_revision:
+          type: string
+        workspace_revision:
+          type: string
+          description: Alias for source_revision; conflicting values are rejected.
 
     SubmitTaskRequest:
       type: object
@@ -479,10 +512,30 @@ components:
       type: object
       required:
         - message
+        - error_code
+        - stage
+        - retryable
+        - recovery
       properties:
         type:
           type: string
         message:
+          type: string
+        error_code:
+          type: string
+        stage:
+          type: string
+        retryable:
+          type: boolean
+        recovery:
+          type: string
+        request_id:
+          type: string
+        engine:
+          type: string
+        retry_after_seconds:
+          type: integer
+        retry_after_source:
           type: string
       additionalProperties: true
 
@@ -494,6 +547,7 @@ components:
         - status
         - input
         - created_at
+        - attempt
       properties:
         id:
           type: string
@@ -512,6 +566,18 @@ components:
         input:
           $ref: '#/components/schemas/TaskInput'
         created_at:
+          type: string
+          format: date-time
+        attempt:
+          type: integer
+        session_id:
+          type: string
+        engine:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
           type: string
           format: date-time
         result:
@@ -2053,6 +2119,34 @@ components:
         speed:
           type: boolean
 
+    ProfileCapabilitiesResponse:
+      type: object
+      required: [profile, available, timeout_seconds, targets, limits]
+      properties:
+        profile: {type: string}
+        available: {type: boolean}
+        timeout_seconds: {type: integer}
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProfileCapabilityTarget'
+        limits:
+          type: object
+          additionalProperties: true
+
+    ProfileCapabilityTarget:
+      type: object
+      required: [engine, model, status, capabilities]
+      properties:
+        engine: {type: string}
+        model: {type: string}
+        status: {type: string}
+        cooldown_until:
+          type: string
+          format: date-time
+        capabilities:
+          $ref: '#/components/schemas/EngineCapabilities'
+
     ProfilePolicy:
       type: object
       additionalProperties: false
@@ -3158,6 +3252,56 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '503':
           $ref: '#/components/responses/ErrorResponse'
+
+  /v1/sessions/{id}/messages:
+    post:
+      tags: [Public - Sessions]
+      summary: Append a session turn
+      description: Appends one task turn using the session's profile and application ownership.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/SessionID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskInput'
+      responses:
+        '202':
+          description: Turn accepted and queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+
+  /v1/profiles/{profile}/capabilities:
+    get:
+      tags: [Public - Tasks]
+      summary: Get profile capabilities
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: profile
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Current application-scoped profile targets and limits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileCapabilitiesResponse'
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '500': {$ref: '#/components/responses/ErrorResponse'}
     delete:
       tags:
         - Public - Sessions
@@ -3292,6 +3436,26 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
+
+  /v1/tasks/{id}/cancel:
+    post:
+      tags: [Public - Tasks]
+      summary: Cancel a task idempotently
+      description: Cancels an active task or returns its unchanged terminal state on repeat calls.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskID'
+      responses:
+        '200':
+          description: Task state after the cancellation request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '500': {$ref: '#/components/responses/ErrorResponse'}
     delete:
       tags:
         - Public - Tasks
@@ -3367,6 +3531,13 @@ paths:
           description: Replay only events with numeric ID greater than this value.
           schema:
             type: string
+        - name: cursor
+          in: query
+          required: false
+          description: Replay only events with numeric ID greater than this value.
+          schema:
+            type: integer
+            format: int64
       responses:
         '200':
           description: "Server-Sent Events stream (`queued`, `attempt_started`, `delta`, `message`, `usage`, `attempt_failed`, `requeued`, `result`, `failed`, `timed_out`, `cancelled`)."

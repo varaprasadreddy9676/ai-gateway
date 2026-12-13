@@ -37,6 +37,8 @@ if "FAIL_AUTH" in prompt and os.environ.get("FAKECLI_AUTH_FAILURE", "1") != "0":
     print("authentication expired", file=sys.stderr); sys.exit(42)
 if "FAIL_RATE" in prompt and os.environ.get("FAKECLI_AUTH_FAILURE", "1") != "0":
     print("429 Too Many Requests", file=sys.stderr); sys.exit(1)
+if "LOSE_SESSION" in prompt and "--resume" in args:
+    print("session not found", file=sys.stderr); sys.exit(1)
 if "FAIL_MODEL" in prompt:
     print("the model is not supported for this account", file=sys.stderr); sys.exit(1)
 if "SLEEP_" in prompt:
@@ -81,6 +83,8 @@ if schema_path:
             structured = value_for_schema(json.load(schema_file))
     except (OSError, ValueError):
         pass
+if "BAD_SCHEMA" in prompt:
+    structured = {"unexpected": "malformed"}
 if name == "codex":
     if schema_path:
         answer = json.dumps(structured)
