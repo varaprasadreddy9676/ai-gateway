@@ -31,13 +31,31 @@ if [ "${GW_LOAD_COMPOSE:-0}" = "1" ]; then
   export GW_LOAD_MASTER_KEY_FILE="$master_key_file"
   export GW_RUNNER_IMAGE=${GW_RUNNER_IMAGE:-ai-gateway-fakecli:local}
 
+  wait_for_ready() {
+    attempts=0
+    while [ "$attempts" -lt 60 ]; do
+      ready=$(curl --connect-timeout 2 --max-time 3 -fsS "$base/readyz" 2>/dev/null || true)
+      if printf '%s' "$ready" | grep -q '"database":"ok"' &&
+        printf '%s' "$ready" | grep -q '"worker":"ok"'; then
+        return 0
+      fi
+      attempts=$((attempts + 1))
+      sleep 1
+    done
+    printf 'Gateway did not report database and worker ready after restart.\n' >&2
+    docker compose logs --no-color gw gw-worker >&2 || true
+    return 1
+  }
+
   docker compose up -d --build --wait
   admin_token=$(cat "$root/deploy/compose/secrets/admin-token")
   base="http://127.0.0.1:18280"
 
-  # Bounce worker cleanly and verify gateway readiness recovers.
+  # Bounce worker and API, waiting for fresh database and worker readiness after each restart.
   docker compose restart gw-worker
+  wait_for_ready
   docker compose restart gw
+  wait_for_ready
   curl -sf "$base/healthz" >/dev/null
   curl -sf "$base/readyz" >/dev/null
   curl -sf -H "Authorization: Bearer $admin_token" "$base/admin/v1/observability/summary?window=15m" | grep -q '"workers"'
