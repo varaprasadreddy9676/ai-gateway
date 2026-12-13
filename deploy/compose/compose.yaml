@@ -92,6 +92,10 @@ services:
       GW_RUNNER_TMP_DIR: /tmp/ai-gateway-tasks
       GW_MASTER_KEY_FILE: /run/secrets/master_key
       GW_FILES_DIR: /data/files
+      GW_AGENT_NETWORK: ${GW_AGENT_NETWORK:-gw-agents}
+      GW_AGENT_BRIDGE: ${GW_AGENT_BRIDGE:-}
+      GW_AGENT_EGRESS_GUARD_REQUIRED: ${GW_AGENT_EGRESS_GUARD_REQUIRED:-true}
+      GW_AGENT_EGRESS_READY_FILE: /run/ai-gateway-agent-egress/ready
       # Concurrent tasks per worker process (default 4).
       # GW_TASK_WORKERS: "4"
       # Largest workspace that copy mode will duplicate (default 2 GiB).
@@ -110,6 +114,7 @@ services:
     stop_grace_period: 30s
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock"
+      - "/run/ai-gateway-agent-egress:/run/ai-gateway-agent-egress:ro"
       # Task folders are bind-mounted into sandboxes by the Docker daemon, so the same path must exist
       # on the host and inside the worker.
       - "/tmp/ai-gateway-tasks:/tmp/ai-gateway-tasks"

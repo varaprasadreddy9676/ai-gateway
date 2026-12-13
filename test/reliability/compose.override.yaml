@@ -5,3 +5,7 @@ services:
       GW_MASTER_KEY_FILE: /run/secrets/master_key
     volumes:
       - "${GW_RELIABILITY_MASTER_KEY_FILE}:/run/secrets/master_key:ro"
+  gw-worker:
+    environment:
+      GW_AGENT_EGRESS_GUARD_REQUIRED: "false"
+      GW_AGENT_NETWORK: gw-agents-reliability
