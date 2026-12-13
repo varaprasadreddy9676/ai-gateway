@@ -116,6 +116,7 @@ reserved for generic capabilities, security, reliability and new engines/provide
 | [Runner](docs/RUNNER.md) | Task container lifecycle and images |
 | [Reliability](docs/RELIABILITY.md) | Failure and recovery testing |
 | [Agent execution implementation guide](docs/AGENT-EXECUTION-GUIDE.md) | Proposed generic task execution, sessions, files, provider routing, recovery and release gates |
+| [Deployment test plan](docs/GATEWAY-DEPLOYMENT-TEST-PLAN.md) | A01–A15 release checks and [results sheet](docs/GATEWAY-TEST-RESULTS.csv) |
 | [Development](docs/DEVELOPMENT.md) | Local build and test workflow |
 | [Frontend](docs/FRONTEND.md) | Console structure and conventions |
 | [Plugin architecture](docs/PLUGIN-ARCHITECTURE.md) | Engine registry and the phased extensibility plan |
