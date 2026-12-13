@@ -1,10 +1,13 @@
 # Gateway release test plan before Argus integration
 
-**Status — candidate deployed; release gate incomplete.** The 2026-12-13 staging rollout
-verified the private-network egress guard and one live Codex structured task. This is a
-partial smoke, not completion of this plan. Do not treat the gateway as fully qualified or
-start Argus integration until the remaining required A01–A15 checks, consumer rehearsal,
-operator journeys, and cleanup pass on the same release. Use the
+**Status — staging rollout of the latest release is unverified; release gate incomplete.** The
+last verified staging candidate was `ab71a41` on 2026-12-13. Current staging reachability is
+unavailable, so its present deployment state is unknown. The file-cleanup fix merged as
+`289f587` has passed local and CI checks, but has not been verified on staging. Recent isolated
+local load/chaos and reliability suites pass on `289f587`; they do not replace live release
+checks. Do not treat the gateway as fully qualified or start Argus integration until the
+remaining required A01–A15 checks, consumer rehearsal, operator journeys, and cleanup pass on
+the same deployed release. Use the
 [A01–A15 specification](AGENT-EXECUTION-GUIDE.md),
 [API](API.md), [OpenAPI](../api/openapi.yaml), [operations](OPERATIONS.md) and
 [run sheet](GATEWAY-TEST-RESULTS.csv). Baseline references are from `31308b0`.
@@ -12,11 +15,12 @@ Record differences against the release under test. A passing build alone cannot 
 
 ## 1. Decision and scope
 
-### Current deployed candidate
+### Last verified staging candidate
 
-Release `ab71a41` (`Merge pull request #8`, egress guard) is running on the shared staging
-host. The host guard service is active; `gw-agents` uses interface `gw-agents-br`, with
-inter-container communication disabled and IPv6 disabled. A disposable runner was unable to
+Release `ab71a41` (`Merge pull request #8`, egress guard) was verified on the shared staging
+host on 2026-12-13. The current host state cannot be rechecked because the staging route is
+unreachable from the test environment. At last verification, the host guard service was active; `gw-agents` used interface
+`gw-agents-br`, with inter-container communication disabled and IPv6 disabled. A disposable runner was unable to
 connect to test-only sinks on the gateway host's private address and a second Docker bridge,
 and successfully reached the public HTTPS endpoint `api.github.com`. The gateway `/readyz`
 check reported PostgreSQL and worker healthy. A live Codex task through the Argus
