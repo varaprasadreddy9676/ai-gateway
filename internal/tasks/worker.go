@@ -177,7 +177,7 @@ func (w *Worker) RecoverStuckTasks(ctx context.Context) error {
 			}
 			continue
 		}
-		data, _ := json.Marshal(map[string]string{"type": "worker_lost", "message": "The worker stopped while running this task, and no attempts are left."})
+		data, _ := json.Marshal(map[string]any{"type": "worker_lost", "error_code": "worker_lost", "stage": "engine_execution", "message": "The worker stopped while running this task, and no attempts are left.", "retryable": true, "request_id": t.id, "recovery": "Submit the task again with a new idempotency key."})
 		if _, err = tx.Exec(ctx, `UPDATE tasks SET status = 'failed', error = $3, heartbeat_at = NULL, finished_at = now()
 			WHERE id = $1 AND status = 'running' AND attempt = $2`, t.id, t.attempt, data); err != nil {
 			return err

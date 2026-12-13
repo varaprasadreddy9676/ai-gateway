@@ -158,7 +158,7 @@ curl -fsS -X POST "${GW_BASE_URL}/v1/tasks?wait=30" \
 | `succeeded` | Yes | Completed; `result` contains output |
 | `failed` | Yes | Failed; `error` contains the typed error object |
 | `timed_out` | Yes | Exceeded profile timeout; `error` has `error_code: "timeout"` |
-| `cancelled` / `canceled` | Yes | Cancelled; `error` has `error_code: "cancelled"` |
+| `cancelled` | Yes | Cancelled; there is no `error` object, so read `status` |
 
 ---
 
@@ -425,7 +425,7 @@ If your application crashes, loses its connection, or times out while waiting:
        -H "Last-Event-ID: 42"
      ```
 3. **If the gateway worker restarted mid-task:**
-   The gateway automatically detects stale worker heartbeats (30s) and requeues the task up to 3 total attempts (emitting a `requeued` event with `{"reason":"worker_lost"}`). If all 3 attempts lose their worker, the task fails with `{"type":"worker_lost","message":"The worker stopped while running this task, and no attempts are left."}`.
+   The gateway automatically detects stale worker heartbeats (30s) and requeues the task up to 3 total attempts (emitting a `requeued` event with `{"reason":"worker_lost"}`). If all 3 attempts lose their worker, the task fails with `error_code: "worker_lost"`.
 4. **In a multi-turn session:**
    Call `GET /v1/sessions/{id}` and inspect `context_version` and `turns` (each turn has `task_id`, `sequence`, `status`) to determine whether your last turn was accepted and whether it completed before sending the next turn.
 
@@ -463,7 +463,7 @@ curl -fsS -X POST "${GW_BASE_URL}/v1/tasks/${TASK_ID}/cancel" \
 ```
 
 Behaviour:
-- If the task is `queued` or `running`, it transitions atomically to `status: "cancelled"`, records a `cancelled` event (closing any open SSE stream), and returns `200 OK` with the `Task` object (`error.error_code: "cancelled"` once worker finalizes).
+- If the task is `queued` or `running`, it transitions atomically to `status: "cancelled"`, records a `cancelled` event (closing any open SSE stream), and returns `200 OK` with the `Task` object. A cancelled task has no `error` object.
 - If the task already finished (`succeeded`, `failed`, `timed_out`, or already `cancelled`), `POST /v1/tasks/{id}/cancel` **still returns `200 OK`** with the current `Task` unchanged, making it safe to retry after network failures.
 - Returns `404 not_found` only if the task does not exist or belongs to another application.
 
@@ -492,18 +492,18 @@ curl -fsS "${GW_BASE_URL}/v1/files/${ARTIFACT_FILE_ID}/content" \
 
 ## 13. The Typed `task.error` Object and Every `error_code`
 
-When a task ends in `failed`, `timed_out`, or `cancelled`, `task.error` carries a structured error object (defined in `internal/tasks/task_error.go` and `internal/tasks/worker.go`). **Always branch on `error_code`, never on `message`.**
+When a task ends in `failed` or `timed_out`, `task.error` carries a structured error object (defined in `internal/tasks/task_error.go` and `internal/tasks/worker.go`). **Always branch on `error_code`, never on `message`.**
 
 ### Fields on `task.error`
 
 | Field | Type | Always present? | Meaning |
 | --- | --- | --- | --- |
-| `error_code` | `string` | Yes (except `worker_lost`) | Stable machine-readable failure identifier |
-| `stage` | `string` | Yes (except `worker_lost`) | `"routing"`, `"input_preparation"`, `"workspace_preparation"`, `"request_validation"`, `"engine_execution"`, or `"output_validation"` |
+| `error_code` | `string` | Yes | Stable machine-readable failure identifier |
+| `stage` | `string` | Yes | `"routing"`, `"input_preparation"`, `"workspace_preparation"`, `"request_validation"`, `"engine_execution"`, or `"output_validation"` |
 | `message` | `string` | Yes | Human-readable, credential-redacted diagnostic text |
-| `retryable` | `boolean` | Yes (except `worker_lost`) | Whether retrying may succeed without changing inputs/config |
-| `recovery` | `string` | Yes (except `worker_lost`) | Suggested action for caller or gateway operator |
-| `request_id` | `string` | Yes (except `worker_lost`) | Task ID for log correlation |
+| `retryable` | `boolean` | Yes | Whether retrying may succeed without changing inputs/config |
+| `recovery` | `string` | Yes | Suggested action for caller or gateway operator |
+| `request_id` | `string` | Yes | Task ID for log correlation |
 | `engine` | `string` | When an engine ran | Engine name (e.g., `codex`, `claude_code`) |
 | `exit_code` | `integer` | When CLI exited non-zero | Non-zero process exit status |
 | `retry_after_seconds` | `integer` | When cooling down | Seconds until gateway cooldown expires |
@@ -515,7 +515,6 @@ When a task ends in `failed`, `timed_out`, or `cancelled`, `task.error` carries 
 | `error_code` | `stage` | `retryable` | Cause & Caller Action |
 | --- | --- | --- | --- |
 | `timeout` | `engine_execution` | `true` | Execution exceeded the profile timeout or engine deadline. Retry with smaller input or ask the operator for a higher profile `timeout_s`. |
-| `cancelled` | `engine_execution` | `false` | Task was cancelled (`POST /v1/tasks/{id}/cancel` or `DELETE /v1/tasks/{id}`). Submit a new task if still needed. |
 | `workspace_error` | `workspace_preparation` | `false` | Workspace path invalid/disallowed, `.git/HEAD` missing/not detached, `source_revision` mismatch, isolated copy failed, or untrusted project config. Fix workspace checkout/revision before retrying. |
 | `rate_limited` | `engine_execution` | `true` | Upstream provider/CLI rate limit. Wait `retry_after_seconds` (if present) before retrying. |
 | `auth` | `engine_execution` | `false` | Engine account credentials/login rejected. Gateway operator must re-authenticate or update the account key. |
@@ -527,5 +526,4 @@ When a task ends in `failed`, `timed_out`, or `cancelled`, `task.error` carries 
 | `profile_unavailable` | `routing` | `false` | The requested `profile` no longer exists when dequeued. Submit a new task with a valid profile. |
 | `session_account_unavailable` | `routing` | `true` | The account pinned to the `session_id` is disabled, down, in cooldown, or at capacity. Retry later or start a new session. |
 | `no_eligible_account` | `routing` | `true` if all skips are temporary (`at_capacity`/`cooldown`), else `false` | No allowed account could run the task within timeout. If `retryable` is `true`, wait `retry_after_seconds` and retry; otherwise ask operator to inspect accounts. |
-
-> **Edge case (`worker_lost`):** If the gateway worker crashes and loses heartbeats 3 consecutive times (`attempt >= 3`), the task is marked `failed` with `{"type": "worker_lost", "message": "The worker stopped while running this task, and no attempts are left."}` without an `error_code` field. Read `error.error_code ?? error.type` when normalizing errors.
+| `worker_lost` | `engine_execution` | `true` | The worker stopped during the task three times. Submit again with a new `Idempotency-Key`. |
