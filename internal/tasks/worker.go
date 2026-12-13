@@ -459,6 +459,11 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			// model name or an invalid request would fail identically everywhere.
 			state = "account_failure"
 			_ = router.RecordFailure(ctx, w.db, accountID, 0)
+			reason := "Authentication failed; cooling down"
+			if kind == engines.FailureRateLimited {
+				reason = "Rate limit reached; cooling down"
+			}
+			_, _ = w.db.Exec(ctx, `UPDATE accounts SET health_detail = $2 WHERE id = $1`, accountID, reason)
 		}
 		candidates = append(candidates, attemptInfo{accountID, engine, model, state})
 		_ = w.event(ctx, id, attempt, "attempt_failed", map[string]any{"account_id": accountID, "error": runErr.Error(), "kind": string(kind)})

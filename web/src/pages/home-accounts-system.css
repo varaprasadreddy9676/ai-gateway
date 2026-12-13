@@ -459,6 +459,64 @@
   border-top: 1px solid var(--border-subtle);
 }
 
+.g-routing-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.g-routing-banner > svg {
+  color: var(--warn);
+  flex-shrink: 0;
+}
+
+.g-routing-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.g-routing-banner-copy span {
+  color: var(--text-2);
+  font-size: var(--text-xs);
+}
+
+.g-routing-fallback,
+.g-account-fallback {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+}
+
+.g-routing-fallback {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+}
+
+.g-routing-fallback strong,
+.g-account-fallback strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.g-account-fallback {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
 .g-account-stat {
   display: flex;
   flex-direction: column;

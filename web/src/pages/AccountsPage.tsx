@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { Plus, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, Plus, Route, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../app/AuthContext'
 import type { Account, AccountModels, AdminTask } from '../api'
 import {
@@ -45,6 +45,12 @@ export function AccountsPage() {
     refetchInterval: 10_000,
   })
 
+  const profiles = useQuery({
+    queryKey: ['profiles'],
+    queryFn: ({ signal }) => api.profiles(signal),
+    refetchInterval: 30_000,
+  })
+
   const runningTasks = useQuery({
     queryKey: ['admin-tasks', 'running'],
     queryFn: ({ signal }) => api.tasks('?status=running&limit=100', signal),
@@ -83,6 +89,38 @@ export function AccountsPage() {
   )
   const attentionCount = accountList.length - connectedCount
 
+  const fallbackByAccount = useMemo(() => {
+    const fallback = new Map<string, string[]>()
+    for (const profile of profiles.data ?? []) {
+      const targets = profile.targets ?? []
+      targets.forEach((target, index) => {
+        if (!target.account_id) return
+        const next = targets.slice(index + 1).find((candidate) => (
+          candidate.account_id && candidate.account_id !== target.account_id
+        ))
+        if (!next?.account_id) return
+        const nextName = accountList.find((account) => account.id === next.account_id)?.name
+        if (!nextName) return
+        const names = fallback.get(target.account_id) ?? []
+        if (!names.includes(nextName)) names.push(nextName)
+        fallback.set(target.account_id, names)
+      })
+    }
+    return fallback
+  }, [accountList, profiles.data])
+
+  const pausedAccounts = useMemo(() => accountList.filter((account) => (
+    Boolean(account.cooldown_until) &&
+    new Date(account.cooldown_until as string).getTime() > Date.now()
+  )), [accountList])
+
+  function cooldownReason(account: Account): string {
+    const detail = account.health_detail ?? ''
+    return /rate.?limit|quota|usage.?limit|too many|429/i.test(detail)
+      ? 'Rate limit reached'
+      : 'Account cooling down'
+  }
+
   const filteredAccounts = useMemo(() => {
     const q = search.trim().toLowerCase()
     return accountList.filter((account) => {
@@ -119,6 +157,30 @@ export function AccountsPage() {
       />
 
       <FlowGuide active="accounts" counts={{ accounts: accountList.length }} />
+
+      {pausedAccounts.map((account) => {
+        const fallbackNames = fallbackByAccount.get(account.id) ?? []
+        return (
+          <div className="g-routing-banner" role="status" key={account.id}>
+            <AlertTriangle size={18} aria-hidden="true" />
+            <div className="g-routing-banner-copy">
+              <strong>{account.name}: {cooldownReason(account)}</strong>
+              <span>
+                Requests will use another eligible account.
+                {account.cooldown_until && (
+                  <> Resets {formatDateTime(account.cooldown_until)} ({formatRelativeTime(account.cooldown_until)}).</>
+                )}
+              </span>
+            </div>
+            {fallbackNames.length > 0 && (
+              <div className="g-routing-fallback">
+                <Route size={14} aria-hidden="true" />
+                <span>Fallback: <strong>{fallbackNames.join(', ')}</strong></span>
+              </div>
+            )}
+          </div>
+        )
+      })}
 
       {accounts.error && (
         <ErrorCard
@@ -193,6 +255,7 @@ export function AccountsPage() {
             const coolingDown =
               Boolean(account.cooldown_until) &&
               new Date(account.cooldown_until as string).getTime() > Date.now()
+            const fallbackNames = fallbackByAccount.get(account.id) ?? []
 
             const busySlots = countBusySlots(taskRows, account)
 
@@ -290,6 +353,13 @@ export function AccountsPage() {
                       </div>
                     )}
                   </div>
+
+                  {fallbackNames.length > 0 && (
+                    <div className="g-account-fallback">
+                      <Route size={13} aria-hidden="true" />
+                      <span>Fallback: {fallbackNames.join(', ')}</span>
+                    </div>
+                  )}
                 </Card>
               </Link>
             )
