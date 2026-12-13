@@ -21,10 +21,6 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	_, _ = fmt.Fprint(w, ": connected\n\n")
-	flusher.Flush()
-
 	last, _ := strconv.ParseInt(strings.TrimSpace(r.Header.Get("Last-Event-ID")), 10, 64)
 	if raw := r.URL.Query().Get("after"); raw != "" {
 		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil {
@@ -34,6 +30,11 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 	if last == 0 {
 		_ = s.Store.DB.QueryRow(r.Context(), `SELECT COALESCE(max(id),0) FROM log_events`).Scan(&last)
 	}
+	// Establish the cursor before announcing readiness so the first live event cannot be skipped.
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprint(w, ": connected\n\n")
+	flusher.Flush()
+
 	service := strings.TrimSpace(r.URL.Query().Get("service"))
 	level := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("level")))
 	taskID := strings.TrimSpace(r.URL.Query().Get("task_id"))
