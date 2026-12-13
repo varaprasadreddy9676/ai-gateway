@@ -28,16 +28,16 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Profile string `json:"profile"`
 		Input   struct {
-			Instructions   string   `json:"instructions"`
-			Workspace      string   `json:"workspace"`
-			WorkspaceMode  string   `json:"workspace_mode,omitempty"`
-			SourceRevision string   `json:"source_revision,omitempty"`
+			Instructions   string `json:"instructions"`
+			Workspace      string `json:"workspace"`
+			WorkspaceMode  string `json:"workspace_mode,omitempty"`
+			SourceRevision string `json:"source_revision,omitempty"`
 			// WorkspaceRevision is accepted as an alias and folded into SourceRevision.
-			WorkspaceRevision string `json:"workspace_revision,omitempty"`
-			WorkspaceWrite bool     `json:"workspace_write"`
-			WorkspaceCopy  bool     `json:"workspace_copy"`
-			FileIDs        []string `json:"file_ids"`
-			Files          []struct {
+			WorkspaceRevision string   `json:"workspace_revision,omitempty"`
+			WorkspaceWrite    bool     `json:"workspace_write"`
+			WorkspaceCopy     bool     `json:"workspace_copy"`
+			FileIDs           []string `json:"file_ids"`
+			Files             []struct {
 				Name string `json:"name"`
 				Text string `json:"text"`
 			} `json:"files"`
@@ -458,6 +458,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
 // cancelTask serves DELETE /v1/tasks/{id}, which keeps answering 404 for a task that is not active.
 func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")

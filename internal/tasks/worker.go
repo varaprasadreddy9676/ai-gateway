@@ -285,10 +285,10 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			}
 			raw, _ := json.Marshal(skips)
 			detail := map[string]any{"type": "no_eligible_account", "error_code": "no_eligible_account", "stage": "routing", "message": fmt.Sprintf("no eligible account: %s", raw), "retryable": onlyTemporarySkips(skips), "request_id": id, "recovery": "Retry after the reported time, or ask the gateway operator to check the profile's accounts."}
-				if wait := w.cooldownRemaining(parent, skips); wait > 0 {
-					detail["retry_after_seconds"], detail["retry_after_source"] = wait, "gateway_cooldown"
-				}
-				data, _ := json.Marshal(detail)
+			if wait := w.cooldownRemaining(parent, skips); wait > 0 {
+				detail["retry_after_seconds"], detail["retry_after_source"] = wait, "gateway_cooldown"
+			}
+			data, _ := json.Marshal(detail)
 			tag, _ := w.db.Exec(parent, `UPDATE tasks SET status='failed',error=$3,finished_at=now() WHERE id=$1 AND attempt=$2 AND status IN ('queued','running')`, id, previousAttempt, data)
 			if tag.RowsAffected() > 0 {
 				w.notifyWebhook(parent, id)
