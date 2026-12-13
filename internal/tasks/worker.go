@@ -202,6 +202,8 @@ func MigrateRiver(ctx context.Context, db *pgxpool.Pool) error {
 }
 
 type taskInput struct {
+	WorkspaceMode  string        `json:"workspace_mode"`
+	SourceRevision string        `json:"source_revision"`
 	Instructions   string        `json:"instructions"`
 	Files          []runner.File `json:"files"`
 	FileIDs        []string      `json:"file_ids"`
@@ -327,6 +329,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 	var finalErr error
 	var status = "failed"
 	var accountID, engine, model, authMethod string
+	retried := false
 	go w.maintain(ctx, id, attempt, cancel)
 	for {
 		tried[candidate.AccountID] = true
@@ -397,14 +400,42 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			inputCh = make(chan string, 16)
 			go w.pumpTaskInputs(ctx, id, attempt, inputCh)
 		}
-		res, runErr := w.runSessionTask(ctx, runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Custom: custom, APIKey: apiKey, APIKeyEnv: apiKeyEnv, Interactive: interactive, Input: inputCh, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
+		req := runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Custom: custom, APIKey: apiKey, APIKeyEnv: apiKeyEnv, Interactive: interactive, Input: inputCh, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceMode: input.WorkspaceMode, SourceRevision: input.SourceRevision, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
 			fs, storeErr := w.fileStore()
 			if storeErr != nil {
 				return storeErr
 			}
 			_, saveErr := fs.SaveArtifactsLimited(ctx, app, id, dir, count, bytes)
 			return saveErr
-		}}, func(e engines.Event) { _ = w.event(ctx, id, attempt, e.Type, e.Data) })
+		}}
+		emit := func(e engines.Event) { _ = w.event(ctx, id, attempt, e.Type, e.Data) }
+		if runner.Isolated(req.WorkspaceMode) {
+			req.Timeout = time.Until(started.Add(time.Duration(timeout) * time.Second))
+			if req.Timeout <= 0 {
+				finalErr = runner.ErrTimeout
+				status = "timed_out"
+				break
+			}
+		}
+		res, runErr := w.runSessionTask(ctx, req, emit)
+		if runner.Isolated(req.WorkspaceMode) && runErr != nil && !retried && ctx.Err() == nil {
+			reason := retryReason(runErr)
+			if reason != "" && time.Since(started)+2*time.Second < time.Duration(timeout)*time.Second {
+				retried = true
+				emit(engines.Event{Type: "execution_retry", Data: map[string]any{"reason": reason, "mode": req.WorkspaceMode}})
+				if reason == "schema_correction" {
+					req.Instructions += "\nYour previous answer failed validation. Return only JSON matching every field of the supplied schema."
+				}
+				select {
+				case <-ctx.Done():
+				case <-time.After(time.Second):
+				}
+				req.Timeout = time.Until(started.Add(time.Duration(timeout) * time.Second))
+				if ctx.Err() == nil && req.Timeout > 0 {
+					res, runErr = w.runSessionTask(ctx, req, emit)
+				}
+			}
+		}
 		if ctx.Err() != nil {
 			break
 		}
@@ -431,7 +462,10 @@ func (w *Worker) execute(parent context.Context, id string) error {
 		}
 		candidates = append(candidates, attemptInfo{accountID, engine, model, state})
 		_ = w.event(ctx, id, attempt, "attempt_failed", map[string]any{"account_id": accountID, "error": runErr.Error(), "kind": string(kind)})
-		if state != "account_failure" || len(tried) > 5 {
+		if runner.Isolated(input.WorkspaceMode) && state == "failed" && modelUnavailable(runErr) {
+			state = "model_unavailable"
+		}
+		if (state != "account_failure" && state != "model_unavailable") || len(tried) > 5 {
 			break
 		}
 		candidate, skips, err = router.SelectCompatible(ctx, w.db, app, profile, tried, reqCaps)
@@ -609,7 +643,7 @@ func (w *Worker) maintain(ctx context.Context, id string, attempt int, cancel co
 	}
 }
 
-var redactedEventTypes = map[string]bool{"attempt_failed": true, "failed": true, "error": true, "timed_out": true, "tool_call": true, "tool_result": true, "reasoning": true}
+var redactedEventTypes = map[string]bool{"execution_diagnostic": true, "attempt_failed": true, "failed": true, "error": true, "timed_out": true, "tool_call": true, "tool_result": true, "reasoning": true}
 
 func (w *Worker) event(ctx context.Context, id string, attempt int, typ string, data any) error {
 	raw, err := json.Marshal(data)
@@ -706,7 +740,8 @@ func nullJSON(e error) any {
 	if e == nil {
 		return nil
 	}
-	b, _ := json.Marshal(map[string]string{"message": logins.Redact(e.Error())})
+	kind := engines.KindOf(e)
+	b, _ := json.Marshal(map[string]any{"message": logins.Redact(e.Error()), "error_code": kind, "retryable": kind == engines.FailureRateLimited || retryReason(e) == "transient_network"})
 	return b
 }
 func int64From(v any, d int64) int64 {
@@ -874,4 +909,23 @@ func deriveWorkerTaskRequirements(input taskInput, schema []byte) []string {
 		}
 	}
 	return engines.UniqueCapabilities(reqs)
+}
+
+func retryReason(err error) string {
+	m := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(m, "structured output does not match schema"):
+		return "schema_correction"
+	case strings.Contains(m, "connection reset by peer"), strings.Contains(m, "temporary failure in name resolution"), strings.Contains(m, "service unavailable"), strings.Contains(m, "connection timed out"):
+		return "transient_network"
+	case strings.Contains(m, "project configuration rejected"), strings.Contains(m, "project is not trusted"):
+		return "fresh_isolation"
+	case strings.Contains(m, "prepare isolated copy"):
+		return "workspace_preparation"
+	}
+	return ""
+}
+func modelUnavailable(err error) bool {
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "model not found") || strings.Contains(m, "unsupported model") || strings.Contains(m, "does not have access to model")
 }

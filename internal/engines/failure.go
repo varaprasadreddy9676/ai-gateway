@@ -74,7 +74,7 @@ var (
 	invalidFailurePatterns = []string{
 		"not supported", "unsupported model", "invalid model", "model not found",
 		"does not have access to model", "context length", "context window",
-		"maximum context", "400 bad request", "invalid request", "invalid parameter",
+		"maximum context", "400 bad request", "invalid request", "invalid parameter", "invalid schema", "invalid_request_error",
 	}
 )
 

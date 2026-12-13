@@ -16,6 +16,10 @@ const defaultWorkspaceCopyMaxBytes = 2 << 30
 // the copy is owned by the worker and the agent runs as UID 1000. Symlinks are recreated as
 // symlinks; devices, sockets and fifos are skipped. It never follows a symlink.
 func CopyWorkspace(src, dst string) error {
+	return copyWorkspace(src, dst, false)
+}
+
+func copyWorkspace(src, dst string, isolated bool) error {
 	limit := workspaceCopyMaxBytes()
 	var total int64
 	if err := os.MkdirAll(dst, 0777); err != nil {
@@ -28,6 +32,12 @@ func CopyWorkspace(src, dst string) error {
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
 			return err
+		}
+		if isolated && rel != "." && skipProjectFile(entry.Name()) {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		target := filepath.Join(dst, rel)
 		info, err := os.Lstat(path)
@@ -44,6 +54,12 @@ func CopyWorkspace(src, dst string) error {
 			link, err := os.Readlink(path)
 			if err != nil {
 				return err
+			}
+			if isolated {
+				resolved := filepath.Clean(filepath.Join(filepath.Dir(rel), link))
+				if filepath.IsAbs(link) || !filepath.IsLocal(resolved) {
+					return fmt.Errorf("copy contains an external symlink")
+				}
 			}
 			return os.Symlink(link, target)
 		case info.Mode().IsRegular():
