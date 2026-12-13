@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -256,5 +258,78 @@ func TestCleanupRemovesExpired(t *testing.T) {
 	}
 	if _, err = os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("expired blob remains at %s: %v", path, err)
+	}
+}
+
+func TestCleanupConcurrentWithUploadsKeepsBlobs(t *testing.T) {
+	_, _ = testServer(t)
+	t.Setenv("GW_FILES_DIR", t.TempDir())
+	app, _ := testAppKey(t)
+	fs, err := filedata.New(apiTestStore.DB, filedata.Config{Dir: os.Getenv("GW_FILES_DIR")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type saved struct {
+		meta filedata.Metadata
+		data []byte
+	}
+	const uploads = 80
+	savedFiles := make(chan saved, uploads)
+	errCh := make(chan error, uploads+40)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for cleaner := 0; cleaner < 4; cleaner++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for i := 0; i < 10; i++ {
+				if err := fs.Cleanup(context.Background(), time.Now()); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}()
+	}
+	const uploaders = 4
+	for uploader := 0; uploader < uploaders; uploader++ {
+		wg.Add(1)
+		go func(uploader int) {
+			defer wg.Done()
+			<-start
+			for i := 0; i < uploads/uploaders; i++ {
+				data := []byte(fmt.Sprintf("uploader=%d item=%d", uploader, i))
+				m, err := fs.Save(context.Background(), app, "", "input", "fixture.txt", "text/plain", bytes.NewReader(data))
+				if err != nil {
+					errCh <- err
+					return
+				}
+				savedFiles <- saved{meta: m, data: data}
+			}
+		}(uploader)
+	}
+	close(start)
+	wg.Wait()
+	close(savedFiles)
+	close(errCh)
+	for err := range errCh {
+		t.Errorf("concurrent save or cleanup: %v", err)
+	}
+	count := 0
+	for item := range savedFiles {
+		_, f, err := fs.Open(context.Background(), app, item.meta.ID)
+		if err != nil {
+			t.Errorf("open uploaded file %s: %v", item.meta.ID, err)
+			continue
+		}
+		got, readErr := io.ReadAll(f)
+		closeErr := f.Close()
+		if readErr != nil || closeErr != nil || !bytes.Equal(got, item.data) {
+			t.Errorf("uploaded file %s changed: read=%v close=%v content_match=%t", item.meta.ID, readErr, closeErr, bytes.Equal(got, item.data))
+		}
+		count++
+	}
+	if count != uploads {
+		t.Fatalf("verified %d of %d uploaded files", count, uploads)
 	}
 }

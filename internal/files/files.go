@@ -204,6 +204,12 @@ func (s *Store) Save(ctx context.Context, appID, taskID, kind, name, contentType
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, digest); err != nil {
 		return Metadata{}, err
 	}
+	// Cleanup removes empty shard directories under the same lock. Hold it while
+	// recreating the shard and installing the blob so cleanup cannot remove the
+	// directory between MkdirAll and Rename.
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "files-shard:"+digest[:2]); err != nil {
+		return Metadata{}, err
+	}
 	if err = os.MkdirAll(filepath.Dir(blob), 0700); err != nil {
 		return Metadata{}, err
 	}
@@ -418,26 +424,36 @@ func (s *Store) Cleanup(ctx context.Context, now time.Time) error {
 		return err
 	}
 	root := s.cfg.Dir
-	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+	var shardDirs []string
+	if err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
+			// Another cleanup pass may have removed a shard after WalkDir read
+			// its parent. Treat that as already-cleaned work.
+			if path != root && errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 		if path == root {
 			return nil
 		}
 		if entry.IsDir() {
-			if path != root {
-				_ = os.Remove(path)
-			}
+			shardDirs = append(shardDirs, path)
 			return nil
 		}
 		if strings.HasPrefix(entry.Name(), ".upload-") {
 			info, err := entry.Info()
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
 			if time.Since(info.ModTime()) > time.Hour {
-				return os.Remove(path)
+				if err = os.Remove(path); errors.Is(err, os.ErrNotExist) {
+					return nil
+				}
+				return err
 			}
 			return nil
 		}
@@ -464,7 +480,36 @@ func (s *Store) Cleanup(ctx context.Context, now time.Time) error {
 			}
 		}
 		return tx.Commit(ctx)
-	})
+	}); err != nil {
+		return err
+	}
+	// Remove empty shard directories only after the walk has finished. Save
+	// takes the matching shard lock before creating a directory, so a concurrent
+	// upload cannot lose its parent between directory creation and blob install.
+	for i := len(shardDirs) - 1; i >= 0; i-- {
+		path := shardDirs[i]
+		shard := filepath.Base(path)
+		if filepath.Dir(path) != root || len(shard) != 2 {
+			continue
+		}
+		tx, err := s.db.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "files-shard:"+shard); err != nil {
+			_ = tx.Rollback(ctx)
+			return err
+		}
+		err = os.Remove(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, syscall.EEXIST) {
+			_ = tx.Rollback(ctx)
+			return err
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) blobPath(digest string) string {
