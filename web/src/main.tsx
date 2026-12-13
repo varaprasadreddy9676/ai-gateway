@@ -5,10 +5,13 @@ import { RouterProvider } from '@tanstack/react-router'
 import { MotionConfig } from 'motion/react'
 import { Toaster } from 'sonner'
 import { useTheme } from './lib/useTheme'
+import { installStaleBundleRecovery } from './lib/staleBundle'
 import { router } from './router'
 import './components/designme/designme.css'
 import './styles/tokens.css'
 import './styles/app.css'
+
+installStaleBundleRecovery()
 
 const queryClient = new QueryClient({
   defaultOptions: {
