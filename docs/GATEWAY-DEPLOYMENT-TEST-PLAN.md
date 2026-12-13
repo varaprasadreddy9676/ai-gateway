@@ -14,8 +14,9 @@ Record differences against the release under test. A passing build alone cannot 
 
 ### Current deployed candidate
 
-Release `ab71a41` (`Merge pull request #8`, egress guard) is running on the shared staging
-host. The host guard service is active; `gw-agents` uses interface `gw-agents-br`, with
+The last verified staging release was `ab71a41` (`Merge pull request #8`, egress guard).
+At that point the host guard service was active and `gw-agents` used interface
+`gw-agents-br`, with
 inter-container communication disabled and IPv6 disabled. A disposable runner was unable to
 connect to test-only sinks on the gateway host's private address and a second Docker bridge,
 and successfully reached the public HTTPS endpoint `api.github.com`. The gateway `/readyz`
@@ -38,6 +39,12 @@ These checks cover the immediate private-network exposure and a minimal post-dep
 smoke. They do not cover the missing/mismatched readiness marker, secret-canary inspection,
 restart persistence, full consumer rehearsal, or the remaining acceptance matrix. The release
 decision remains **BLOCKED** until the run sheet is complete.
+
+### File-cleanup finding and deployment status
+
+The gateway console showed three worker file-cleanup warnings where shard directories vanished
+during a walk. A PostgreSQL-backed concurrent upload/cleanup regression test reproduced the
+underlying race in the old code. The fix was merged as `289f587` in [PR #10](https://github.com/varaprasadreddy9676/ai-gateway/pull/10), and its local suite and CI passed. The staging rollout could not be confirmed: the VPN route to `172.16.0.155` disappeared before SSH and the gateway API could be reached again. The running release is therefore **unverified** until connectivity returns, the worker is updated, and the live cleanup check passes.
 
 Release owner identifies the immutable candidate and previous good release. A tester acts as
 an application through public APIs. An operator controls staging faults and observes the
