@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,13 +32,17 @@ func TestWebhookReliabilityLedgerRetriesAndSecretRotation(t *testing.T) {
 
 	var mode atomic.Int32 // 0=200, 1=500, 2=400, 3=timeout
 	var receivedCount atomic.Int32
+	// The handler can still be running after a delivery times out, so guard what it records.
+	var mu sync.Mutex
 	var lastHeaders http.Header
 	var lastBody []byte
 
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		receivedCount.Add(1)
-		lastHeaders = r.Header.Clone()
-		lastBody, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		lastHeaders, lastBody = r.Header.Clone(), body
+		mu.Unlock()
 		switch mode.Load() {
 		case 0:
 			w.WriteHeader(http.StatusOK)
@@ -150,6 +155,7 @@ func TestWebhookReliabilityLedgerRetriesAndSecretRotation(t *testing.T) {
 	if err := webhooks.ExecuteDeliveryByID(ctx, apiTestStore.DB, key, receiver.Client(), d3, nil); err != nil {
 		t.Fatalf("re-delivery after retry failed: %v", err)
 	}
+	mu.Lock()
 	tsHeader := lastHeaders.Get("X-Gateway-Timestamp")
 	var tsUnix int64
 	_, _ = json.Marshal(tsHeader)
@@ -167,6 +173,7 @@ func TestWebhookReliabilityLedgerRetriesAndSecretRotation(t *testing.T) {
 	if !webhooks.VerifySignature(lastHeaders.Get("X-Gateway-Signature-Secondary"), []byte(initialSecret), parsedTS, lastBody) {
 		t.Fatal("secondary overlap signature invalid during rotation window")
 	}
+	mu.Unlock()
 
 	// 7. Health and list endpoints
 	st, health := requestJSON(t, http.MethodGet, ts.URL+"/admin/v1/applications/"+appID+"/webhooks/health", admin, nil)
