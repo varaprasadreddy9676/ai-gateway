@@ -7,7 +7,14 @@ import (
 )
 
 func TestHALoginLeasePreventsPrematureRecovery(t *testing.T) {
-	s := service(t)
+	// No competing recovery loop. SKIP LOCKED may otherwise defer this session.
+	if !dockerAvailable || testStore == nil {
+		t.Skip("Docker daemon or PostgreSQL unavailable")
+	}
+	s, err := New(testStore)
+	if err != nil {
+		t.Fatal(err)
+	}
 	id := seedAccount(t, "codex", "subscription")
 
 	// Simulate worker-a holding an active lease on a pending login session.
@@ -22,7 +29,7 @@ func TestHALoginLeasePreventsPrematureRecovery(t *testing.T) {
 	})
 
 	// Worker-b starts up and runs RecoverExpired: live worker-a session MUST stay untouched.
-	workerB := NewWorker(s, workers[s].Docker)
+	workerB := NewWorker(s, dockerClient)
 	workerB.WorkerID = "worker-b"
 	if err := workerB.RecoverExpired(context.Background()); err != nil {
 		t.Fatal(err)
