@@ -292,12 +292,22 @@ func TestLoginTimeoutExpires(t *testing.T) {
 }
 
 func TestLoginRecoveryExpiresOrphan(t *testing.T) {
-	s := service(t)
+	if !dockerAvailable || testStore == nil {
+		t.Skip("Docker daemon or PostgreSQL unavailable")
+	}
+	// Keep the recovery under test as the only recovery loop. service(t) starts a
+	// background worker, which can hold this row while RecoverExpired uses
+	// SKIP LOCKED and make the immediate status assertion timing-dependent.
+	s, err := New(testStore)
+	if err != nil {
+		t.Fatal(err)
+	}
 	id := seedAccount(t, "codex", "subscription")
 	if _, err := testStore.DB.Exec(context.Background(), `INSERT INTO login_sessions(id,account_id,status) VALUES('orphan-session',$1,'pending')`, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := workers[s].recover(context.Background()); err != nil {
+	w := NewWorker(s, dockerClient)
+	if err := w.recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	v, err := s.Get(context.Background(), "orphan-session")
