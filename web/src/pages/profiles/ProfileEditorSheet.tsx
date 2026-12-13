@@ -441,7 +441,8 @@ export function ProfileEditorSheet({
               <div>
                 <h3 className="g-field-label">Targets</h3>
                 <p className="g-field-hint">
-                  Drag cards or use the arrow buttons to set fallback order.
+                  Drag cards or use the arrow buttons to set fallback order. To use a specific
+                  fallback account, add a target and choose that account below.
                 </p>
               </div>
               <Button

@@ -301,7 +301,11 @@ export function TargetEditorCard({
           />
         </Field>
 
-        <Field label="Pin to account" htmlFor={`target-account-${target._key}`}>
+        <Field
+          label="Account"
+          htmlFor={`target-account-${target._key}`}
+          hint="Choose a specific account, or leave unpinned to use any eligible account."
+        >
           <Select
             id={`target-account-${target._key}`}
             label={`Target ${index + 1} account`}
