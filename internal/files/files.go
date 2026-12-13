@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -58,6 +59,51 @@ type Config struct {
 	UploadQuotaBytes  int64
 	ArtifactMaxCount  int
 	ArtifactMaxBytes  int64
+}
+
+// ErrContentUnavailable means a file's stored bytes are missing or no longer match its digest.
+var ErrContentUnavailable = errors.New("file content is unavailable")
+
+func verifyBlob(path, digest string) error {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrContentUnavailable
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err = io.Copy(h, f); err != nil {
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != digest {
+		return ErrContentUnavailable
+	}
+	return nil
+}
+
+// ConfigFromEnv reads the file settings. The API server and the worker must agree on them.
+func ConfigFromEnv() Config {
+	number := func(key string) int64 {
+		n, err := strconv.ParseInt(os.Getenv(key), 10, 64)
+		if err != nil || n <= 0 {
+			return 0
+		}
+		return n
+	}
+	cfg := Config{
+		Dir:               os.Getenv("GW_FILES_DIR"),
+		UploadQuotaBytes:  number("GW_FILE_APP_QUOTA_BYTES"),
+		MaxFileBytes:      number("GW_FILE_MAX_BYTES"),
+		MaxTaskInputBytes: number("GW_TASK_FILES_MAX_BYTES"),
+		ArtifactMaxCount:  int(number("GW_TASK_ARTIFACT_MAX_COUNT")),
+		ArtifactMaxBytes:  number("GW_TASK_ARTIFACT_MAX_BYTES"),
+	}
+	if d, err := time.ParseDuration(os.Getenv("GW_FILE_RETENTION")); err == nil && d > 0 {
+		cfg.Retention = d
+	}
+	return cfg
 }
 
 type Store struct {
@@ -199,7 +245,7 @@ func (s *Store) Save(ctx context.Context, appID, taskID, kind, name, contentType
 
 func (s *Store) Get(ctx context.Context, appID, id string) (Metadata, string, error) {
 	var m Metadata
-	err := s.db.QueryRow(ctx, `SELECT id,application_id,task_id,kind,name,size,sha256,content_type,created_at,expires_at FROM files WHERE id=$1 AND application_id=$2`, id, appID).Scan(
+	err := s.db.QueryRow(ctx, `SELECT id,application_id,task_id,kind,name,size,sha256,content_type,created_at,expires_at FROM files WHERE id=$1 AND application_id=$2 AND expires_at > now()`, id, appID).Scan(
 		&m.ID, &m.ApplicationID, &m.TaskID, &m.Kind, &m.Name, &m.Size, &m.SHA256, &m.ContentType, &m.CreatedAt, &m.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Metadata{}, "", ErrNotFound
@@ -231,7 +277,7 @@ func (s *Store) Resolve(ctx context.Context, appID string, ids []string) ([]stri
 	for _, id := range ids {
 		m, path, err := s.Get(ctx, appID, id)
 		if err != nil {
-			return nil, ErrNotFound
+			return nil, err
 		}
 		if m.Kind != "input" {
 			return nil, ErrNotFound
@@ -243,8 +289,8 @@ func (s *Store) Resolve(ctx context.Context, appID string, ids []string) ([]stri
 				return nil, ErrTaskInputTooLarge
 			}
 		}
-		if err := s.EnsureBlobPresent(path); err != nil {
-			return nil, fmt.Errorf("file content is unavailable")
+		if err := verifyBlob(path, m.SHA256); err != nil {
+			return nil, err
 		}
 		paths = append(paths, path)
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -251,8 +252,69 @@ func (w *Worker) runSessionTask(ctx context.Context, req runner.Request, emit fu
 		}
 	}
 	result, runErr := w.sessionRun(ctx, req, s.ID, s.AgentID, emit)
+	if s.ID != "" && s.AgentID != "" {
+		if runErr != nil && nativeSessionLost(runErr) && ctx.Err() == nil {
+			// The provider forgot the conversation: replay the visible turns as context instead.
+			history, turns, truncated, err := w.sessionHistory(ctx, s.ID, req.TaskID)
+			if err != nil {
+				return runner.Result{}, err
+			}
+			emit(engines.Event{Type: "session_continuity", Data: map[string]any{"native_session_reused": false, "reconstructed_turns": turns, "truncated": truncated}})
+			req.Instructions = history + req.Instructions
+			result, runErr = w.sessionRun(ctx, req, s.ID, "", emit)
+			result.SessionContinuity = "reconstructed"
+		} else if runErr == nil {
+			result.SessionContinuity = "native"
+		}
+	}
 	if s.ID != "" {
 		_, _ = w.db.Exec(context.Background(), `UPDATE sessions SET agent_session_id=COALESCE(NULLIF($2,''),agent_session_id),last_used_at=now() WHERE id=$1`, s.ID, result.SessionID)
 	}
 	return result, runErr
+}
+
+// maxSessionHistoryBytes bounds the context replayed when a provider session is lost.
+const maxSessionHistoryBytes = 32 << 10
+
+func nativeSessionLost(err error) bool {
+	m := strings.ToLower(err.Error())
+	for _, pattern := range []string{"no conversation found", "conversation not found", "session not found", "session expired", "thread not found", "no rollout found"} {
+		if strings.Contains(m, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+// sessionHistory returns the newest successful turns that fit the limit, oldest first.
+func (w *Worker) sessionHistory(ctx context.Context, sessionID, taskID string) (string, int, bool, error) {
+	rows, err := w.db.Query(ctx, `SELECT COALESCE(input->>'instructions',''),COALESCE(result->>'text','') FROM tasks
+		WHERE session_id=$1 AND id<>$2 AND status='succeeded' ORDER BY session_seq DESC NULLS LAST, created_at DESC`, sessionID, taskID)
+	if err != nil {
+		return "", 0, false, err
+	}
+	defer rows.Close()
+	var turns []string
+	size, truncated := 0, false
+	for rows.Next() {
+		var asked, answered string
+		if err = rows.Scan(&asked, &answered); err != nil {
+			return "", 0, false, err
+		}
+		turn := "[user]\n" + asked + "\n[assistant]\n" + answered + "\n"
+		if size+len(turn) > maxSessionHistoryBytes {
+			truncated = true
+			break
+		}
+		size += len(turn)
+		turns = append(turns, turn)
+	}
+	if err = rows.Err(); err != nil {
+		return "", 0, false, err
+	}
+	if len(turns) == 0 {
+		return "", 0, truncated, nil
+	}
+	slices.Reverse(turns)
+	return "Earlier turns of this conversation, replayed because the provider session is unavailable:\n" + strings.Join(turns, "") + "\nCurrent request:\n", len(turns), truncated, nil
 }

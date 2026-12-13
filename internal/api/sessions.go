@@ -1,8 +1,13 @@
 package api
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -77,7 +82,85 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	writeJSON(w, 200, v)
+	turns, version, err := s.sessionTurns(r.Context(), appID(r), v.ID)
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	writeJSON(w, 200, struct {
+		sessions.Session
+		ContextVersion int64         `json:"context_version"`
+		Turns          []sessionTurn `json:"turns"`
+	}{v, version, turns})
+}
+
+type sessionTurn struct {
+	TaskID       string    `json:"task_id"`
+	Sequence     int64     `json:"sequence"`
+	Status       string    `json:"status"`
+	Instructions string    `json:"instructions"`
+	Text         string    `json:"text,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// sessionTurns returns the latest 100 turns in order, and the number of turns ever accepted.
+func (s *Server) sessionTurns(ctx context.Context, app, id string) ([]sessionTurn, int64, error) {
+	var version int64
+	if err := s.Store.DB.QueryRow(ctx, `SELECT turn_seq FROM sessions WHERE id=$1 AND application_id=$2`, id, app).Scan(&version); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.Store.DB.Query(ctx, `SELECT * FROM (SELECT id,COALESCE(session_seq,0) AS seq,status,COALESCE(input->>'instructions',''),COALESCE(result->>'text',''),created_at
+		FROM tasks WHERE session_id=$1 AND application_id=$2 ORDER BY session_seq DESC NULLS LAST,created_at DESC LIMIT 100) latest ORDER BY seq,created_at`, id, app)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	turns := []sessionTurn{}
+	for rows.Next() {
+		var t sessionTurn
+		if err = rows.Scan(&t.TaskID, &t.Sequence, &t.Status, &t.Instructions, &t.Text, &t.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		turns = append(turns, t)
+	}
+	return turns, version, rows.Err()
+}
+
+// sessionMessage appends a turn through the same path as POST /v1/tasks.
+func (s *Server) sessionMessage(w http.ResponseWriter, r *http.Request) {
+	if s.Sessions == nil {
+		fail(w, r, 503, "session_unavailable", "session storage is unavailable", nil)
+		return
+	}
+	var in map[string]json.RawMessage
+	if !decode(w, r, &in) {
+		return
+	}
+	v, err := s.Sessions.Get(r.Context(), appID(r), chi.URLParam(r, "id"))
+	if errors.Is(err, sessions.ErrNotFound) {
+		fail(w, r, 404, "not_found", "session not found", nil)
+		return
+	}
+	if err != nil {
+		internalError(w, r)
+		return
+	}
+	if in == nil {
+		in = map[string]json.RawMessage{}
+	}
+	if _, set := in["session_id"]; set {
+		fail(w, r, 400, "invalid_task", "session_id comes from the URL", nil)
+		return
+	}
+	if _, set := in["profile"]; set {
+		fail(w, r, 400, "invalid_task", "a session turn uses the session's profile", nil)
+		return
+	}
+	in["session_id"], in["profile"] = mustJSON(v.ID), mustJSON(v.Profile)
+	body := mustJSON(in)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	s.submitTask(w, r)
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {

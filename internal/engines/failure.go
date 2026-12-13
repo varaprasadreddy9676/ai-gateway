@@ -16,6 +16,8 @@ const (
 	FailureTimeout        FailureKind = "timeout"
 	FailureInvalidRequest FailureKind = "invalid_request"
 	FailureEngine         FailureKind = "engine"
+	// FailureInvalidOutput means the model answered, but not in the requested schema.
+	FailureInvalidOutput FailureKind = "invalid_output"
 )
 
 // Failure is a classified engine run failure. Account faults may succeed on another account;
@@ -24,6 +26,8 @@ type Failure struct {
 	Engine  string
 	Kind    FailureKind
 	Message string
+	// ExitCode is the CLI's exit status, zero when the process did not fail.
+	ExitCode int64
 }
 
 func (f *Failure) Error() string {

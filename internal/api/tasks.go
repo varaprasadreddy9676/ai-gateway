@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -31,6 +32,8 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 			Workspace      string   `json:"workspace"`
 			WorkspaceMode  string   `json:"workspace_mode,omitempty"`
 			SourceRevision string   `json:"source_revision,omitempty"`
+			// WorkspaceRevision is accepted as an alias and folded into SourceRevision.
+			WorkspaceRevision string `json:"workspace_revision,omitempty"`
 			WorkspaceWrite bool     `json:"workspace_write"`
 			WorkspaceCopy  bool     `json:"workspace_copy"`
 			FileIDs        []string `json:"file_ids"`
@@ -49,6 +52,21 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_task", "profile and input.instructions are required", nil)
 		return
 	}
+	if alias := in.Input.WorkspaceRevision; alias != "" {
+		if in.Input.SourceRevision != "" && in.Input.SourceRevision != alias {
+			fail(w, r, 400, "invalid_task", "workspace_revision and source_revision disagree; send source_revision only", nil)
+			return
+		}
+		in.Input.SourceRevision, in.Input.WorkspaceRevision = alias, ""
+		// A revision is only verified in isolated modes, so choose the read-only one by default.
+		if in.Input.WorkspaceMode == "" && in.SessionID == "" && !in.Input.WorkspaceWrite && !in.Input.WorkspaceCopy {
+			in.Input.WorkspaceMode = runner.IsolatedRead
+		}
+	}
+	if in.Input.SourceRevision != "" && in.Input.WorkspaceMode == "direct_write" {
+		fail(w, r, 400, "invalid_task", "source_revision cannot be verified in direct_write mode", nil)
+		return
+	}
 	if err := runner.ValidateMode(in.Input.WorkspaceMode, in.Input.Workspace, in.Input.SourceRevision, in.SessionID, in.Input.WorkspaceWrite, in.Input.WorkspaceCopy); err != nil {
 		fail(w, r, 400, "invalid_task", err.Error(), nil)
 		return
@@ -63,6 +81,51 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	}, "invalid_task"); status != 0 {
 		fail(w, r, status, typ, message, nil)
 		return
+	}
+	wait := 0
+	if v := r.URL.Query().Get("wait"); v != "" {
+		n, e := strconv.Atoi(v)
+		if e != nil || n < 0 || n > 120 {
+			fail(w, r, 400, "invalid_wait", "wait must be between 0 and 120 seconds", nil)
+			return
+		}
+		wait = n
+	}
+	body, _ := json.Marshal(in)
+	hash := sha256.Sum256(body)
+	id := randomID()
+	idem := r.Header.Get("Idempotency-Key")
+	app := appID(r)
+	// A repeated submission returns the accepted task before anything that can change over time
+	// (file expiry, account availability) is checked, so callers can always reconnect.
+	if idem != "" {
+		var oldID string
+		var oldHash []byte
+		e := s.Store.DB.QueryRow(r.Context(), "SELECT id,body_hash FROM tasks WHERE application_id=$1 AND idempotency_key=$2", app, idem).Scan(&oldID, &oldHash)
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			internalError(w, r)
+			return
+		}
+		if e == nil {
+			if subtle.ConstantTimeCompare(oldHash, hash[:]) != 1 {
+				fail(w, r, 409, "idempotency_conflict", "key was used with a different request", nil)
+				return
+			}
+			if e = s.admitKey(r.Context(), r); e != nil {
+				if !keyRateFailure(w, r, e) {
+					internalError(w, r)
+				}
+				return
+			}
+			s.respondTask(w, r, oldID, wait, 200)
+			return
+		}
+	}
+	if len(in.OutputSchema) > 0 && string(in.OutputSchema) != "null" {
+		if e := runner.ValidateSchema(in.OutputSchema); e != nil {
+			fail(w, r, 400, "invalid_schema", "output_schema is not a valid JSON Schema", nil)
+			return
+		}
 	}
 	total := 0
 	hasImage := false
@@ -129,15 +192,6 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	wait := 0
-	if v := r.URL.Query().Get("wait"); v != "" {
-		n, e := strconv.Atoi(v)
-		if e != nil || n < 0 || n > 120 {
-			fail(w, r, 400, "invalid_wait", "wait must be between 0 and 120 seconds", nil)
-			return
-		}
-		wait = n
-	}
 	var profileID string
 	if e := s.Store.DB.QueryRow(r.Context(), "SELECT id FROM profiles WHERE name=$1", in.Profile).Scan(&profileID); e != nil {
 		fail(w, r, 400, "invalid_profile", "unknown profile", nil)
@@ -161,11 +215,6 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	body, _ := json.Marshal(in)
-	hash := sha256.Sum256(body)
-	id := randomID()
-	idem := r.Header.Get("Idempotency-Key")
-	app := appID(r)
 	if e := s.admitKey(r.Context(), r); e != nil {
 		if keyRateFailure(w, r, e) {
 			return
@@ -353,6 +402,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	last, _ := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+	if cursor, e := strconv.ParseInt(r.URL.Query().Get("cursor"), 10, 64); e == nil && cursor > last {
+		last = cursor
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	flusher, ok := w.(http.Flusher)
@@ -406,30 +458,80 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+// cancelTask serves DELETE /v1/tasks/{id}, which keeps answering 404 for a task that is not active.
 func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request) {
-	tag, e := s.Store.DB.Exec(r.Context(), `UPDATE tasks SET status='cancelled',finished_at=now() WHERE id=$1 AND application_id=$2 AND status IN ('queued','running')`, chi.URLParam(r, "id"), appID(r))
-	if e != nil || tag.RowsAffected() == 0 {
+	id := chi.URLParam(r, "id")
+	cancelled, e := s.markCancelled(r.Context(), appID(r), id)
+	if e != nil {
+		internalError(w, r)
+		return
+	}
+	if !cancelled {
 		fail(w, r, 404, "not_found", "active task not found", nil)
 		return
 	}
-	_, _ = s.Store.DB.Exec(r.Context(), "INSERT INTO task_events(task_id,type,data) VALUES($1,'cancelled','{}')", chi.URLParam(r, "id"))
-	s.enqueueWebhook(r.Context(), chi.URLParam(r, "id"))
-	s.getTaskID(w, r, chi.URLParam(r, "id"), 200)
+	s.getTaskID(w, r, id, 200)
+}
+
+// cancelTaskIdempotent serves POST /v1/tasks/{id}/cancel: repeating it, or cancelling a task that
+// already finished, returns the task unchanged.
+func (s *Server) cancelTaskIdempotent(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if _, e := s.markCancelled(r.Context(), appID(r), id); e != nil {
+		internalError(w, r)
+		return
+	}
+	s.getTaskID(w, r, id, 200)
+}
+
+// markCancelled changes the status and records the event together, so event streams always end.
+func (s *Server) markCancelled(ctx context.Context, app, id string) (bool, error) {
+	tx, e := s.Store.DB.Begin(ctx)
+	if e != nil {
+		return false, e
+	}
+	defer tx.Rollback(ctx)
+	tag, e := tx.Exec(ctx, `UPDATE tasks SET status='cancelled',finished_at=now() WHERE id=$1 AND application_id=$2 AND status IN ('queued','running')`, id, app)
+	if e != nil || tag.RowsAffected() == 0 {
+		return false, e
+	}
+	if _, e = tx.Exec(ctx, "INSERT INTO task_events(task_id,type,data) VALUES($1,'cancelled','{}')", id); e != nil {
+		return false, e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return false, e
+	}
+	s.enqueueWebhook(ctx, id)
+	return true, nil
 }
 
 func terminal(status string) bool {
 	return status == "succeeded" || status == "failed" || status == "timed_out" || status == "cancelled" || status == "canceled"
 }
 func (s *Server) getTaskID(w http.ResponseWriter, r *http.Request, id string, status int) {
-	var profile, state string
+	var profile, state, sessionID, engine string
 	var input, result, errData []byte
 	var created time.Time
-	e := s.Store.DB.QueryRow(r.Context(), `SELECT profile,status,input,result,error,created_at FROM tasks WHERE id=$1 AND application_id=$2`, id, appID(r)).Scan(&profile, &state, &input, &result, &errData, &created)
+	var started, finished *time.Time
+	var attempt int
+	e := s.Store.DB.QueryRow(r.Context(), `SELECT profile,status,input,result,error,created_at,COALESCE(session_id,''),COALESCE(engine,''),attempt,started_at,finished_at FROM tasks WHERE id=$1 AND application_id=$2`, id, appID(r)).Scan(&profile, &state, &input, &result, &errData, &created, &sessionID, &engine, &attempt, &started, &finished)
 	if e != nil {
 		fail(w, r, 404, "not_found", "task not found", nil)
 		return
 	}
-	out := map[string]any{"id": id, "profile": profile, "status": state, "input": json.RawMessage(input), "created_at": created}
+	out := map[string]any{"id": id, "profile": profile, "status": state, "input": json.RawMessage(input), "created_at": created, "attempt": attempt}
+	if sessionID != "" {
+		out["session_id"] = sessionID
+	}
+	if engine != "" {
+		out["engine"] = engine
+	}
+	if started != nil {
+		out["started_at"] = *started
+	}
+	if finished != nil {
+		out["finished_at"] = *finished
+	}
 	if len(result) > 0 {
 		out["result"] = json.RawMessage(result)
 	}
