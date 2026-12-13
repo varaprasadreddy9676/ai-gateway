@@ -25,11 +25,21 @@ jobs:
       - name: Check the console embed placeholder is tracked
         run: git ls-files --error-unmatch web/dist/NOT_BUILT.txt
       - name: Check formatting
-        run: test -z "$(gofmt -l .)"
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            gofmt -d $unformatted | head -60 | sed 's/%/%25/g' | awk 'BEGIN{printf "::error title=gofmt::"} {printf "%s%%0A", $0} END{print ""}'
+            exit 1
+          fi
       - name: Vet
-        run: go vet ./...
+        run: |
+          set -o pipefail
+          go vet ./... 2>&1 | tee vet.log || { head -40 vet.log | sed 's/%/%25/g' | awk 'BEGIN{printf "::error title=go vet::"} {printf "%s%%0A", $0} END{print ""}'; exit 1; }
       - name: Test
-        run: go test ./...
+        # Failures are repeated as an annotation so they can be read without downloading the log.
+        run: |
+          set -o pipefail
+          go test ./... 2>&1 | tee test.log || { grep -E -A6 -- '--- FAIL|^FAIL|^panic|_test\.go:[0-9]+:' test.log | head -80 | sed 's/%/%25/g' | awk 'BEGIN{printf "::error title=go test::"} {printf "%s%%0A", $0} END{print ""}'; exit 1; }
 
   web:
     name: Web
