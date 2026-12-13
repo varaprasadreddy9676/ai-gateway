@@ -42,7 +42,8 @@ export type TaskErrorCode =
   | "input_unavailable"
   | "profile_unavailable"
   | "session_account_unavailable"
-  | "no_eligible_account";
+  | "no_eligible_account"
+  | "worker_lost";
 
 export type TaskErrorStage =
   | "routing"
