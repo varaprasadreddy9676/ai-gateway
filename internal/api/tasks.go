@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -28,6 +29,8 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		Input   struct {
 			Instructions   string   `json:"instructions"`
 			Workspace      string   `json:"workspace"`
+			WorkspaceMode  string   `json:"workspace_mode,omitempty"`
+			SourceRevision string   `json:"source_revision,omitempty"`
 			WorkspaceWrite bool     `json:"workspace_write"`
 			WorkspaceCopy  bool     `json:"workspace_copy"`
 			FileIDs        []string `json:"file_ids"`
@@ -46,10 +49,17 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_task", "profile and input.instructions are required", nil)
 		return
 	}
+	if err := runner.ValidateMode(in.Input.WorkspaceMode, in.Input.Workspace, in.Input.SourceRevision, in.SessionID, in.Input.WorkspaceWrite, in.Input.WorkspaceCopy); err != nil {
+		fail(w, r, 400, "invalid_task", err.Error(), nil)
+		return
+	}
+	if in.Input.WorkspaceMode == "direct_write" {
+		in.Input.WorkspaceWrite = true
+	}
 	if status, typ, message := s.validateWorkspaceRequest(r, appID(r), workspaceRequest{
 		Workspace: in.Input.Workspace,
 		Write:     in.Input.WorkspaceWrite,
-		Copy:      in.Input.WorkspaceCopy,
+		Copy:      in.Input.WorkspaceCopy || in.Input.WorkspaceMode == runner.IsolatedCopy || in.Input.WorkspaceMode == runner.IsolatedBuild,
 	}, "invalid_task"); status != 0 {
 		fail(w, r, status, typ, message, nil)
 		return
@@ -237,6 +247,12 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	}
 	clientRequestID := clientRequestID(r)
 	storedInput := map[string]any{"instructions": in.Input.Instructions, "files": in.Input.Files, "file_ids": fileIDs, "uploaded_files": uploadedFileSnapshot}
+	if in.Input.WorkspaceMode != "" {
+		storedInput["workspace_mode"] = in.Input.WorkspaceMode
+	}
+	if in.Input.SourceRevision != "" {
+		storedInput["source_revision"] = in.Input.SourceRevision
+	}
 	if in.Input.Workspace != "" {
 		storedInput["workspace"] = in.Input.Workspace
 		if in.Input.WorkspaceWrite {

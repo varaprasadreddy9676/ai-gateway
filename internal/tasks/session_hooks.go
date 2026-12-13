@@ -85,6 +85,12 @@ func (w *Worker) releaseTaskSession(ctx context.Context, taskID string) {
 func (w *Worker) sessionRun(ctx context.Context, req runner.Request, sessionID, agentID string, emit func(engines.Event)) (runner.Result, error) {
 	accountVolume := req.StateVolume
 	workVolume := fmt.Sprintf("gw-run-%s-%d", req.TaskID, req.Attempt)
+	if runner.Isolated(req.WorkspaceMode) {
+		if sessionID != "" {
+			return runner.Result{}, errors.New("isolated tasks cannot inherit a session")
+		}
+		workVolume += "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
 	if sessionID != "" {
 		if err := w.db.QueryRow(ctx, `SELECT state_volume FROM accounts WHERE id=(SELECT account_id FROM sessions WHERE id=$1)`, sessionID).Scan(&accountVolume); err != nil {
 			return runner.Result{}, err
@@ -104,6 +110,10 @@ func (w *Worker) sessionRun(ctx context.Context, req runner.Request, sessionID, 
 	}
 	req.StateVolume = workVolume
 	result, runErr := w.runner.Run(ctx, req, emit)
+	// Never propagate untrusted task state to the account, even after an error.
+	if runner.Isolated(req.WorkspaceMode) {
+		return result, runErr
+	}
 	if err := w.withAccountLock(context.Background(), accountVolume, func() error {
 		return w.copyCredentials(context.Background(), workVolume, accountVolume, req.Engine, req.Custom.StatePaths)
 	}); err != nil && runErr == nil {

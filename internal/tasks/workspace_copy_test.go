@@ -43,6 +43,20 @@ func TestWorkspaceCopyValidation(t *testing.T) {
 	}
 
 	update(true, false)
+	for _, mode := range []string{"isolated_copy", "isolated_build", "direct_write"} {
+		code, out = submitWorkspaceTask(t, s, "denied", "repo", "", "", 0, map[string]any{"workspace_mode": mode})
+		if code != http.StatusForbidden {
+			t.Fatalf("unexpected %s status %d %v", mode, code, out)
+		}
+	}
+	code, out = submitWorkspaceTask(t, s, "read", "repo", "", "", 0, map[string]any{"workspace_mode": "isolated_readonly"})
+	if code != http.StatusAccepted {
+		t.Fatalf("read mode %d %v", code, out)
+	}
+	var stored string
+	if err := testDB.QueryRow(ctx, "SELECT input->>'workspace_mode' FROM tasks WHERE id=$1", taskID(t, out)).Scan(&stored); err != nil || stored != "isolated_readonly" {
+		t.Fatal(stored, err)
+	}
 	code, out = submitWorkspaceTask(t, s, "copy", "repo", "", "", 0, map[string]any{"workspace_copy": true})
 	errObj, _ = out["error"].(map[string]any)
 	if code != http.StatusForbidden || errObj["type"] != "workspace_write_not_allowed" {

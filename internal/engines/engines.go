@@ -198,6 +198,7 @@ func parse(engine string, raw []byte, emit func(Event)) (out Result, err error) 
 				completed := typ == "item.completed"
 				if completed && item["type"] == "agent_message" {
 					out.Text = textAt(item["text"])
+					out.Structured = nil
 					var structured any
 					if json.Unmarshal([]byte(out.Text), &structured) == nil {
 						out.Structured = structured

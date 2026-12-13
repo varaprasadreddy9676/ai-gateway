@@ -88,3 +88,21 @@ Task/Request detail shows `workspace_permission_denied` with a link to this pane
 - Running tasks as arbitrary app UIDs (separate future feature).
 - Copying workspaces by default.
 - Granting access outside the configured root.
+
+## Isolated execution
+
+For a standalone task pass `input.workspace_mode` alongside a relative `workspace`. Leave the legacy write and copy flags unset. Session requests reject explicit modes so they cannot inherit trust or a different root. The default legacy contract is unchanged.
+
+| Mode | Source | Execution |
+| --- | --- | --- |
+| none | absent | inline inputs |
+| isolated_readonly | /source, immutable | clean /workspace and disposable /scratch |
+| isolated_copy | /source, immutable | separate sanitized /worktree for temporary edits |
+| isolated_build | /source, immutable | same disposable tree for builds under the configured profile limits |
+| direct_write | /workspace | existing write permission and writable root required |
+
+Both isolated working-copy modes require application copy permission. No changes propagate back. Copies exclude Git metadata and project instructions and reject external links. The read-only original remains evidence. An optional `source_revision` must match a full detached Git HEAD on the supplied checkout. The caller must keep the checkout immutable for the task. A missing revision never selects another branch.
+
+Isolated Codex and Claude invocations start outside the repository. Codex skips user config and uses ephemeral sessions. Claude starts with an empty strict MCP configuration. Unrecognized engines fail closed. Each invocation receives a new credential-seeded state volume. Isolated state is discarded without copying any task file back to the account. Refresh expired subscriptions through the normal login service. The existing Docker root filesystem, resource limits, network policy and engine sandbox profile still apply. Do not grant builds access to sensitive networks or secrets.
+
+The task ID correlates workspace, engine version, retry and exit events. Diagnostics wait for both streams, prefer structured provider errors and retain a redacted, bounded stderr tail with explicit truncation. An isolated task may retry one transient failure or invalid answer within its original execution deadline. Invalid schemas fail immediately. Alternative accounts and models must be in the application's compatible profile. The existing admission, queue and account concurrency limits still apply.
