@@ -3,9 +3,8 @@
 **Status — staging rollout of the latest release is unverified; release gate incomplete.** The
 last verified staging candidate was `ab71a41` on 2026-12-13. Current staging reachability is
 unavailable, so its present deployment state is unknown. The file-cleanup fix merged as
-`289f587` has passed local and CI checks, but has not been verified on staging. Recent isolated
-local load/chaos and reliability suites pass on `289f587`; they do not replace live release
-checks. Do not treat the gateway as fully qualified or start Argus integration until the
+`289f587` has passed local and CI checks, but has not been verified on staging. Recent isolated local load/chaos, reliability, and security/license checks pass on
+`289f587`; they do not replace live release checks. Do not treat the gateway as fully qualified or start Argus integration until the
 remaining required A01–A15 checks, consumer rehearsal, operator journeys, and cleanup pass on
 the same deployed release. Use the
 [A01–A15 specification](AGENT-EXECUTION-GUIDE.md),
