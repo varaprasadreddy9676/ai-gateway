@@ -96,6 +96,10 @@ func TestExecutionContractMalformedOutputRepairsAtMostOnce(t *testing.T) {
 
 func TestExecutionContractRateLimitFallsBack(t *testing.T) {
 	s := seed(t, 30, "rate-primary", "rate-fallback")
+	// Only the primary account is rate limited.
+	if _, err := testDB.Exec(context.Background(), `UPDATE accounts SET config='{"fakecli_auth_failure":false}' WHERE id='rate-fallback'`); err != nil {
+		t.Fatal(err)
+	}
 	_, _, _ = startWorker(t)
 	code, out := submit(t, s, "FAIL_RATE then use fallback", "", 0)
 	if code != http.StatusAccepted && code != http.StatusOK {

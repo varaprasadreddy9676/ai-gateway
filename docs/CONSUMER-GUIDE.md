@@ -74,7 +74,7 @@ curl -fsS "${GW_BASE_URL}/v1/profiles/code-review/capabilities" \
   -H "Authorization: Bearer ${GW_APP_KEY}"
 ```
 
-Example response (`200 OK`, or `404 not_found` if the profile does not exist):
+Example response (`200 OK`, or `404 not_found` if the profile does not exist or your application has no account for it):
 
 ```json
 {

@@ -38,6 +38,11 @@ func (s *Server) profileCapabilities(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
+	if len(options) == 0 {
+		// A profile the application has no account for is not its business.
+		fail(w, r, 404, "not_found", "profile not found", nil)
+		return
+	}
 	fs, err := s.fileStore()
 	if err != nil {
 		internalError(w, r)
