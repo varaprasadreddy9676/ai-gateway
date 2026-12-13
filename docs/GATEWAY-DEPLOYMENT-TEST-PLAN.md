@@ -3,10 +3,11 @@
 **Status — staging rollout of the latest release is unverified; release gate incomplete.** The
 last verified staging candidate was `ab71a41` on 2026-12-13. Current staging reachability is
 unavailable, so its present deployment state is unknown. The file-cleanup fix merged as
-`289f587` has passed local and CI checks, but has not been verified on staging. Recent isolated local load/chaos, reliability, and security/license checks pass on
-`289f587`; they do not replace live release checks. Do not treat the gateway as fully qualified or start Argus integration until the
-remaining required A01–A15 checks, consumer rehearsal, operator journeys, and cleanup pass on
-the same deployed release. Use the
+`289f587` has passed local and CI checks, but has not been verified on staging. Recent isolated
+local load/chaos, reliability, security/license, and OpenAPI contract checks pass on `289f587`;
+they do not replace live release checks. Do not treat the gateway as fully qualified or start
+Argus integration until the remaining required A01–A15 checks, consumer rehearsal, operator
+journeys, and cleanup pass on the same deployed release. Use the
 [A01–A15 specification](AGENT-EXECUTION-GUIDE.md),
 [API](API.md), [OpenAPI](../api/openapi.yaml), [operations](OPERATIONS.md) and
 [run sheet](GATEWAY-TEST-RESULTS.csv). Baseline references are from `31308b0`.
@@ -17,9 +18,10 @@ Record differences against the release under test. A passing build alone cannot 
 ### Last verified staging candidate
 
 Release `ab71a41` (`Merge pull request #8`, egress guard) was verified on the shared staging
-host on 2026-12-13. The current host state cannot be rechecked because the staging route is
-unreachable from the test environment. At last verification, the host guard service was active; `gw-agents` used interface
-`gw-agents-br`, with inter-container communication disabled and IPv6 disabled. A disposable runner was unable to
+host on 2026-12-13. Current host state cannot be rechecked because the staging route is
+unreachable from the test environment. At last verification, the host guard service was active;
+`gw-agents` used interface `gw-agents-br`, with inter-container communication disabled and
+IPv6 disabled. A disposable runner was unable to
 connect to test-only sinks on the gateway host's private address and a second Docker bridge,
 and successfully reached the public HTTPS endpoint `api.github.com`. The gateway `/readyz`
 check reported PostgreSQL and worker healthy. A live Codex task through the Argus
@@ -41,6 +43,12 @@ These checks cover the immediate private-network exposure and a minimal post-dep
 smoke. They do not cover the missing/mismatched readiness marker, secret-canary inspection,
 restart persistence, full consumer rehearsal, or the remaining acceptance matrix. The release
 decision remains **BLOCKED** until the run sheet is complete.
+
+### File-cleanup finding and deployment status
+
+The gateway console showed three worker file-cleanup warnings where shard directories vanished
+during a walk. A PostgreSQL-backed concurrent upload/cleanup regression test reproduced the
+underlying race in the old code. The fix was merged as `289f587` in [PR #10](https://github.com/varaprasadreddy9676/ai-gateway/pull/10), and its local suite and CI passed. The staging rollout could not be confirmed: the VPN route to `172.16.0.155` disappeared before SSH and the gateway API could be reached again. The running release is therefore **unverified** until connectivity returns, the worker is updated, and the live cleanup check passes.
 
 Release owner identifies the immutable candidate and previous good release. A tester acts as
 an application through public APIs. An operator controls staging faults and observes the
