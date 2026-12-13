@@ -86,6 +86,17 @@ func TestExecutionContractCrossApplicationSessionAndCapabilities(t *testing.T) {
 	_, otherKey := testAppKey(t)
 	profile := "session-contract-" + randomID()
 	contractProfile(t, profile)
+	t.Setenv("GW_FILES_DIR", t.TempDir())
+	account := "session-account-" + randomID()
+	if _, err := apiTestStore.DB.Exec(context.Background(), `INSERT INTO accounts(id,name,engine,auth_method,config,state_volume,max_concurrency) VALUES($1,$1,'codex','subscription','{}',$1,1)`, account); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apiTestStore.DB.Exec(context.Background(), `INSERT INTO application_accounts(application_id,account_id) VALUES($1,$2)`, app, account); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apiTestStore.DB.Exec(context.Background(), `INSERT INTO profile_targets(profile_id,position,engine,model) VALUES($1,0,'codex','fake-model')`, profile); err != nil {
+		t.Fatal(err)
+	}
 	session := randomID()
 	if _, err := apiTestStore.DB.Exec(context.Background(), `INSERT INTO sessions(id,application_id,profile,engine,volume,last_used_at) VALUES($1,$2,$3,'','',now())`, session, app, profile); err != nil {
 		t.Fatal(err)

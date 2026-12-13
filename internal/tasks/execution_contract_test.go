@@ -95,7 +95,10 @@ func TestExecutionContractMalformedOutputRepairsAtMostOnce(t *testing.T) {
 }
 
 func TestExecutionContractRateLimitFallsBack(t *testing.T) {
-	s := seed(t, 30, "rate-primary", "rate-fallback")
+	s := seed(t, 30, "rate-a-primary", "rate-b-fallback")
+	if _, err := testDB.Exec(context.Background(), "UPDATE accounts SET config=$2 WHERE id=$1", s.accounts[1], []byte(`{"fakecli_auth_failure":false}`)); err != nil {
+		t.Fatal(err)
+	}
 	_, _, _ = startWorker(t)
 	code, out := submit(t, s, "FAIL_RATE then use fallback", "", 0)
 	if code != http.StatusAccepted && code != http.StatusOK {
@@ -104,7 +107,7 @@ func TestExecutionContractRateLimitFallsBack(t *testing.T) {
 	id := taskID(t, out)
 	waitStatus(t, id, "succeeded", 30*time.Second)
 	var attempts int
-	if err := testDB.QueryRow(context.Background(), "SELECT attempt FROM tasks WHERE id=$1", id).Scan(&attempts); err != nil {
+	if err := testDB.QueryRow(context.Background(), `SELECT count(DISTINCT data->>'account_id') FROM task_events WHERE task_id=$1 AND type='attempt_started'`, id).Scan(&attempts); err != nil {
 		t.Fatal(err)
 	}
 	if attempts < 2 {

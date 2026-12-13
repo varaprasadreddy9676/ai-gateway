@@ -38,6 +38,12 @@ func (s *Server) profileCapabilities(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
+	// A profile is visible to an application only when its target resolves to at
+	// least one account explicitly allowed for that application.
+	if len(options) == 0 {
+		fail(w, r, 404, "not_found", "profile not found", nil)
+		return
+	}
 	fs, err := s.fileStore()
 	if err != nil {
 		internalError(w, r)
