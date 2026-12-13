@@ -112,7 +112,7 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	m, _, err := fs.Get(r.Context(), appID(r), chi.URLParam(r, "id"))
+	m, _, err := fs.Live(r.Context(), appID(r), chi.URLParam(r, "id"))
 	if fileNotFound(err) {
 		fail(w, r, 404, "not_found", "file not found", nil)
 		return

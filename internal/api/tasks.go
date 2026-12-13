@@ -160,7 +160,7 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		var uploadedTotal int64
 		seenIDs := map[string]bool{}
 		for _, fileID := range in.Input.FileIDs {
-			m, _, getErr := fs.Get(r.Context(), appID(r), fileID)
+			m, _, getErr := fs.Live(r.Context(), appID(r), fileID)
 			if getErr != nil || m.Kind != "input" {
 				fail(w, r, 400, "invalid_file", fmt.Sprintf("invalid file ID %q", fileID), map[string]string{"id": fileID})
 				return

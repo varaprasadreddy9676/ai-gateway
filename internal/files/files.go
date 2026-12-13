@@ -245,7 +245,7 @@ func (s *Store) Save(ctx context.Context, appID, taskID, kind, name, contentType
 
 func (s *Store) Get(ctx context.Context, appID, id string) (Metadata, string, error) {
 	var m Metadata
-	err := s.db.QueryRow(ctx, `SELECT id,application_id,task_id,kind,name,size,sha256,content_type,created_at,expires_at FROM files WHERE id=$1 AND application_id=$2 AND expires_at > now()`, id, appID).Scan(
+	err := s.db.QueryRow(ctx, `SELECT id,application_id,task_id,kind,name,size,sha256,content_type,created_at,expires_at FROM files WHERE id=$1 AND application_id=$2`, id, appID).Scan(
 		&m.ID, &m.ApplicationID, &m.TaskID, &m.Kind, &m.Name, &m.Size, &m.SHA256, &m.ContentType, &m.CreatedAt, &m.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Metadata{}, "", ErrNotFound
@@ -254,6 +254,15 @@ func (s *Store) Get(ctx context.Context, appID, id string) (Metadata, string, er
 		return Metadata{}, "", err
 	}
 	return m, s.blobPath(m.SHA256), nil
+}
+
+// Live is Get for serving or using a file: an expired file is gone even before cleanup removes it.
+func (s *Store) Live(ctx context.Context, appID, id string) (Metadata, string, error) {
+	m, path, err := s.Get(ctx, appID, id)
+	if err == nil && !m.ExpiresAt.After(time.Now()) {
+		return Metadata{}, "", ErrNotFound
+	}
+	return m, path, err
 }
 
 func (s *Store) Delete(ctx context.Context, appID, id string) error {
@@ -275,7 +284,7 @@ func (s *Store) Resolve(ctx context.Context, appID string, ids []string) ([]stri
 	seen := map[string]bool{}
 	var total int64
 	for _, id := range ids {
-		m, path, err := s.Get(ctx, appID, id)
+		m, path, err := s.Live(ctx, appID, id)
 		if err != nil {
 			return nil, err
 		}
@@ -491,7 +500,7 @@ func DetectContentType(prefix []byte) string { return http.DetectContentType(pre
 
 // Open returns a read-only handle for a metadata record.
 func (s *Store) Open(ctx context.Context, appID, id string) (Metadata, *os.File, error) {
-	m, path, err := s.Get(ctx, appID, id)
+	m, path, err := s.Live(ctx, appID, id)
 	if err != nil {
 		return Metadata{}, nil, err
 	}
