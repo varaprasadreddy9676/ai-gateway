@@ -1,12 +1,43 @@
 # Gateway release test plan before Argus integration
 
-**Status — unexecuted.** Run against the deployed candidate from a separate caller before
-starting Argus integration. Use the [A01–A15 specification](AGENT-EXECUTION-GUIDE.md),
+**Status — candidate deployed; release gate incomplete.** The 2026-12-13 staging rollout
+verified the private-network egress guard and one live Codex structured task. This is a
+partial smoke, not completion of this plan. Do not treat the gateway as fully qualified or
+start Argus integration until the remaining required A01–A15 checks, consumer rehearsal,
+operator journeys, and cleanup pass on the same release. Use the
+[A01–A15 specification](AGENT-EXECUTION-GUIDE.md),
 [API](API.md), [OpenAPI](../api/openapi.yaml), [operations](OPERATIONS.md) and
 [run sheet](GATEWAY-TEST-RESULTS.csv). Baseline references are from `31308b0`.
 Record differences against the release under test. A passing build alone cannot clear this gate.
 
 ## 1. Decision and scope
+
+### Current deployed candidate
+
+Release `ab71a41` (`Merge pull request #8`, egress guard) is running on the shared staging
+host. The host guard service is active; `gw-agents` uses interface `gw-agents-br`, with
+inter-container communication disabled and IPv6 disabled. A disposable runner was unable to
+connect to test-only sinks on the gateway host's private address and a second Docker bridge,
+and successfully reached the public HTTPS endpoint `api.github.com`. The gateway `/readyz`
+check reported PostgreSQL and worker healthy. A live Codex task through the Argus
+caller/profile completed with schema-validated `{ "total": 42 }`.
+
+Additional live regression checks on this candidate covered sequential idempotent replay
+(same ID, one Codex attempt), changed-body conflict (`409`), a synthetic file upload/download/
+delete round trip, and a two-turn session that recalled a random codeword. The test file and
+sessions were deleted and their IDs returned `404` afterward. These are partial checks only:
+concurrency, restart recovery, the full cross-application matrix, file expiry/limits, and
+session restart reconstruction remain unverified on this release.
+
+A temporary second application was also denied access to the Argus application's known task,
+events, artifacts, cancellation, file metadata/content and session endpoints (all `404`). The
+owner retained access during the test. The temporary app was deleted and verified absent. The
+reverse direction and cross-app file-reference submission were not exercised.
+
+These checks cover the immediate private-network exposure and a minimal post-deploy task
+smoke. They do not cover the missing/mismatched readiness marker, secret-canary inspection,
+restart persistence, full consumer rehearsal, or the remaining acceptance matrix. The release
+decision remains **BLOCKED** until the run sheet is complete.
 
 Release owner identifies the immutable candidate and previous good release. A tester acts as
 an application through public APIs. An operator controls staging faults and observes the
