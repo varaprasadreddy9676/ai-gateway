@@ -9,6 +9,7 @@ import {
   Edit3,
   LogOut,
   RefreshCw,
+  Route,
   RotateCw,
   Trash2,
   Zap,
@@ -180,6 +181,11 @@ export function AccountDetailPage() {
     queryFn: ({ signal }) => api.accounts(signal),
   })
 
+  const profilesQuery = useQuery({
+    queryKey: ['profiles'],
+    queryFn: ({ signal }) => api.profiles(signal),
+  })
+
   const modelsQuery = useQuery({
     queryKey: ['account-models', accountId],
     queryFn: ({ signal }) => api.accountModels(accountId, signal),
@@ -213,6 +219,34 @@ export function AccountDetailPage() {
     () => new Map(allowedApps.map((a) => [a.id, a.name])),
     [allowedApps],
   )
+
+  const accountNameMap = useMemo(
+    () => new Map((accountsQuery.data ?? []).map((item) => [item.id, item.name])),
+    [accountsQuery.data],
+  )
+
+  const fallbackRouting = useMemo(() => {
+    const entries: Array<{
+      profile: string
+      role: string
+      fallback: string | undefined
+    }> = []
+    for (const profile of profilesQuery.data ?? []) {
+      const targets = profile.targets ?? []
+      targets.forEach((target, index) => {
+        if (target.account_id !== accountId) return
+        const next = targets.slice(index + 1).find((candidate) => (
+          candidate.account_id && candidate.account_id !== accountId
+        ))
+        entries.push({
+          profile: profile.name,
+          role: index === 0 ? 'Primary' : `Fallback ${index}`,
+          fallback: next?.account_id ? accountNameMap.get(next.account_id) : undefined,
+        })
+      })
+    }
+    return entries
+  }, [accountId, accountNameMap, profilesQuery.data])
 
   const recentTasks = useMemo(() => {
     const fromTasks = extractArray<AdminTask>(tasksQuery.data, ['data', 'tasks'])
@@ -625,6 +659,55 @@ export function AccountDetailPage() {
         }}
       />
       </div>
+
+      <Card
+        title="Fallback routing"
+        description="Fallback accounts are configured per profile, not on the account itself. This shows where this account is used and what the router tries next."
+        action={
+          <Link to="/profiles">
+            <Button variant="secondary" size="sm">
+              Manage profiles
+            </Button>
+          </Link>
+        }
+      >
+        {fallbackRouting.length > 0 ? (
+          <div className="g-list">
+            {fallbackRouting.map((entry) => (
+              <div className="g-list-row" key={`${entry.profile}-${entry.role}`}>
+                <div className="g-list-row-main">
+                  <div className="g-list-row-text">
+                    <span className="g-list-row-title">{entry.profile}</span>
+                    <span className="g-list-row-sub">
+                      {entry.fallback
+                        ? `Fallback after this account: ${entry.fallback}`
+                        : 'Last target · no fallback after this account'}
+                    </span>
+                  </div>
+                </div>
+                <div className="g-list-row-meta">
+                  <Badge size="sm" variant={entry.role === 'Primary' ? 'info' : 'neutral'}>
+                    {entry.role}
+                  </Badge>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            icon={<Route size={20} />}
+            title="Not used by a profile"
+            description="This account can be selected as a primary or fallback target in Profiles."
+            action={
+              <Link to="/profiles">
+                <Button variant="secondary" size="sm">
+                  Configure profiles
+                </Button>
+              </Link>
+            }
+          />
+        )}
+      </Card>
 
       <Card
         title="Models"
