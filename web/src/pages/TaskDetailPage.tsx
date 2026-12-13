@@ -56,6 +56,7 @@ import {
   copyToClipboard,
   extractErrorMessage,
   extractErrorType,
+  extractErrorGuidance,
   formatBytes,
   formatDuration,
   formatExactTime,
@@ -1262,6 +1263,9 @@ export function TaskDetailPage() {
                         : humanizeToken(task.status)}
                     </p>
                     <p className="g-error-card-msg">{responseErrorMsg}</p>
+                    {extractErrorGuidance(responseError).map((line) => (
+                      <p key={line} className="g-field-hint">{line}</p>
+                    ))}
                     {(responseErrorType === 'workspace_permission_denied' ||
                       responseErrorMsg.includes('workspace_permission_denied')) &&
                       (typeof request.application_id === 'string' || task?.application_id) && (
