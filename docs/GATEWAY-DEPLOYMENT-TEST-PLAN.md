@@ -1,13 +1,13 @@
 # Gateway release test plan before Argus integration
 
 **Status — staging rollout of the latest release is unverified; release gate incomplete.** The
-last verified staging candidate was `ab71a41` on 2026-12-13. Current staging reachability is
-unavailable, so its present deployment state is unknown. The file-cleanup fix merged as
-`289f587` has passed local and CI checks, but has not been verified on staging. Recent isolated
-local load/chaos, reliability, security/license, and OpenAPI contract checks pass on `289f587`;
-they do not replace live release checks. Do not treat the gateway as fully qualified or start
-Argus integration until the remaining required A01–A15 checks, consumer rehearsal, operator
-journeys, and cleanup pass on the same deployed release. Use the
+file-cleanup fix in `289f587` is merged and passes local/CI checks but has not been deployed to
+staging. During a brief VPN reconnect on 2026-12-14, SSH confirmed staging still ran `ab71a41`;
+readiness and the egress guard passed, with no queued or running tasks. The VPN dropped before
+the update could be fetched. A database backup and protected copy of the custom Compose overlay
+were made before deployment. Do not treat the gateway as fully qualified or start Argus
+integration until the remaining required A01–A15 checks, consumer rehearsal, operator journeys,
+and cleanup pass on the same deployed release. Use the
 [A01–A15 specification](AGENT-EXECUTION-GUIDE.md),
 [API](API.md), [OpenAPI](../api/openapi.yaml), [operations](OPERATIONS.md) and
 [run sheet](GATEWAY-TEST-RESULTS.csv). Baseline references are from `31308b0`.
@@ -18,10 +18,9 @@ Record differences against the release under test. A passing build alone cannot 
 ### Last verified staging candidate
 
 Release `ab71a41` (`Merge pull request #8`, egress guard) was verified on the shared staging
-host on 2026-12-13. Current host state cannot be rechecked because the staging route is
-unreachable from the test environment. At last verification, the host guard service was active;
-`gw-agents` used interface `gw-agents-br`, with inter-container communication disabled and
-IPv6 disabled. A disposable runner was unable to
+host on 2026-12-13 and reconfirmed over SSH on 2026-12-14 at the pre-deploy checkpoint below.
+At that checkpoint, the host guard service was active; `gw-agents` used interface
+`gw-agents-br`, with inter-container communication disabled and IPv6 disabled. A disposable runner was unable to
 connect to test-only sinks on the gateway host's private address and a second Docker bridge,
 and successfully reached the public HTTPS endpoint `api.github.com`. The gateway `/readyz`
 check reported PostgreSQL and worker healthy. A live Codex task through the Argus
@@ -44,11 +43,21 @@ smoke. They do not cover the missing/mismatched readiness marker, secret-canary 
 restart persistence, full consumer rehearsal, or the remaining acceptance matrix. The release
 decision remains **BLOCKED** until the run sheet is complete.
 
+### Latest staging pre-deploy checkpoint — 2026-12-14 02:49 UTC
+
+SSH to the staging host confirmed `/opt/ai-gateway` was at `ab71a41`, with only its untracked
+Argus Compose overlay present. The API and worker were up, PostgreSQL was healthy, `/readyz`
+reported database and worker healthy, the `ai-gateway-agent-egress` unit was active, and
+`gw-agents` used `gw-agents-br` with ICC and IPv6 disabled. The task summary showed zero queued
+and zero running tasks. A protected 9.7 MB PostgreSQL backup and a mode-0600 copy of the Argus
+overlay were created under `/home/sai/backups/`. The VPN dropped before the repository fetch;
+no code was changed on staging. The deployment bundle for `2dc49fd` is prepared locally.
+
 ### File-cleanup finding and deployment status
 
 The gateway console showed three worker file-cleanup warnings where shard directories vanished
 during a walk. A PostgreSQL-backed concurrent upload/cleanup regression test reproduced the
-underlying race in the old code. The fix was merged as `289f587` in [PR #10](https://github.com/varaprasadreddy9676/ai-gateway/pull/10), and its local suite and CI passed. The staging rollout could not be confirmed: the VPN route to `172.16.0.155` disappeared before SSH and the gateway API could be reached again. The running release is therefore **unverified** until connectivity returns, the worker is updated, and the live cleanup check passes.
+underlying race in the old code. The fix was merged as `289f587` in [PR #10](https://github.com/varaprasadreddy9676/ai-gateway/pull/10), and its local suite and CI passed. During a brief VPN reconnect on 2026-12-14, SSH confirmed staging still ran `ab71a41`. The tunnel dropped before the gateway repository could fetch the update, so the worker was not changed and the live cleanup retest remains outstanding.
 
 Release owner identifies the immutable candidate and previous good release. A tester acts as
 an application through public APIs. An operator controls staging faults and observes the
