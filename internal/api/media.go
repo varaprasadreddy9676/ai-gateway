@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"strings"
@@ -140,14 +141,25 @@ func (s *Server) mediaForward(w http.ResponseWriter, r *http.Request, provider *
 	return resp.StatusCode
 }
 
-func (s *Server) recordMedia(r *http.Request, profile, kind, engine, account, model string, started time.Time, status int) {
+func (s *Server) recordMedia(r *http.Request, profile, kind, engine, account, model string, started time.Time, status int, units int64, unit string) {
 	errJSON := any(nil)
 	if status >= 400 {
 		errJSON = mustJSON(map[string]any{"status": status})
 	}
-	_, _ = s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, appID(r), profile, kind, engine, account, model, started,
-		time.Since(started).Milliseconds(), map[bool]string{true: "succeeded", false: "failed"}[status < 400], errJSON)
+	var logicalID any
+	if id := requestIDFrom(r); id != "" {
+		logicalID = id
+	}
+	// Provider media pricing is not tracked, so cost stays unknown (NULL), never zero.
+	_, err := s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,units,unit,logical_request_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING`, appID(r), profile, kind, engine, account, model, started,
+		time.Since(started).Milliseconds(), map[bool]string{true: "succeeded", false: "failed"}[status < 400], errJSON, units, unit, logicalID)
+	if err != nil {
+		slog.Error("usage record failed", "kind", kind, "profile", profile, "request_id", requestIDFrom(r), "error", err)
+		if s.Metrics != nil {
+			s.Metrics.RecordProviderError(engine, "usage_record_failed")
+		}
+	}
 }
 
 // imageGenerations forwards an OpenAI-compatible image request to the selected account.
@@ -189,7 +201,7 @@ func (s *Server) imageGenerations(w http.ResponseWriter, r *http.Request) {
 	encoded, _ := json.Marshal(body)
 	started := time.Now()
 	code := s.mediaForward(w, r, provider, "/images/generations", encoded, "application/json")
-	s.recordMedia(r, profile, "image", provider.engine, provider.account, provider.model, started, code)
+	s.recordMedia(r, profile, "image", provider.engine, provider.account, provider.model, started, code, imageCount(body), "images")
 }
 
 // audioTranscriptions forwards an OpenAI-compatible multipart transcription request.
@@ -262,5 +274,13 @@ func (s *Server) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 	_ = writer.Close()
 	started := time.Now()
 	code := s.mediaForward(w, r, provider, "/audio/transcriptions", buf.Bytes(), writer.FormDataContentType())
-	s.recordMedia(r, profile, "audio", provider.engine, provider.account, provider.model, started, code)
+	s.recordMedia(r, profile, "audio", provider.engine, provider.account, provider.model, started, code, int64(len(content)), "audio_bytes")
+}
+
+// imageCount is the number of images the request asks for (the OpenAI "n" field, default 1).
+func imageCount(body map[string]any) int64 {
+	if n, ok := body["n"].(float64); ok && n >= 1 {
+		return int64(n)
+	}
+	return 1
 }

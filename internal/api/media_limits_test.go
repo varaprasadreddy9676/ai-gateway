@@ -26,7 +26,9 @@ type mediaFixture struct {
 	respond  func(w http.ResponseWriter)
 }
 
-func newMediaFixture(t *testing.T) *mediaFixture {
+func newMediaFixture(t *testing.T) *mediaFixture { return newMediaFixtureBackend(t, &fakeModelBackend{}) }
+
+func newMediaFixtureBackend(t *testing.T, backend *fakeModelBackend) *mediaFixture {
 	t.Helper()
 	f := &mediaFixture{}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +58,7 @@ func newMediaFixture(t *testing.T) *mediaFixture {
 	}))
 	t.Cleanup(provider.Close)
 
-	ts, _ := testServerWithModelGW(t, &fakeModelBackend{})
+	ts, _ := testServerWithModelGW(t, backend)
 	f.ts = ts
 	app := "limit-app-" + randomID()
 	ctx := context.Background()

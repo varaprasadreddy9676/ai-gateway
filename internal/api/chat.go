@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -470,6 +471,12 @@ func reportedModelUsage(u modelgw.Usage) *chatUsage {
 	return out
 }
 func (s *Server) recordModelUsage(r *http.Request, profile string, c router.Candidate, started time.Time, status string, runErr error, u modelgw.Usage, requestContent any, responseText string) {
+	s.recordUsage(r, "chat", profile, c, started, status, runErr, u, requestContent, responseText)
+}
+
+// recordUsage stores one attempt. kind is the operation (chat, embedding, ...); the attempt shares the
+// logical request id of its HTTP request, and a repeated delivery of the same attempt is ignored.
+func (s *Server) recordUsage(r *http.Request, kind, profile string, c router.Candidate, started time.Time, status string, runErr error, u modelgw.Usage, requestContent any, responseText string) {
 	var errorJSON any
 	if runErr != nil {
 		errorJSON = mustJSON(map[string]string{"message": runErr.Error()})
@@ -496,10 +503,31 @@ func (s *Server) recordModelUsage(r *http.Request, profile string, c router.Cand
 		OutputTokens:      outVal,
 		CachedInputTokens: cachedVal,
 	}, u.CostUSD, "", false)
-	_, _ = s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,input_tokens,output_tokens,cached_read_tokens,cached_write_tokens,cached_input_tokens,cost_micros,cost_usd,cost_basis,usage_source,reported_at,request_body,response_body) VALUES($1,$2,'chat',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+	var units *int64
+	unit := ""
+	switch kind {
+	case "embedding":
+		units, unit = u.InputTokens, "input_tokens"
+	default:
+		if u.InputTokens != nil || u.OutputTokens != nil {
+			total := inVal + outVal
+			units, unit = &total, "tokens"
+		}
+	}
+	var logicalID any
+	if id := requestIDFrom(r); id != "" {
+		logicalID = id
+	}
+	_, insertErr := s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,input_tokens,output_tokens,cached_read_tokens,cached_write_tokens,cached_input_tokens,cost_micros,cost_usd,cost_basis,usage_source,reported_at,request_body,response_body,units,unit,logical_request_id) VALUES($1,$2,$22,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$23,$24,$25) ON CONFLICT DO NOTHING`,
 		appID(r), profile, c.Engine, c.AccountID, c.Model, started, time.Since(started).Milliseconds(), status, errorJSON,
 		u.InputTokens, u.OutputTokens, u.CachedReadTokens, u.CachedWriteTokens, u.CachedReadTokens,
-		cost.CostMicros, cost.CostUSD, cost.CostBasis, cost.UsageSource, cost.ReportedAt, requestBody, responseBody)
+		cost.CostMicros, cost.CostUSD, cost.CostBasis, cost.UsageSource, cost.ReportedAt, requestBody, responseBody, kind, units, nullIfEmpty(unit), logicalID)
+	if insertErr != nil {
+		slog.Error("usage record failed", "kind", kind, "profile", profile, "request_id", requestIDFrom(r), "error", insertErr)
+		if s.Metrics != nil {
+			s.Metrics.RecordProviderError(c.Engine, "usage_record_failed")
+		}
+	}
 	if s.Metrics != nil {
 		s.Metrics.RecordTokens(appID(r), profile, c.Engine, inVal, outVal)
 		if cost.CostUSD != nil {
@@ -736,4 +764,11 @@ func eventText(v any) string {
 		}
 	}
 	return ""
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
