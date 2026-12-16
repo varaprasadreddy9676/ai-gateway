@@ -264,3 +264,13 @@ func CheckPolicy(ctx context.Context, db *pgxpool.Pool, appID, profile string) e
 	}
 	return ErrPolicyDenied
 }
+
+// OptionsWith lists the application's accounts for the profile, marking those that lack requiredCaps.
+func OptionsWith(ctx context.Context, db *pgxpool.Pool, appID, profile string, requiredCaps []string) ([]Option, error) {
+	var out []Option
+	err := walk(ctx, db, appID, profile, nil, requiredCaps, func(o Option) bool {
+		out = append(out, o)
+		return true
+	})
+	return out, err
+}

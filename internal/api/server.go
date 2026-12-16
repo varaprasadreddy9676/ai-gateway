@@ -159,6 +159,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/sessions/{id}", s.getSession)
 		r.Post("/sessions/{id}/messages", s.sessionMessage)
 		r.Get("/profiles/{profile}/capabilities", s.profileCapabilities)
+		r.Post("/profiles/{profile}/preflight", s.profilePreflight)
 		r.Delete("/sessions/{id}", s.deleteSession)
 		r.Get("/tasks/{id}", s.getTask)
 		r.Get("/tasks/{id}/artifacts", s.TaskArtifacts)

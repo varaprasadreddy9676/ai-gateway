@@ -63,8 +63,27 @@ func (s *Server) profileCapabilities(w http.ResponseWriter, r *http.Request) {
 		}
 		targets = append(targets, t)
 	}
+	var routingMode, appModes string
+	_ = s.Store.DB.QueryRow(r.Context(), `SELECT p.routing_mode, a.execution_modes FROM profiles p, applications a WHERE p.name=$1 AND a.id=$2`, profile, appID(r)).Scan(&routingMode, &appModes)
 	writeJSON(w, 200, map[string]any{
+		"execution_mode": effectiveExecutionMode(routingMode, appModes), "backends": s.backendReadiness(r.Context()),
 		"profile": profile, "available": available, "timeout_seconds": timeout, "targets": targets,
 		"limits": map[string]any{"inline_files_bytes": 1 << 20, "file_bytes": fs.MaxFileBytes(), "task_input_bytes": fs.MaxTaskInputBytes()},
 	})
+}
+
+// effectiveExecutionMode is what both the profile and the application allow: model_only,
+// agent_only, or mixed.
+func effectiveExecutionMode(profileMode, appMode string) string {
+	model := router.ModeAllowed(true, profileMode, appMode)
+	agent := router.ModeAllowed(false, profileMode, appMode)
+	switch {
+	case model && agent:
+		return "mixed"
+	case model:
+		return "model_only"
+	case agent:
+		return "agent_only"
+	}
+	return "none"
 }

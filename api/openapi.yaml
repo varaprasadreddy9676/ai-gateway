@@ -3208,6 +3208,93 @@ paths:
         '500':
           $ref: '#/components/responses/ErrorResponse'
 
+  /v1/profiles/{profile}/preflight:
+    post:
+      tags:
+        - Public - Models
+      summary: Check whether a request could run, without running it
+      description: |
+        Evaluates an operation (`chat`, `embedding`, `image`, `audio`, `task`) and features (`structured_output`, `tools`, `vision`, `session`, `workspace_write`, `reasoning_effort`, `streaming`) against the profile, using the same routing policy and capability matching as execution. No payload is sent, nothing is charged, no task is created and no provider is called. `status` is `can_run`, `cannot_run` (a permanent mismatch) or `cannot_run_now` (a dependency or capacity problem that may clear). `reasons` are stable codes such as `policy_denied`, `unsupported:<capability>`, `dependency_unavailable:model_gateway`, `temporarily_unavailable`, `operation_not_supported_by_profile` and `input_too_large`. Account names and other applications' data are never returned.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: profile
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation]
+              properties:
+                operation:
+                  type: string
+                  enum: [chat, embedding, image, audio, task]
+                features:
+                  type: array
+                  items:
+                    type: string
+                input_bytes:
+                  type: integer
+                streaming:
+                  type: boolean
+            example:
+              operation: chat
+              features: [structured_output, vision]
+      responses:
+        '200':
+          description: Preflight verdict.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  profile:
+                    type: string
+                  operation:
+                    type: string
+                  status:
+                    type: string
+                    enum: [can_run, cannot_run, cannot_run_now]
+                  eligible_targets:
+                    type: integer
+                  reasons:
+                    type: array
+                    items:
+                      type: string
+                  backends:
+                    type: object
+                    additionalProperties:
+                      type: string
+                  charged:
+                    type: boolean
+                  inference:
+                    type: boolean
+              example:
+                profile: invoices
+                operation: chat
+                status: cannot_run
+                eligible_targets: 0
+                reasons: ['unsupported:vision']
+                backends: {model_gateway: ready, agent_runner: ready, media: ready}
+                charged: false
+                inference: false
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
   /v1/snapshots:
     post:
       tags:

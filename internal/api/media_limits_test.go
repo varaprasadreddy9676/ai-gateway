@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -30,7 +31,7 @@ func newMediaFixture(t *testing.T) *mediaFixture {
 	return newMediaFixtureBackend(t, &fakeModelBackend{})
 }
 
-func newMediaFixtureBackend(t *testing.T, backend *fakeModelBackend) *mediaFixture {
+func newMediaFixtureBackend(t *testing.T, backend modelgw.Backend) *mediaFixture {
 	t.Helper()
 	f := &mediaFixture{}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
