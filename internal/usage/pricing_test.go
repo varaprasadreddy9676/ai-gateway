@@ -37,3 +37,24 @@ func TestComputeCostSemantics(t *testing.T) {
 		t.Fatalf("unexpected unknown result: %+v", unk)
 	}
 }
+
+func TestIncludedBreakdownIsBilledOnce(t *testing.T) {
+	// 1,000 input (400 cached) and 200 output (50 reasoning): 1,200 total tokens.
+	tokens := TokenCounts{InputTokens: 1000, OutputTokens: 200, CachedInputTokens: 400, ReasoningTokens: 50, BreakdownIncluded: true}
+	price := ModelPrice{InputMicrosPer1M: 1_000_000, OutputMicrosPer1M: 4_000_000, CachedInputMicrosPer1M: 100_000}
+	// 600 uncached*1 + 200 output*4 + 400 cached*0.1 = 600 + 800 + 40 (micro-USD per token)
+	if got := priceTokens(tokens, price); got != 600*1_000_000+200*4_000_000+400*100_000 {
+		t.Fatalf("reasoning billed at the output rate, got %d", got)
+	}
+	// A separate reasoning rate replaces the output rate for those 50 tokens only.
+	price.ReasoningMicrosPer1M = 8_000_000
+	if got := priceTokens(tokens, price); got != 600*1_000_000+150*4_000_000+400*100_000+50*8_000_000 {
+		t.Fatalf("separate reasoning rate, got %d", got)
+	}
+	// Without the flag the legacy additive behaviour (CLI usage reporting) is unchanged.
+	tokens.BreakdownIncluded = false
+	price.ReasoningMicrosPer1M = 0
+	if got := priceTokens(tokens, price); got != 1000*1_000_000+200*4_000_000+400*100_000 {
+		t.Fatalf("legacy behaviour changed, got %d", got)
+	}
+}

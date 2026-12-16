@@ -44,6 +44,10 @@ type TokenCounts struct {
 	OutputTokens      int64
 	CachedInputTokens int64
 	ReasoningTokens   int64
+	// BreakdownIncluded marks cached and reasoning tokens as subsets of InputTokens and OutputTokens
+	// (OpenAI-style usage). Each token is then billed once: cached input at the cached rate, and
+	// reasoning at the reasoning rate only when the price sets one, otherwise at the output rate.
+	BreakdownIncluded bool
 }
 
 // CostResult describes computed or reported cost and its provenance.
@@ -111,10 +115,7 @@ func ComputeCost(
 	if hasTokens && db != nil && strings.TrimSpace(engine) != "" {
 		price, ok := lookupEffectivePrice(ctx, db, engine, model, now)
 		if ok {
-			total := tokens.InputTokens*price.InputMicrosPer1M +
-				tokens.OutputTokens*price.OutputMicrosPer1M +
-				tokens.CachedInputTokens*price.CachedInputMicrosPer1M +
-				tokens.ReasoningTokens*price.ReasoningMicrosPer1M
+			total := priceTokens(tokens, price)
 			micros := (total + 500_000) / 1_000_000
 			usd := float64(micros) / 1_000_000.0
 			ts := now
@@ -323,4 +324,19 @@ func GroupedSummary(ctx context.Context, db *pgxpool.Pool, f store.UsageFilter, 
 		out = append(out, row)
 	}
 	return out, rows.Err()
+}
+
+// priceTokens returns the cost in micro-USD times one million for the tokens at the given price.
+func priceTokens(tokens TokenCounts, price ModelPrice) int64 {
+	in, out, reasoning := tokens.InputTokens, tokens.OutputTokens, tokens.ReasoningTokens
+	if tokens.BreakdownIncluded {
+		in = max(in-tokens.CachedInputTokens, 0)
+		if price.ReasoningMicrosPer1M > 0 {
+			out = max(out-reasoning, 0)
+		} else {
+			reasoning = 0
+		}
+	}
+	return in*price.InputMicrosPer1M + out*price.OutputMicrosPer1M +
+		tokens.CachedInputTokens*price.CachedInputMicrosPer1M + reasoning*price.ReasoningMicrosPer1M
 }

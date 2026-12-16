@@ -488,6 +488,7 @@ func (s *Server) recordUsage(r *http.Request, kind, profile string, c router.Can
 			responseBody = mustJSON(map[string]string{"text": responseText})
 		}
 	}
+	var reasoningVal int64
 	var inVal, outVal, cachedVal int64
 	if u.InputTokens != nil {
 		inVal = *u.InputTokens
@@ -498,10 +499,15 @@ func (s *Server) recordUsage(r *http.Request, kind, profile string, c router.Can
 	if u.CachedReadTokens != nil {
 		cachedVal = *u.CachedReadTokens
 	}
+	if u.ReasoningTokens != nil {
+		reasoningVal = *u.ReasoningTokens
+	}
 	cost := usage.ComputeCost(r.Context(), s.Store.DB, c.Engine, c.Model, started, usage.TokenCounts{
 		InputTokens:       inVal,
 		OutputTokens:      outVal,
 		CachedInputTokens: cachedVal,
+		ReasoningTokens:   reasoningVal,
+		BreakdownIncluded: true,
 	}, u.CostUSD, "", false)
 	var units *int64
 	unit := ""
@@ -518,10 +524,10 @@ func (s *Server) recordUsage(r *http.Request, kind, profile string, c router.Can
 	if id := requestIDFrom(r); id != "" {
 		logicalID = id
 	}
-	_, insertErr := s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,input_tokens,output_tokens,cached_read_tokens,cached_write_tokens,cached_input_tokens,cost_micros,cost_usd,cost_basis,usage_source,reported_at,request_body,response_body,units,unit,logical_request_id) VALUES($1,$2,$22,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$23,$24,$25) ON CONFLICT DO NOTHING`,
+	_, insertErr := s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,input_tokens,output_tokens,cached_read_tokens,cached_write_tokens,cached_input_tokens,reasoning_tokens,cost_micros,cost_usd,cost_basis,usage_source,reported_at,request_body,response_body,units,unit,logical_request_id) VALUES($1,$2,$22,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$26,$15,$16,$17,$18,$19,$20,$21,$23,$24,$25) ON CONFLICT DO NOTHING`,
 		appID(r), profile, c.Engine, c.AccountID, c.Model, started, time.Since(started).Milliseconds(), status, errorJSON,
 		u.InputTokens, u.OutputTokens, u.CachedReadTokens, u.CachedWriteTokens, u.CachedReadTokens,
-		cost.CostMicros, cost.CostUSD, cost.CostBasis, cost.UsageSource, cost.ReportedAt, requestBody, responseBody, kind, units, nullIfEmpty(unit), logicalID)
+		cost.CostMicros, cost.CostUSD, cost.CostBasis, cost.UsageSource, cost.ReportedAt, requestBody, responseBody, kind, units, nullIfEmpty(unit), logicalID, u.ReasoningTokens)
 	if insertErr != nil {
 		slog.Error("usage record failed", "kind", kind, "profile", profile, "request_id", requestIDFrom(r), "error", insertErr)
 		if s.Metrics != nil {

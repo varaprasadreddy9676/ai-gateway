@@ -178,9 +178,12 @@ func chatBody(accountID, model string, messages []Message, opts ChatOptions, str
 }
 
 type bifrostUsage struct {
-	PromptTokens        *int64   `json:"prompt_tokens"`
-	CompletionTokens    *int64   `json:"completion_tokens"`
-	Cost                *float64 `json:"cost,omitempty"`
+	PromptTokens            *int64   `json:"prompt_tokens"`
+	CompletionTokens        *int64   `json:"completion_tokens"`
+	Cost                    *float64 `json:"cost,omitempty"`
+	CompletionTokensDetails *struct {
+		ReasoningTokens *int64 `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
 	PromptTokensDetails *struct {
 		CachedReadTokens  *int64 `json:"cached_read_tokens"`
 		CachedWriteTokens *int64 `json:"cached_write_tokens"`
@@ -191,6 +194,9 @@ func usageFrom(raw bifrostUsage, extraCost *float64) Usage {
 	out := Usage{InputTokens: raw.PromptTokens, OutputTokens: raw.CompletionTokens, CostUSD: raw.Cost}
 	if out.CostUSD == nil {
 		out.CostUSD = extraCost
+	}
+	if raw.CompletionTokensDetails != nil {
+		out.ReasoningTokens = raw.CompletionTokensDetails.ReasoningTokens
 	}
 	if raw.PromptTokensDetails != nil {
 		out.CachedReadTokens = raw.PromptTokensDetails.CachedReadTokens

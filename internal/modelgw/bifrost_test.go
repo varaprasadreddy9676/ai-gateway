@@ -301,3 +301,21 @@ func TestBifrostSyncForwardsExtraHeaders(t *testing.T) {
 		t.Fatalf("extra headers = %v", headers)
 	}
 }
+
+func TestUsageFromPreservesReasoningAndCacheBreakdown(t *testing.T) {
+	var raw bifrostUsage
+	body := `{"prompt_tokens":1000,"completion_tokens":200,"prompt_tokens_details":{"cached_read_tokens":400},"completion_tokens_details":{"reasoning_tokens":0}}`
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatal(err)
+	}
+	u := usageFrom(raw, nil)
+	if u.ReasoningTokens == nil || *u.ReasoningTokens != 0 {
+		t.Fatal("an explicit zero must be distinguishable from an omitted breakdown")
+	}
+	if u.CachedWriteTokens != nil {
+		t.Fatal("an omitted breakdown must stay nil")
+	}
+	if *u.CachedReadTokens != 400 || *u.InputTokens != 1000 || *u.OutputTokens != 200 {
+		t.Fatalf("usage=%+v", u)
+	}
+}

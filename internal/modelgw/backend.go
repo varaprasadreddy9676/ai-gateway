@@ -63,6 +63,7 @@ type Usage struct {
 	OutputTokens      *int64
 	CachedReadTokens  *int64
 	CachedWriteTokens *int64
+	ReasoningTokens   *int64
 	CostUSD           *float64
 }
 
