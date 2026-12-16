@@ -777,7 +777,9 @@ func streamError(w http.ResponseWriter, f http.Flusher, r *http.Request, err err
 	} else if errors.Is(err, router.ErrNoEligibleAccount) {
 		out = apiError{Type: "no_eligible_account", Message: "no eligible account can run this request", RequestID: requestIDFrom(r), Details: map[string]string{"reason": "no_eligible_account"}}
 	}
-	_ = json.NewEncoder(w).Encode(envelope{Error: out})
+	// SSE-framed so OpenAI-compatible clients receive it as an error event.
+	payload, _ := json.Marshal(envelope{Error: out})
+	_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
 	f.Flush()
 }
 func reportedUsage(t Task) *chatUsage {
