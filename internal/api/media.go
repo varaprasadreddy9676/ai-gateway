@@ -200,6 +200,11 @@ func (s *Server) imageGenerations(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, status, typ, message, nil)
 		return
 	}
+	done, ok := s.reserveSpend(w, r)
+	if !ok {
+		return
+	}
+	defer done()
 	body["model"] = provider.model
 	encoded, _ := json.Marshal(body)
 	started := time.Now()
@@ -257,6 +262,11 @@ func (s *Server) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, status, typ, message, nil)
 		return
 	}
+	done, ok := s.reserveSpend(w, r)
+	if !ok {
+		return
+	}
+	defer done()
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
 	for key, values := range r.MultipartForm.Value {

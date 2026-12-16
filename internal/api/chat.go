@@ -154,6 +154,11 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 		fail(w, r, 503, "model_unavailable", "model engines are unavailable because Bifrost is not configured", nil)
 		return
 	}
+	done, ok := s.reserveSpend(w, r)
+	if !ok {
+		return
+	}
+	defer done()
 	messages := make([]modelgw.Message, len(in.Messages))
 	for i, m := range in.Messages {
 		messages[i] = modelgw.Message{Role: m.Role, Content: chatContentText(m.Content), ContentRaw: m.Content, ToolCalls: m.ToolCalls, ToolCallID: m.ToolCallID, Name: m.Name}

@@ -323,6 +323,14 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 500, "internal", "database error", nil)
 		return
 	}
+	if _, e = admission.Reserve(r.Context(), tx, app, id, admission.ReserveMicros(), 2*time.Hour); e != nil {
+		if budgetFailure(w, r, e) {
+			s.maybeBudgetAlert(r.Context(), app)
+			return
+		}
+		fail(w, r, 500, "internal", "database error", nil)
+		return
+	}
 	fileIDs := in.Input.FileIDs
 	if fileIDs == nil {
 		fileIDs = []string{}

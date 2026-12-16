@@ -56,6 +56,11 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 503, "model_unavailable", "model engines are unavailable because Bifrost is not configured", nil)
 		return
 	}
+	done, ok := s.reserveSpend(w, r)
+	if !ok {
+		return
+	}
+	defer done()
 	tried := map[string]bool{}
 	for {
 		if !isModelEngine(candidate.Engine) {

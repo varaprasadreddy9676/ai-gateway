@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/admission"
 )
@@ -71,4 +72,20 @@ func keyRateFailure(w http.ResponseWriter, r *http.Request, err error) bool {
 		"retry_after_seconds": seconds,
 	})
 	return true
+}
+
+// reserveSpend holds budget for one direct (task-less) paid operation. It answers 429
+// budget_exceeded and returns ok=false when the remaining balance cannot cover it. The returned
+// function drops the hold; call it when the operation ends, whatever the outcome.
+func (s *Server) reserveSpend(w http.ResponseWriter, r *http.Request) (func(), bool) {
+	id, err := admission.ReserveDirect(r.Context(), s.Store.DB, appID(r), admission.ReserveMicros(), 15*time.Minute)
+	if err != nil {
+		if budgetFailure(w, r, err) {
+			s.maybeBudgetAlert(r.Context(), appID(r))
+			return nil, false
+		}
+		internalError(w, r)
+		return nil, false
+	}
+	return func() { admission.Settle(context.WithoutCancel(r.Context()), s.Store.DB, id) }, true
 }
