@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -11,9 +13,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/api"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/audit"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/auth"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/buildinfo"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/logins"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/logstream"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/metrics"
@@ -30,6 +34,23 @@ func main() {
 	setupLogging(os.Stderr)
 	if len(os.Args) < 2 {
 		fatal("usage: gw serve|worker|migrate")
+	}
+	if os.Args[1] == "version" {
+		b, _ := json.Marshal(buildinfo.Get())
+		fmt.Println(string(b))
+		return
+	}
+	if os.Args[1] == "doctor" {
+		dsn := os.Getenv("GW_DATABASE_URL")
+		var pool *pgxpool.Pool
+		var derr error = errors.New("no database url")
+		if dsn != "" {
+			cctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			pool, derr = pgxpool.New(cctx, dsn)
+			cancel()
+		}
+		printDoctor(os.Stdout, runDoctor(context.Background(), os.Getenv, pool, derr), len(os.Args) > 2 && os.Args[2] == "--json")
+		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -78,7 +99,7 @@ func main() {
 			fatal(err)
 		}
 		started := time.Now()
-		if err = heartbeat(ctx, s, "gateway", env("GW_VERSION", "dev"), started); err != nil {
+		if err = heartbeat(ctx, s, "gateway", versionString(), started); err != nil {
 			fatal(err)
 		}
 		var models modelgw.Backend
@@ -88,7 +109,7 @@ func main() {
 				fatal(err)
 			}
 		}
-		go heartbeatLoop(ctx, s, "gateway", env("GW_VERSION", "dev"), started, 15*time.Second)
+		go heartbeatLoop(ctx, s, "gateway", versionString(), started, 15*time.Second)
 		collector := metrics.New(s.DB)
 		if metricsAddr := metrics.ListenAddress(); metricsAddr != "" {
 			if _, err := collector.Serve(ctx, metricsAddr); err != nil {
