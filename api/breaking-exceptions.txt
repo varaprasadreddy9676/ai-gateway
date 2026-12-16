@@ -1,0 +1,3 @@
+# Intentional breaking API changes, one per line, in the exact words the compatibility test prints:
+#   <change> | <deprecated since> | <removal date> | <migration note>
+# An entry is a deliberate, reviewed exception; see docs/COMPATIBILITY.md.
