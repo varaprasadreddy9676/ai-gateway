@@ -120,6 +120,11 @@ reserved for generic capabilities, security, reliability and new engines/provide
 | [Agent execution implementation guide](docs/AGENT-EXECUTION-GUIDE.md) | Proposed generic task execution, sessions, files, provider routing, recovery and release gates |
 | [Deployment test plan](docs/GATEWAY-DEPLOYMENT-TEST-PLAN.md) | A01–A15 release checks and [results sheet](docs/GATEWAY-TEST-RESULTS.csv) |
 | [Development](docs/DEVELOPMENT.md) | Local build and test workflow |
+| [Contributing](CONTRIBUTING.md) | Setup, required checks, where changes go |
+| [Security policy](SECURITY.md) | Private vulnerability reporting, supported versions |
+| [Trust boundaries](docs/TRUST-BOUNDARIES.md) | API-only vs CLI workloads, provider accounts, retention, external processing |
+| [Compatibility](docs/COMPATIBILITY.md) | API versioning policy, breaking-change detection, deprecation, tested feature matrix |
+| [Live transcription](docs/LIVE_TRANSCRIPTION.md) | Streaming transcription protocol (core only) |
 | [Frontend](docs/FRONTEND.md) | Console structure and conventions |
 | [Plugin architecture](docs/PLUGIN-ARCHITECTURE.md) | Engine registry and the phased extensibility plan |
 | [DSH evaluation](docs/DSH-EVALUATION.md) | How DeepSeek Harness was evaluated |

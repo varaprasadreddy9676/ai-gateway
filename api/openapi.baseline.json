@@ -1,0 +1,2436 @@
+{
+ "operations": {
+  "DELETE /admin/v1/accounts/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "204"
+   ]
+  },
+  "DELETE /admin/v1/accounts/{id}/credentials": {
+   "required_params": null,
+   "success_codes": [
+    "204"
+   ]
+  },
+  "DELETE /admin/v1/applications/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "204"
+   ]
+  },
+  "DELETE /admin/v1/applications/{id}/webhook": {
+   "required_params": null,
+   "success_codes": [
+    "204"
+   ]
+  },
+  "DELETE /admin/v1/keys/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "204"
+   ]
+  },
+  "DELETE /admin/v1/logins/{sid}": {
+   "required_params": null,
+   "success_codes": [
+    "204"
+   ]
+  },
+  "DELETE /admin/v1/profiles/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "204"
+   ]
+  },
+  "DELETE /admin/v1/sessions/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "202"
+   ]
+  },
+  "DELETE /admin/v1/usage/prices/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "204"
+   ]
+  },
+  "DELETE /v1/cache": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "DELETE /v1/files/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "204"
+   ]
+  },
+  "DELETE /v1/sessions/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "202",
+    "204"
+   ]
+  },
+  "DELETE /v1/snapshots/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "204"
+   ]
+  },
+  "DELETE /v1/tasks/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/accounts": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/accounts/{id}/details": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/accounts/{id}/models": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/activity/series": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/applications": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/applications/{id}/accounts": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/applications/{id}/details": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/applications/{id}/keys": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/applications/{id}/webhooks/deliveries": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/applications/{id}/webhooks/deliveries/{deliveryID}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/applications/{id}/webhooks/health": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/applications/{id}/workspace-access": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/audit": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/audit/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/auth/callback": {
+   "required_params": null,
+   "success_codes": null
+  },
+  "GET /admin/v1/auth/config": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/auth/login": {
+   "required_params": null,
+   "success_codes": null
+  },
+  "GET /admin/v1/engines": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/logins/{sid}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/logs": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/logs/stream": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/me": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/models": {
+   "required_params": [
+    "query:engine"
+   ],
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/observability/breakdown": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/observability/series": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/observability/summary": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/overview": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/profiles": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/profiles/{id}/revisions": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/profiles/{id}/revisions/{rev}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/requests": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/requests/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/sessions": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/system": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/tasks": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/tasks/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/tasks/{id}/files/{fileID}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/usage": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/usage/prices": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /admin/v1/usage/profiles": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /healthz": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /readyz": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/audio/transcriptions/stream/capabilities": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/batches/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/batches/{id}/events": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/batches/{id}/items": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/batches/{id}/results": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/correlations/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/files/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/files/{id}/content": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/models": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/operations/{key}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/profiles/{profile}/capabilities": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/sessions/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/snapshots/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/tasks/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/tasks/{id}/artifacts": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "GET /v1/tasks/{id}/events": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "PATCH /admin/v1/keys/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /admin/v1/accounts": {
+   "required_params": null,
+   "success_codes": [
+    "201"
+   ]
+  },
+  "POST /admin/v1/accounts/{id}/credentials": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /admin/v1/accounts/{id}/login": {
+   "required_params": null,
+   "success_codes": [
+    "202"
+   ]
+  },
+  "POST /admin/v1/accounts/{id}/models/refresh": {
+   "required_params": null,
+   "success_codes": [
+    "202"
+   ]
+  },
+  "POST /admin/v1/accounts/{id}/test": {
+   "required_params": null,
+   "success_codes": [
+    "202"
+   ]
+  },
+  "POST /admin/v1/applications": {
+   "required_params": null,
+   "success_codes": [
+    "201"
+   ]
+  },
+  "POST /admin/v1/applications/{id}/keys": {
+   "required_params": null,
+   "success_codes": [
+    "201"
+   ]
+  },
+  "POST /admin/v1/applications/{id}/webhooks/deliveries/{deliveryID}/retry": {
+   "required_params": null,
+   "success_codes": [
+    "202"
+   ]
+  },
+  "POST /admin/v1/applications/{id}/webhooks/rotate-secret": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /admin/v1/applications/{id}/workspace-access/apply": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /admin/v1/auth/logout": {
+   "required_params": null,
+   "success_codes": [
+    "204"
+   ]
+  },
+  "POST /admin/v1/auth/token": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /admin/v1/logins/{sid}/input": {
+   "required_params": null,
+   "success_codes": [
+    "204"
+   ]
+  },
+  "POST /admin/v1/profiles": {
+   "required_params": null,
+   "success_codes": [
+    "201"
+   ]
+  },
+  "POST /admin/v1/profiles/{id}/compare": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /admin/v1/profiles/{id}/rollback": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /admin/v1/system/engines/refresh": {
+   "required_params": null,
+   "success_codes": [
+    "202"
+   ]
+  },
+  "POST /admin/v1/tasks/{id}/cancel": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /admin/v1/usage/prices": {
+   "required_params": null,
+   "success_codes": [
+    "201"
+   ]
+  },
+  "POST /v1/audio/speech": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/audio/transcriptions": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/audio/transcriptions/stream": {
+   "required_params": null,
+   "success_codes": null
+  },
+  "POST /v1/audio/translations": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/batches": {
+   "required_params": null,
+   "success_codes": [
+    "202"
+   ]
+  },
+  "POST /v1/batches/{id}/cancel": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/batches/{id}/retry": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/chat/completions": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/embeddings": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/files": {
+   "required_params": null,
+   "success_codes": [
+    "201"
+   ]
+  },
+  "POST /v1/images/edits": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/images/generations": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/moderations": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/profiles/{profile}/preflight": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/rerank": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/responses": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/sessions": {
+   "required_params": null,
+   "success_codes": [
+    "201"
+   ]
+  },
+  "POST /v1/sessions/{id}/messages": {
+   "required_params": null,
+   "success_codes": [
+    "202"
+   ]
+  },
+  "POST /v1/snapshots": {
+   "required_params": null,
+   "success_codes": [
+    "201"
+   ]
+  },
+  "POST /v1/tasks": {
+   "required_params": null,
+   "success_codes": [
+    "200",
+    "202"
+   ]
+  },
+  "POST /v1/tasks/{id}/cancel": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "POST /v1/tasks/{id}/input": {
+   "required_params": null,
+   "success_codes": [
+    "202"
+   ]
+  },
+  "PUT /admin/v1/accounts/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "PUT /admin/v1/applications/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "PUT /admin/v1/applications/{id}/accounts": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "PUT /admin/v1/applications/{id}/webhook": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "PUT /admin/v1/profiles/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  },
+  "PUT /admin/v1/usage/prices/{id}": {
+   "required_params": null,
+   "success_codes": [
+    "200"
+   ]
+  }
+ },
+ "schemas": {
+  "APIError": {
+   "required": [
+    "details",
+    "message",
+    "request_id",
+    "type"
+   ],
+   "properties": [
+    "details",
+    "message",
+    "request_id",
+    "type"
+   ]
+  },
+  "Account": {
+   "required": [
+    "auth_method",
+    "config",
+    "cooldown_until",
+    "created_at",
+    "enabled",
+    "engine",
+    "group_name",
+    "health",
+    "health_detail",
+    "id",
+    "login_expires_at",
+    "max_concurrency",
+    "name",
+    "state_volume"
+   ],
+   "properties": [
+    "auth_method",
+    "config",
+    "cooldown_until",
+    "created_at",
+    "enabled",
+    "engine",
+    "group_name",
+    "health",
+    "health_detail",
+    "id",
+    "login_expires_at",
+    "max_concurrency",
+    "name",
+    "state_volume"
+   ]
+  },
+  "AccountDetailsResponse": {
+   "required": [
+    "account",
+    "active_tasks",
+    "applications",
+    "engine_version",
+    "last_health_check",
+    "login_expires_at",
+    "recent_requests"
+   ],
+   "properties": [
+    "account",
+    "active_tasks",
+    "applications",
+    "engine_version",
+    "last_health_check",
+    "login_expires_at",
+    "recent_requests"
+   ]
+  },
+  "AccountRequest": {
+   "required": [
+    "auth_method",
+    "engine",
+    "name"
+   ],
+   "properties": [
+    "auth_method",
+    "config",
+    "enabled",
+    "engine",
+    "group_name",
+    "max_concurrency",
+    "name"
+   ]
+  },
+  "ActivityBucket": {
+   "required": [
+    "bucket",
+    "failures",
+    "input_tokens",
+    "output_tokens",
+    "requests"
+   ],
+   "properties": [
+    "bucket",
+    "failures",
+    "input_tokens",
+    "output_tokens",
+    "requests"
+   ]
+  },
+  "ActivitySeriesResponse": {
+   "required": [
+    "bucket",
+    "data",
+    "from",
+    "limit",
+    "offset",
+    "to"
+   ],
+   "properties": [
+    "bucket",
+    "data",
+    "from",
+    "limit",
+    "offset",
+    "to"
+   ]
+  },
+  "AdminApplicationKey": {
+   "required": [
+    "created_at",
+    "id",
+    "last_used_at",
+    "prefix",
+    "revoked_at"
+   ],
+   "properties": [
+    "created_at",
+    "id",
+    "last_used_at",
+    "prefix",
+    "revoked_at"
+   ]
+  },
+  "AdminCancelTaskResponse": {
+   "required": [
+    "task"
+   ],
+   "properties": [
+    "task"
+   ]
+  },
+  "AdminRecentRequest": {
+   "required": [
+    "account_id",
+    "duration_ms",
+    "engine",
+    "id",
+    "kind",
+    "profile",
+    "started_at",
+    "status",
+    "task_id"
+   ],
+   "properties": [
+    "account_id",
+    "duration_ms",
+    "engine",
+    "error",
+    "id",
+    "kind",
+    "profile",
+    "started_at",
+    "status",
+    "task_id"
+   ]
+  },
+  "AdminSessionListResponse": {
+   "required": [
+    "data",
+    "limit",
+    "offset"
+   ],
+   "properties": [
+    "data",
+    "limit",
+    "offset"
+   ]
+  },
+  "AdminSessionRow": {
+   "required": [
+    "application",
+    "application_id",
+    "created_at",
+    "delete_requested",
+    "engine",
+    "id",
+    "profile"
+   ],
+   "properties": [
+    "account",
+    "account_id",
+    "agent_session_id",
+    "application",
+    "application_id",
+    "busy_task_id",
+    "created_at",
+    "delete_requested",
+    "engine",
+    "id",
+    "last_used_at",
+    "profile",
+    "workspace",
+    "workspace_copy",
+    "workspace_writable"
+   ]
+  },
+  "AdminTask": {
+   "required": [
+    "account",
+    "application",
+    "attempt",
+    "created_at",
+    "duration_ms",
+    "engine",
+    "finished_at",
+    "id",
+    "profile",
+    "started_at",
+    "status"
+   ],
+   "properties": [
+    "account",
+    "application",
+    "attempt",
+    "created_at",
+    "duration_ms",
+    "engine",
+    "finished_at",
+    "id",
+    "profile",
+    "started_at",
+    "status"
+   ]
+  },
+  "AdminTaskArtifact": {
+   "required": [
+    "content_type",
+    "created_at",
+    "expires_at",
+    "id",
+    "name",
+    "sha256",
+    "size"
+   ],
+   "properties": [
+    "content_type",
+    "created_at",
+    "expires_at",
+    "id",
+    "name",
+    "sha256",
+    "size"
+   ]
+  },
+  "AdminTaskAttempt": {
+   "required": [],
+   "properties": [
+    "account_id",
+    "engine",
+    "model",
+    "status"
+   ]
+  },
+  "AdminTaskDetailsResponse": {
+   "required": [
+    "artifacts",
+    "attempts",
+    "events",
+    "request",
+    "response",
+    "result_summary",
+    "task",
+    "timeline"
+   ],
+   "properties": [
+    "artifacts",
+    "attempts",
+    "events",
+    "request",
+    "response",
+    "result",
+    "result_summary",
+    "task",
+    "timeline"
+   ]
+  },
+  "AdminTaskEvent": {
+   "required": [
+    "created_at",
+    "data",
+    "id",
+    "type"
+   ],
+   "properties": [
+    "created_at",
+    "data",
+    "id",
+    "type"
+   ]
+  },
+  "AdminTaskListResponse": {
+   "required": [
+    "data",
+    "limit",
+    "offset"
+   ],
+   "properties": [
+    "data",
+    "limit",
+    "offset"
+   ]
+  },
+  "AdminTaskResultSummary": {
+   "required": [
+    "artifact_count",
+    "input_tokens",
+    "output_tokens",
+    "text_bytes"
+   ],
+   "properties": [
+    "artifact_count",
+    "input_tokens",
+    "output_tokens",
+    "text_bytes"
+   ]
+  },
+  "AppKeySummary": {
+   "required": [
+    "id",
+    "prefix"
+   ],
+   "properties": [
+    "id",
+    "prefix",
+    "rate_limit_per_minute"
+   ]
+  },
+  "AppKeyUpdateRequest": {
+   "required": [
+    "rate_limit_per_minute"
+   ],
+   "properties": [
+    "rate_limit_per_minute"
+   ]
+  },
+  "Application": {
+   "required": [
+    "allow_workspaces",
+    "disabled",
+    "group_name",
+    "id",
+    "name"
+   ],
+   "properties": [
+    "allow_workspace_writes",
+    "allow_workspaces",
+    "budget_alert_pct",
+    "budget_basis",
+    "budget_usd",
+    "disabled",
+    "group_name",
+    "id",
+    "max_inflight",
+    "name",
+    "priority",
+    "webhook_secret_set",
+    "webhook_url",
+    "workspace_access_mode",
+    "workspace_runner_gid",
+    "workspace_runner_uid"
+   ]
+  },
+  "ApplicationAccountsResponse": {
+   "required": [
+    "account_ids"
+   ],
+   "properties": [
+    "account_ids"
+   ]
+  },
+  "ApplicationDetailsResponse": {
+   "required": [
+    "allowed_accounts",
+    "application",
+    "keys",
+    "last_activity",
+    "request_volume_7d"
+   ],
+   "properties": [
+    "allowed_accounts",
+    "application",
+    "keys",
+    "last_activity",
+    "request_volume_7d"
+   ]
+  },
+  "ApplicationRequest": {
+   "required": [
+    "name"
+   ],
+   "properties": [
+    "allow_workspace_writes",
+    "allow_workspaces",
+    "budget_alert_pct",
+    "budget_basis",
+    "budget_usd",
+    "disabled",
+    "group_name",
+    "max_inflight",
+    "name",
+    "priority",
+    "workspace_access_mode",
+    "workspace_runner_gid",
+    "workspace_runner_uid"
+   ]
+  },
+  "AudioTranscriptionResponse": {
+   "required": [
+    "text"
+   ],
+   "properties": [
+    "text"
+   ]
+  },
+  "AuditEntry": {
+   "required": [
+    "action",
+    "actor",
+    "app_id",
+    "at",
+    "error_type",
+    "id",
+    "ip",
+    "request_id",
+    "resource_id",
+    "resource_type",
+    "status",
+    "summary",
+    "user_agent"
+   ],
+   "properties": [
+    "action",
+    "actor",
+    "after",
+    "app_id",
+    "at",
+    "auth_method",
+    "before",
+    "error_type",
+    "id",
+    "ip",
+    "request_id",
+    "resource_id",
+    "resource_type",
+    "status",
+    "summary",
+    "user_agent"
+   ]
+  },
+  "AuditListResponse": {
+   "required": [
+    "items",
+    "next_cursor"
+   ],
+   "properties": [
+    "items",
+    "next_cursor"
+   ]
+  },
+  "AuthConfig": {
+   "required": [
+    "break_glass_enabled",
+    "oidc_enabled"
+   ],
+   "properties": [
+    "break_glass_enabled",
+    "oidc_enabled"
+   ]
+  },
+  "AuthMe": {
+   "required": [
+    "auth_method",
+    "email",
+    "name",
+    "role",
+    "subject"
+   ],
+   "properties": [
+    "app_ids",
+    "auth_method",
+    "csrf_token",
+    "email",
+    "expires_at",
+    "name",
+    "role",
+    "subject"
+   ]
+  },
+  "AuthMethod": {
+   "required": [],
+   "properties": null
+  },
+  "AuthTokenRequest": {
+   "required": [
+    "token"
+   ],
+   "properties": [
+    "token"
+   ]
+  },
+  "ChatCompletionChoice": {
+   "required": [
+    "finish_reason",
+    "index"
+   ],
+   "properties": [
+    "finish_reason",
+    "index",
+    "message"
+   ]
+  },
+  "ChatCompletionMessage": {
+   "required": [
+    "content",
+    "role"
+   ],
+   "properties": [
+    "content",
+    "role"
+   ]
+  },
+  "ChatCompletionRequest": {
+   "required": [
+    "messages",
+    "model"
+   ],
+   "properties": [
+    "max_tokens",
+    "messages",
+    "model",
+    "stream",
+    "user"
+   ]
+  },
+  "ChatCompletionResponse": {
+   "required": [
+    "choices",
+    "created",
+    "id",
+    "model",
+    "object"
+   ],
+   "properties": [
+    "choices",
+    "created",
+    "id",
+    "model",
+    "object",
+    "usage"
+   ]
+  },
+  "ChatMessageInput": {
+   "required": [
+    "content",
+    "role"
+   ],
+   "properties": [
+    "content",
+    "role"
+   ]
+  },
+  "ChatUsage": {
+   "required": [
+    "completion_tokens",
+    "prompt_tokens",
+    "total_tokens"
+   ],
+   "properties": [
+    "completion_tokens",
+    "prompt_tokens",
+    "total_tokens"
+   ]
+  },
+  "CreateSessionRequest": {
+   "required": [
+    "profile"
+   ],
+   "properties": [
+    "profile",
+    "workspace",
+    "workspace_copy",
+    "workspace_write"
+   ]
+  },
+  "CreateSessionResponse": {
+   "required": [
+    "id"
+   ],
+   "properties": [
+    "id"
+   ]
+  },
+  "CreateSnapshotRequest": {
+   "required": [
+    "file_ids"
+   ],
+   "properties": [
+    "file_ids",
+    "tenant",
+    "ttl_seconds"
+   ]
+  },
+  "CreatedAppKey": {
+   "required": [
+    "id",
+    "key",
+    "prefix"
+   ],
+   "properties": [
+    "id",
+    "key",
+    "prefix",
+    "rate_limit_per_minute"
+   ]
+  },
+  "EmbeddingExtraFields": {
+   "required": [
+    "cost"
+   ],
+   "properties": [
+    "cost"
+   ]
+  },
+  "EmbeddingItem": {
+   "required": [
+    "embedding",
+    "index",
+    "object"
+   ],
+   "properties": [
+    "embedding",
+    "index",
+    "object"
+   ]
+  },
+  "EmbeddingUsage": {
+   "required": [
+    "cost",
+    "prompt_tokens",
+    "total_tokens"
+   ],
+   "properties": [
+    "cost",
+    "prompt_tokens",
+    "total_tokens"
+   ]
+  },
+  "EmbeddingsRequest": {
+   "required": [
+    "input",
+    "model"
+   ],
+   "properties": [
+    "input",
+    "model"
+   ]
+  },
+  "EmbeddingsResponse": {
+   "required": [
+    "data",
+    "extra_fields",
+    "model",
+    "object",
+    "usage"
+   ],
+   "properties": [
+    "data",
+    "extra_fields",
+    "model",
+    "object",
+    "usage"
+   ]
+  },
+  "Engine": {
+   "required": [],
+   "properties": null
+  },
+  "EngineCapabilities": {
+   "required": [
+    "interactiveInput",
+    "reasoningEffort",
+    "sessions",
+    "structuredOutput",
+    "tools",
+    "vision",
+    "workspaceWrite"
+   ],
+   "properties": [
+    "interactiveInput",
+    "maxContextTokens",
+    "maxOutputTokens",
+    "reasoningEffort",
+    "sessions",
+    "speed",
+    "structuredOutput",
+    "tools",
+    "vision",
+    "workspaceWrite"
+   ]
+  },
+  "EngineStatus": {
+   "required": [
+    "auth_methods",
+    "capabilities",
+    "engine",
+    "installed",
+    "version"
+   ],
+   "properties": [
+    "auth_methods",
+    "capabilities",
+    "engine",
+    "installed",
+    "version"
+   ]
+  },
+  "EnginesListResponse": {
+   "required": [
+    "engines"
+   ],
+   "properties": [
+    "engines"
+   ]
+  },
+  "ErrorEnvelope": {
+   "required": [
+    "error"
+   ],
+   "properties": [
+    "error"
+   ]
+  },
+  "FileMetadata": {
+   "required": [
+    "id",
+    "name",
+    "size"
+   ],
+   "properties": [
+    "application_id",
+    "content_type",
+    "created_at",
+    "expires_at",
+    "id",
+    "kind",
+    "name",
+    "sha256",
+    "size",
+    "task_id"
+   ]
+  },
+  "HealthResponse": {
+   "required": [
+    "status"
+   ],
+   "properties": [
+    "status"
+   ]
+  },
+  "ImageGenerationRequest": {
+   "required": [
+    "model",
+    "prompt"
+   ],
+   "properties": [
+    "model",
+    "n",
+    "prompt",
+    "response_format",
+    "size"
+   ]
+  },
+  "ImageGenerationResponse": {
+   "required": [
+    "data"
+   ],
+   "properties": [
+    "created",
+    "data"
+   ]
+  },
+  "InlineFile": {
+   "required": [
+    "name",
+    "text"
+   ],
+   "properties": [
+    "name",
+    "text"
+   ]
+  },
+  "LogEvent": {
+   "required": [
+    "at",
+    "id",
+    "level",
+    "message",
+    "service"
+   ],
+   "properties": [
+    "at",
+    "attrs",
+    "id",
+    "level",
+    "message",
+    "service"
+   ]
+  },
+  "LoginInputRequest": {
+   "required": [
+    "text"
+   ],
+   "properties": [
+    "text"
+   ]
+  },
+  "LoginSession": {
+   "required": [
+    "account_id",
+    "created_at",
+    "finished_at",
+    "id",
+    "output",
+    "status",
+    "user_code",
+    "verification_url"
+   ],
+   "properties": [
+    "account_id",
+    "created_at",
+    "finished_at",
+    "id",
+    "output",
+    "status",
+    "user_code",
+    "verification_url"
+   ]
+  },
+  "LogsResponse": {
+   "required": [
+    "limit",
+    "logs"
+   ],
+   "properties": [
+    "limit",
+    "logs"
+   ]
+  },
+  "ModelItem": {
+   "required": [
+    "id",
+    "object",
+    "owned_by"
+   ],
+   "properties": [
+    "capabilities",
+    "id",
+    "object",
+    "owned_by"
+   ]
+  },
+  "ModelListResponse": {
+   "required": [
+    "data",
+    "object"
+   ],
+   "properties": [
+    "data",
+    "object"
+   ]
+  },
+  "ModelPrice": {
+   "required": [
+    "cached_input_micros_per_1m",
+    "created_at",
+    "effective_from",
+    "engine",
+    "id",
+    "input_micros_per_1m",
+    "model",
+    "output_micros_per_1m",
+    "reasoning_micros_per_1m"
+   ],
+   "properties": [
+    "cached_input_micros_per_1m",
+    "created_at",
+    "effective_from",
+    "engine",
+    "id",
+    "input_micros_per_1m",
+    "model",
+    "output_micros_per_1m",
+    "reasoning_micros_per_1m"
+   ]
+  },
+  "ModelPriceInput": {
+   "required": [
+    "engine",
+    "model"
+   ],
+   "properties": [
+    "cached_input_micros_per_1m",
+    "effective_from",
+    "engine",
+    "input_micros_per_1m",
+    "model",
+    "output_micros_per_1m",
+    "reasoning_micros_per_1m"
+   ]
+  },
+  "ModelPriceListResponse": {
+   "required": [
+    "items"
+   ],
+   "properties": [
+    "items"
+   ]
+  },
+  "ObservabilityBreakdownItem": {
+   "required": [
+    "cost_usd",
+    "failures",
+    "inflight",
+    "input_tokens",
+    "key",
+    "label",
+    "output_tokens",
+    "p95_ms",
+    "tasks"
+   ],
+   "properties": [
+    "cost_usd",
+    "failures",
+    "inflight",
+    "input_tokens",
+    "key",
+    "label",
+    "output_tokens",
+    "p95_ms",
+    "tasks"
+   ]
+  },
+  "ObservabilityBreakdownResponse": {
+   "required": [
+    "group_by",
+    "items",
+    "window"
+   ],
+   "properties": [
+    "group_by",
+    "items",
+    "window"
+   ]
+  },
+  "ObservabilitySeriesResponse": {
+   "required": [
+    "metric",
+    "points",
+    "step",
+    "window"
+   ],
+   "properties": [
+    "metric",
+    "points",
+    "step",
+    "window"
+   ]
+  },
+  "ObservabilitySummary": {
+   "required": [
+    "accounts",
+    "generated_at",
+    "queue",
+    "requests",
+    "tasks",
+    "window",
+    "workers"
+   ],
+   "properties": [
+    "accounts",
+    "generated_at",
+    "queue",
+    "requests",
+    "tasks",
+    "window",
+    "workers"
+   ]
+  },
+  "OverviewIssue": {
+   "required": [
+    "type"
+   ],
+   "properties": [
+    "account",
+    "account_id",
+    "at",
+    "last_heartbeat",
+    "type",
+    "until"
+   ]
+  },
+  "OverviewResponse": {
+   "required": [
+    "active_tasks",
+    "bifrost_status",
+    "connected_accounts",
+    "failures",
+    "from",
+    "issues",
+    "issues_total",
+    "limit",
+    "offset",
+    "queued_tasks",
+    "requests",
+    "success_rate",
+    "to",
+    "worker_last_heartbeat"
+   ],
+   "properties": [
+    "active_tasks",
+    "bifrost_status",
+    "connected_accounts",
+    "failures",
+    "from",
+    "issues",
+    "issues_total",
+    "limit",
+    "offset",
+    "queued_tasks",
+    "requests",
+    "success_rate",
+    "to",
+    "worker_last_heartbeat"
+   ]
+  },
+  "Profile": {
+   "required": [
+    "defaults",
+    "id",
+    "kind",
+    "name",
+    "targets",
+    "timeout_s"
+   ],
+   "properties": [
+    "capability",
+    "defaults",
+    "id",
+    "kind",
+    "name",
+    "policy",
+    "required_capabilities",
+    "targets",
+    "timeout_s"
+   ]
+  },
+  "ProfileCapabilitiesResponse": {
+   "required": [
+    "available",
+    "limits",
+    "profile",
+    "targets",
+    "timeout_seconds"
+   ],
+   "properties": [
+    "available",
+    "limits",
+    "profile",
+    "targets",
+    "timeout_seconds"
+   ]
+  },
+  "ProfileCapabilityTarget": {
+   "required": [
+    "capabilities",
+    "engine",
+    "model",
+    "status"
+   ],
+   "properties": [
+    "capabilities",
+    "cooldown_until",
+    "engine",
+    "model",
+    "status"
+   ]
+  },
+  "ProfilePolicy": {
+   "required": [],
+   "properties": [
+    "allowed_tools",
+    "sandbox"
+   ]
+  },
+  "ProfileRequest": {
+   "required": [
+    "kind",
+    "name",
+    "targets"
+   ],
+   "properties": [
+    "capability",
+    "defaults",
+    "kind",
+    "name",
+    "policy",
+    "required_capabilities",
+    "targets",
+    "timeout_s"
+   ]
+  },
+  "ProfileTarget": {
+   "required": [
+    "engine",
+    "model"
+   ],
+   "properties": [
+    "account_id",
+    "allow_custom_model",
+    "effort",
+    "engine",
+    "model",
+    "speed"
+   ]
+  },
+  "ProfileUsageResponse": {
+   "required": [
+    "from",
+    "profiles",
+    "to"
+   ],
+   "properties": [
+    "from",
+    "profiles",
+    "to"
+   ]
+  },
+  "ProfileUsageRow": {
+   "required": [
+    "profile",
+    "requests"
+   ],
+   "properties": [
+    "cached_read_tokens",
+    "cached_write_tokens",
+    "cost_usd",
+    "failures",
+    "input_tokens",
+    "output_tokens",
+    "p50_ms",
+    "p95_ms",
+    "profile",
+    "requests",
+    "success_rate"
+   ]
+  },
+  "QueueStats": {
+   "required": [
+    "depth",
+    "oldest_seconds"
+   ],
+   "properties": [
+    "depth",
+    "oldest_seconds"
+   ]
+  },
+  "ReadyResponse": {
+   "required": [
+    "checks",
+    "status"
+   ],
+   "properties": [
+    "checks",
+    "status"
+   ]
+  },
+  "RequestListResponse": {
+   "required": [
+    "data",
+    "limit",
+    "offset"
+   ],
+   "properties": [
+    "data",
+    "limit",
+    "offset"
+   ]
+  },
+  "RequestRow": {
+   "required": [
+    "application_id",
+    "duration_ms",
+    "id",
+    "kind",
+    "profile",
+    "started_at",
+    "status"
+   ],
+   "properties": [
+    "account_id",
+    "application_id",
+    "cached_input_tokens",
+    "cached_read_tokens",
+    "cached_write_tokens",
+    "cost_basis",
+    "cost_micros",
+    "cost_usd",
+    "duration_ms",
+    "engine",
+    "error",
+    "id",
+    "input_tokens",
+    "kind",
+    "model",
+    "output_tokens",
+    "profile",
+    "reasoning_tokens",
+    "reported_at",
+    "started_at",
+    "status",
+    "task_id",
+    "usage_source"
+   ]
+  },
+  "ServiceStatus": {
+   "required": [
+    "actions",
+    "detail",
+    "last_check",
+    "managed",
+    "name",
+    "status",
+    "uptime_s",
+    "version"
+   ],
+   "properties": [
+    "actions",
+    "detail",
+    "last_check",
+    "managed",
+    "name",
+    "status",
+    "uptime_s",
+    "version"
+   ]
+  },
+  "Session": {
+   "required": [
+    "context_version",
+    "created_at",
+    "engine",
+    "id",
+    "profile",
+    "turns"
+   ],
+   "properties": [
+    "account_id",
+    "agent_session_id",
+    "context_version",
+    "created_at",
+    "engine",
+    "id",
+    "last_used_at",
+    "profile",
+    "turns"
+   ]
+  },
+  "SessionMessageRequest": {
+   "required": [
+    "input"
+   ],
+   "properties": [
+    "input",
+    "output_schema"
+   ]
+  },
+  "SessionTurn": {
+   "required": [
+    "created_at",
+    "instructions",
+    "sequence",
+    "status",
+    "task_id"
+   ],
+   "properties": [
+    "created_at",
+    "instructions",
+    "sequence",
+    "status",
+    "task_id",
+    "text"
+   ]
+  },
+  "SetCredentialsRequest": {
+   "required": [
+    "api_key"
+   ],
+   "properties": [
+    "api_key"
+   ]
+  },
+  "Snapshot": {
+   "required": [
+    "created_at",
+    "digest",
+    "expires_at",
+    "file_ids",
+    "id"
+   ],
+   "properties": [
+    "created_at",
+    "digest",
+    "expires_at",
+    "file_ids",
+    "id",
+    "revoked_at",
+    "tenant"
+   ]
+  },
+  "StartLoginResponse": {
+   "required": [
+    "session"
+   ],
+   "properties": [
+    "session"
+   ]
+  },
+  "StatusResponse": {
+   "required": [
+    "status"
+   ],
+   "properties": [
+    "status"
+   ]
+  },
+  "SubmitTaskRequest": {
+   "required": [
+    "input",
+    "profile"
+   ],
+   "properties": [
+    "input",
+    "output_schema",
+    "profile",
+    "session_id"
+   ]
+  },
+  "SystemStatusResponse": {
+   "required": [
+    "engines",
+    "services",
+    "worker"
+   ],
+   "properties": [
+    "config",
+    "engines",
+    "queue",
+    "services",
+    "worker",
+    "workers"
+   ]
+  },
+  "Task": {
+   "required": [
+    "attempt",
+    "created_at",
+    "id",
+    "input",
+    "profile",
+    "status"
+   ],
+   "properties": [
+    "attempt",
+    "created_at",
+    "engine",
+    "error",
+    "finished_at",
+    "id",
+    "input",
+    "profile",
+    "result",
+    "session_id",
+    "started_at",
+    "status"
+   ]
+  },
+  "TaskArtifact": {
+   "required": [
+    "name",
+    "size"
+   ],
+   "properties": [
+    "name",
+    "size"
+   ]
+  },
+  "TaskErrorBody": {
+   "required": [
+    "error_code",
+    "message",
+    "recovery",
+    "retryable",
+    "stage"
+   ],
+   "properties": [
+    "engine",
+    "error_code",
+    "message",
+    "recovery",
+    "request_id",
+    "retry_after_seconds",
+    "retry_after_source",
+    "retryable",
+    "stage",
+    "type"
+   ]
+  },
+  "TaskInput": {
+   "required": [
+    "instructions"
+   ],
+   "properties": [
+    "file_ids",
+    "files",
+    "instructions",
+    "snapshot_digest",
+    "snapshot_id",
+    "source_revision",
+    "tenant",
+    "workspace",
+    "workspace_mode",
+    "workspace_revision"
+   ]
+  },
+  "TaskInputRequest": {
+   "required": [
+    "text"
+   ],
+   "properties": [
+    "text"
+   ]
+  },
+  "TaskResult": {
+   "required": [
+    "text"
+   ],
+   "properties": [
+    "files",
+    "input_tokens",
+    "output_tokens",
+    "session_id",
+    "structured",
+    "text"
+   ]
+  },
+  "UploadedFile": {
+   "required": [
+    "id",
+    "name",
+    "size"
+   ],
+   "properties": [
+    "id",
+    "name",
+    "size"
+   ]
+  },
+  "UsageGroup": {
+   "required": [
+    "cached_input_tokens",
+    "failures",
+    "input_tokens",
+    "key",
+    "output_tokens",
+    "reasoning_tokens",
+    "requests"
+   ],
+   "properties": [
+    "cached_input_tokens",
+    "cost_micros",
+    "cost_usd",
+    "duration_ms",
+    "failures",
+    "input_tokens",
+    "key",
+    "label",
+    "output_tokens",
+    "reasoning_tokens",
+    "requests"
+   ]
+  },
+  "UsageSummary": {
+   "required": [
+    "duration_ms",
+    "failures",
+    "input_tokens",
+    "output_tokens",
+    "requests"
+   ],
+   "properties": [
+    "cached_input_tokens",
+    "cached_read_tokens",
+    "cached_write_tokens",
+    "cost_micros",
+    "cost_usd",
+    "duration_ms",
+    "failures",
+    "group_by",
+    "groups",
+    "input_tokens",
+    "output_tokens",
+    "reasoning_tokens",
+    "requests"
+   ]
+  },
+  "WebhookDelivery": {
+   "required": [
+    "application_id",
+    "attempts",
+    "created_at",
+    "event",
+    "id",
+    "last_error",
+    "payload",
+    "status"
+   ],
+   "properties": [
+    "application_id",
+    "attempts",
+    "created_at",
+    "delivered_at",
+    "event",
+    "id",
+    "last_error",
+    "last_status_code",
+    "next_attempt_at",
+    "payload",
+    "request_headers",
+    "response_snippet",
+    "status",
+    "task_id"
+   ]
+  },
+  "WebhookDeliveryListResponse": {
+   "required": [
+    "items",
+    "next_cursor"
+   ],
+   "properties": [
+    "items",
+    "next_cursor"
+   ]
+  },
+  "WebhookHealthSummary": {
+   "required": [
+    "configured",
+    "dead",
+    "delivered",
+    "pending",
+    "retry",
+    "total"
+   ],
+   "properties": [
+    "configured",
+    "dead",
+    "delivered",
+    "key_id",
+    "last_failure_at",
+    "last_success_at",
+    "pending",
+    "prev_key_id",
+    "retry",
+    "secret_expires_at",
+    "total",
+    "url"
+   ]
+  },
+  "WebhookRotationResult": {
+   "required": [
+    "key_id",
+    "overlap_expires_at",
+    "secret"
+   ],
+   "properties": [
+    "key_id",
+    "overlap_expires_at",
+    "prev_key_id",
+    "secret"
+   ]
+  },
+  "WebhookSetRequest": {
+   "required": [
+    "url"
+   ],
+   "properties": [
+    "secret",
+    "url"
+   ]
+  },
+  "WebhookSetResponse": {
+   "required": [
+    "secret_set",
+    "url"
+   ],
+   "properties": [
+    "secret_set",
+    "url"
+   ]
+  },
+  "WorkerRow": {
+   "required": [
+    "age_seconds",
+    "last_seen",
+    "leader",
+    "role",
+    "running_tasks",
+    "started_at",
+    "status",
+    "version",
+    "worker_id"
+   ],
+   "properties": [
+    "age_seconds",
+    "last_seen",
+    "leader",
+    "role",
+    "running_tasks",
+    "started_at",
+    "status",
+    "version",
+    "worker_id"
+   ]
+  },
+  "WorkerSummary": {
+   "required": [
+    "last_heartbeat",
+    "online"
+   ],
+   "properties": [
+    "last_heartbeat",
+    "online"
+   ]
+  },
+  "WorkspaceAccessApplyRequest": {
+   "required": [],
+   "properties": [
+    "path",
+    "recursive",
+    "root"
+   ]
+  },
+  "WorkspaceAccessInfo": {
+   "required": [
+    "application_id",
+    "mode",
+    "roots",
+    "runner_gid",
+    "runner_uid"
+   ],
+   "properties": [
+    "application_id",
+    "last_operation",
+    "mode",
+    "roots",
+    "runner_gid",
+    "runner_uid"
+   ]
+  },
+  "WorkspaceAccessOp": {
+   "required": [
+    "actor",
+    "created_at",
+    "dirs_updated",
+    "files_updated",
+    "id",
+    "mode",
+    "recursive",
+    "rel_path",
+    "resolved_path",
+    "root_path",
+    "runner_gid",
+    "runner_uid",
+    "status"
+   ],
+   "properties": [
+    "actor",
+    "created_at",
+    "dirs_updated",
+    "error",
+    "files_updated",
+    "id",
+    "mode",
+    "recursive",
+    "rel_path",
+    "resolved_path",
+    "root_path",
+    "runner_gid",
+    "runner_uid",
+    "status"
+   ]
+  }
+ }
+}
