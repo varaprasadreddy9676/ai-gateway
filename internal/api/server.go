@@ -168,6 +168,7 @@ func (s *Server) Handler() http.Handler {
 		r.Delete("/tasks/{id}", s.cancelTask)
 		r.Post("/tasks/{id}/cancel", s.cancelTaskIdempotent)
 		r.Post("/chat/completions", s.idempotent("/v1/chat/completions", s.chatCompletions))
+		r.Post("/responses", s.idempotent("/v1/responses", s.responses))
 		r.Post("/embeddings", s.idempotent("/v1/embeddings", s.embeddings))
 		r.Post("/images/generations", s.idempotent("/v1/images/generations", s.imageGenerations))
 		r.Post("/audio/transcriptions", s.idempotent("/v1/audio/transcriptions", s.audioTranscriptions))
