@@ -620,3 +620,11 @@ When a chat request promises a shape (`response_format` of `json_object`, or `js
 The reply carries `output` items (`message` with `output_text`, and `function_call`), `status`, and `usage` (`input_tokens`, `output_tokens`, `total_tokens`, `input_tokens_details.cached_tokens`). Idempotency, deadlines, budget reservation, routing policy and request correlation behave as for `/v1/chat/completions`, which this route reuses. Stream errors on `/v1/chat/completions` are now framed as `data:` events as well.
 
 Compatibility status: the field matrix above is covered by contract tests against a mock upstream (instruction role, content order, explicit zero sampling values, usage mapping, event order, failure events). `TestOpenAIPythonSDKResponses` additionally runs the real `openai==1.109.1` Python SDK against the adapter (`GW_SDK_TESTS=1`, set in CI): `responses.create` and `responses.stream` parse `output_text`, usage including cached tokens, streamed events and the field-level `unsupported_parameter` error. The TypeScript SDK and the async Python client are not part of CI yet.
+
+## Correlation ids
+
+Send `X-Correlation-ID` (1-128 characters of letters, digits, `.`, `_`, `:`, `-`) on chat, embedding, media, Responses and task calls to group independent calls of one workflow. It is opaque, scoped to your application (another application using the same value cannot read your records), stored with each request and propagated to queued tasks. It never deduplicates requests (use `Idempotency-Key` for that), is not a trace span or request id, and is never a metric label. Invalid values return `400 invalid_correlation_id`.
+
+`GET /v1/correlations/{id}` returns one workflow with its logical `requests`, every `attempt` (fallbacks and retries are separate attempts), `failed_attempts`, token totals, `cost_micros_known`, `attempts_with_unknown_cost`, `billable_attempt_ms` (sum over attempts) and `wall_ms` (first start to last finish, so overlapping work counts once). No prompts, filenames or credentials are returned.
+
+Not yet covered by #29: queue-wait and first-token fields in the console, percentile dashboards, and a console view of this aggregate.
