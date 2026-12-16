@@ -80,7 +80,9 @@ func testServerWithModelGW(t *testing.T, backend modelgw.Backend, submitters ...
 	if len(submitters) > 0 {
 		tasks = submitters[0]
 	}
-	ts := httptest.NewServer((&Server{Store: apiTestStore, AdminToken: tokenPath, ModelGW: backend, Tasks: tasks, Sessions: sessions.New(apiTestStore.DB, nil)}).Handler())
+	srv := &Server{Store: apiTestStore, AdminToken: tokenPath, ModelGW: backend, Tasks: tasks, Sessions: sessions.New(apiTestStore.DB, nil)}
+	lastTestServer = srv
+	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts, "test-admin-secret"
 }
@@ -419,3 +421,6 @@ func TestProfileErrorNamesTheProblem(t *testing.T) {
 		t.Fatal("non-validation errors must not leak a reason")
 	}
 }
+
+// lastTestServer is the Server behind the most recent testServerWithModelGW call.
+var lastTestServer *Server

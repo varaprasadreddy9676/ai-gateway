@@ -95,7 +95,9 @@ func main() {
 				fatal("metrics listener: ", err)
 			}
 		}
-		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: (&api.Server{Store: s, AdminToken: path, River: producer, Tasks: &api.DBSubmitter{DB: s.DB, River: producer}, Logins: loginService, ModelGW: models, Sessions: sessions.New(s.DB, nil), Metrics: collector}).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+		apiServer := &api.Server{Store: s, AdminToken: path, River: producer, Tasks: &api.DBSubmitter{DB: s.DB, River: producer}, Logins: loginService, ModelGW: models, Sessions: sessions.New(s.DB, nil), Metrics: collector}
+		go apiServer.RunBatches(ctx)
+		srv := &http.Server{Addr: env("GW_LISTEN", ":8080"), Handler: apiServer.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 		listener, listenErr := net.Listen("tcp", srv.Addr)
 		if listenErr != nil {
 			fatal(listenErr)

@@ -3407,6 +3407,222 @@ paths:
         '404':
           $ref: '#/components/responses/ErrorResponse'
 
+  /v1/batches:
+    post:
+      tags:
+        - Public - Models
+      summary: Create a durable asynchronous batch of chat requests
+      description: |
+        Stores up to `GW_BATCH_MAX_ITEMS` (10000) chat requests and processes them in the background with bounded parallelism (`parallelism`, capped by `GW_BATCH_MAX_PARALLELISM`). Each item runs through the normal chat path (routing policy, budget reservation, structured-output validation, usage accounting) and carries the batch id as its correlation id. Item ids are client-chosen (or `item-N`), unique per batch. Items that finished are never re-run after a restart; only items in flight when a worker stopped are re-run once their 60 second lease lapses. Supports `Idempotency-Key`.
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile, items]
+              properties:
+                profile:
+                  type: string
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [body]
+                    properties:
+                      id:
+                        type: string
+                      body:
+                        type: object
+                parallelism:
+                  type: integer
+                expires_in_seconds:
+                  type: integer
+      responses:
+        '202':
+          description: Batch accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/batches/{id}:
+    get:
+      tags:
+        - Public - Models
+      summary: Get batch status, item counts and token usage
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Batch.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/batches/{id}/items:
+    get:
+      tags:
+        - Public - Models
+      summary: List item statuses and per-item errors (no payloads)
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: after
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Items.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/batches/{id}/results:
+    get:
+      tags:
+        - Public - Models
+      summary: Download finished items as NDJSON in submission order
+      description: Returns `410 batch_expired` once results have expired; expired payloads are deleted.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One JSON object per line.
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '410':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/batches/{id}/events:
+    get:
+      tags:
+        - Public - Models
+      summary: Read batch events from a resumable cursor
+      description: Pass the returned `cursor` as `after` to continue; cursors only grow.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: after
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Events.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/batches/{id}/cancel:
+    post:
+      tags:
+        - Public - Models
+      summary: Cancel pending and running items
+      description: Pending items are cancelled immediately; a running item is stopped and whatever it produces afterwards is discarded.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Batch after cancellation.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/batches/{id}/retry:
+    post:
+      tags:
+        - Public - Models
+      summary: Re-queue failed items (all, or those in item_ids)
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                item_ids:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Batch after re-queueing.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+
   /v1/snapshots:
     post:
       tags:

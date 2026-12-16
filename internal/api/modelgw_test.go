@@ -29,6 +29,7 @@ type fakeModelBackend struct {
 	calledAccount, calledModel string
 	gotOptions                 modelgw.ChatOptions
 	gotMessages                []modelgw.Message
+	chatFn                     func([]modelgw.Message) (modelgw.Completion, error)
 }
 
 type openAIMockBackend struct{ base string }
@@ -114,6 +115,9 @@ func (f *fakeModelBackend) Chat(_ context.Context, id, m string, messages []mode
 	f.calledAccount, f.calledModel = id, m
 	f.gotOptions, f.gotMessages = opts, messages
 	f.chatCalls++
+	if f.chatFn != nil {
+		return f.chatFn(messages)
+	}
 	if err := f.errorByAccount[id]; err != nil {
 		return modelgw.Completion{}, err
 	}
