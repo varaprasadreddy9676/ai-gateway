@@ -279,7 +279,11 @@ func (s *Server) saveTaskClientRequestID(r *http.Request, taskID string) {
 	}
 }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	limit := int64(2 << 20)
+	if v, ok := r.Context().Value(bodyLimitKey{}).(int64); ok && v > 0 {
+		limit = v
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if e := d.Decode(v); e != nil {

@@ -72,7 +72,7 @@ func TestResponsesRejectsUnsupportedFeaturesWithFieldAndNoBilling(t *testing.T) 
 		{`"conversation":{"id":"c"},"input":"hi"`, "conversation"},
 		{`"background":true,"input":"hi"`, "background"},
 		{`"tools":[{"type":"web_search"}],"input":"hi"`, "tools[0].type"},
-		{`"input":[{"role":"user","content":[{"type":"input_file","file_id":"f"}]}]`, "input[0].content[0]"},
+		{`"input":[{"role":"user","content":[{"type":"input_file","file_id":"missing"}]}]`, "input[0].content[0].file_id"},
 		{`"input":[{"type":"computer_call"}]`, "input[0].type"},
 		{`"reasoning":{"effort":"high"},"input":"hi"`, "reasoning"},
 		{`"text":{"format":{"type":"json_schema","name":"x"}},"input":"hi"`, "text.format.schema"},

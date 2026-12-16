@@ -55,7 +55,7 @@ func unsupported(field, why string) *responsesError {
 }
 
 // toChatRequest maps a Responses request to a chat request.
-func (in *responsesRequest) toChatRequest() (chatRequest, *responsesError) {
+func (in *responsesRequest) toChatRequest(fr *fileResolver) (chatRequest, *responsesError) {
 	out := chatRequest{Model: in.Model, Stream: in.Stream, Temperature: in.Temperature, TopP: in.TopP, User: in.User}
 	switch {
 	case in.PreviousResponseID != nil:
@@ -147,7 +147,7 @@ func (in *responsesRequest) toChatRequest() (chatRequest, *responsesError) {
 		return out, unsupported("input", "must be a string or a non-empty array of messages")
 	}
 	for i, item := range items {
-		msg, err := convertInputItem(i, item)
+		msg, err := convertInputItem(i, item, fr)
 		if err != nil {
 			return out, err
 		}
@@ -156,7 +156,7 @@ func (in *responsesRequest) toChatRequest() (chatRequest, *responsesError) {
 	return out, nil
 }
 
-func convertInputItem(i int, item map[string]json.RawMessage) (chatMessage, *responsesError) {
+func convertInputItem(i int, item map[string]json.RawMessage, fr *fileResolver) (chatMessage, *responsesError) {
 	field := fmt.Sprintf("input[%d]", i)
 	var typ string
 	_ = json.Unmarshal(item["type"], &typ)
@@ -205,8 +205,16 @@ func convertInputItem(i int, item map[string]json.RawMessage) (chatMessage, *res
 			parts = append(parts, map[string]any{"type": "text", "text": t})
 		case "input_image":
 			var url string
+			if _, hasID := b["file_id"]; hasID {
+				part, perr := fr.resolve(bfield, b, true)
+				if perr != nil {
+					return chatMessage{}, perr
+				}
+				parts = append(parts, part)
+				continue
+			}
 			if json.Unmarshal(b["image_url"], &url) != nil || url == "" {
-				return chatMessage{}, unsupported(bfield+".image_url", "a URL or data URL string is required; file_id images are not supported yet")
+				return chatMessage{}, unsupported(bfield+".image_url", "a URL, data URL or file_id is required")
 			}
 			part := map[string]any{"url": url}
 			var detail string
@@ -215,7 +223,11 @@ func convertInputItem(i int, item map[string]json.RawMessage) (chatMessage, *res
 			}
 			parts = append(parts, map[string]any{"type": "image_url", "image_url": part})
 		case "input_file":
-			return chatMessage{}, unsupported(bfield, "input_file is not supported yet")
+			part, perr := fr.resolve(bfield, b, false)
+			if perr != nil {
+				return chatMessage{}, perr
+			}
+			parts = append(parts, part)
 		case "refusal":
 			var t string
 			_ = json.Unmarshal(b["refusal"], &t)
@@ -229,6 +241,7 @@ func convertInputItem(i int, item map[string]json.RawMessage) (chatMessage, *res
 }
 
 func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
+	r = withBodyLimit(r, responsesBodyLimit())
 	var in responsesRequest
 	if !decode(w, r, &in) {
 		return
@@ -237,7 +250,12 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_request", "model is required", map[string]string{"field": "model"})
 		return
 	}
-	chat, perr := in.toChatRequest()
+	fs, ferr := s.fileStore()
+	if ferr != nil {
+		internalError(w, r)
+		return
+	}
+	chat, perr := in.toChatRequest(&fileResolver{ctx: r.Context(), app: appID(r), fs: fs})
 	if perr != nil {
 		fail(w, r, 400, "unsupported_parameter", perr.Message, map[string]string{"field": perr.Field})
 		return
