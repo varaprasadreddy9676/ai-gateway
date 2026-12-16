@@ -7,8 +7,6 @@ import (
 	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
 	"net/http"
-	"os"
-	"strconv"
 )
 
 // embeddingLimits bounds one request. Both are configurable; defaults are conservative.
@@ -20,13 +18,6 @@ func loadEmbeddingLimits() embeddingLimits {
 		maxItemBytes:  int(envInt64Value("GW_EMBEDDING_MAX_ITEM_BYTES", 64<<10)),
 		maxTotalBytes: int(envInt64Value("GW_EMBEDDING_MAX_TOTAL_BYTES", 1<<20)),
 	}
-}
-
-func envInt64Value(key string, def int64) int64 {
-	if n, err := strconv.ParseInt(os.Getenv(key), 10, 64); err == nil && n > 0 {
-		return n
-	}
-	return def
 }
 
 // validate reports the first problem with input as (index, reason). index is -1 for batch-level limits.
