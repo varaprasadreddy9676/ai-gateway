@@ -149,6 +149,8 @@ type Target struct {
 	Effort           string  `json:"effort,omitempty"`
 	Speed            string  `json:"speed,omitempty"`
 	AllowCustomModel bool    `json:"allow_custom_model,omitempty"`
+	// EmbeddingSpace identifies the vector space this target produces (e.g. "acme-embed-v3:768:l2:float").
+	EmbeddingSpace string `json:"embedding_space,omitempty"`
 }
 type AccountModel struct {
 	AccountID        string                     `json:"account_id,omitempty"`
@@ -191,8 +193,11 @@ type Profile struct {
 	Policy               json.RawMessage `json:"policy,omitempty"`
 	TimeoutS             int             `json:"timeout_s"`
 	// RoutingMode is model_only, agent_only or mixed (legacy default); it limits which engine class may serve the profile.
-	RoutingMode string   `json:"routing_mode"`
-	Targets     []Target `json:"targets"`
+	RoutingMode string `json:"routing_mode"`
+	// EmbeddingSpace and EmbeddingDimensions pin the vector space an embeddings profile may serve.
+	EmbeddingSpace      string   `json:"embedding_space,omitempty"`
+	EmbeddingDimensions int      `json:"embedding_dimensions,omitempty"`
+	Targets             []Target `json:"targets"`
 }
 type UsageFilter struct{ Application, Account, Engine, Profile, From, To, CostBasis string }
 type UsageSummary struct {
@@ -338,9 +343,9 @@ func (s *Store) SaveProfile(ctx context.Context, p Profile, create bool) error {
 		reqCaps = []byte("[]")
 	}
 	if create {
-		_, err = tx.Exec(ctx, `INSERT INTO profiles(id,name,kind,capability,defaults,timeout_s,policy,required_capabilities,routing_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE(NULLIF($9,''),'mixed'))`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy, reqCaps, p.RoutingMode)
+		_, err = tx.Exec(ctx, `INSERT INTO profiles(id,name,kind,capability,defaults,timeout_s,policy,required_capabilities,routing_mode,embedding_space,embedding_dimensions) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE(NULLIF($9,''),'mixed'),$10,$11)`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy, reqCaps, p.RoutingMode, p.EmbeddingSpace, p.EmbeddingDimensions)
 	} else {
-		tag, e := tx.Exec(ctx, `UPDATE profiles SET name=$2,kind=$3,capability=$4,defaults=$5,timeout_s=$6,policy=$7,required_capabilities=$8,routing_mode=COALESCE(NULLIF($9,''),routing_mode) WHERE id=$1`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy, reqCaps, p.RoutingMode)
+		tag, e := tx.Exec(ctx, `UPDATE profiles SET name=$2,kind=$3,capability=$4,defaults=$5,timeout_s=$6,policy=$7,required_capabilities=$8,routing_mode=COALESCE(NULLIF($9,''),routing_mode),embedding_space=$10,embedding_dimensions=$11 WHERE id=$1`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy, reqCaps, p.RoutingMode, p.EmbeddingSpace, p.EmbeddingDimensions)
 		err = e
 		if err == nil && tag.RowsAffected() == 0 {
 			return pgx.ErrNoRows
@@ -353,7 +358,7 @@ func (s *Store) SaveProfile(ctx context.Context, p Profile, create bool) error {
 		if err != nil {
 			break
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO profile_targets(profile_id,position,engine,model,account_id,effort,speed,allow_custom_model) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, p.ID, i, t.Engine, t.Model, t.AccountID, t.Effort, speedDefault(t.Speed), t.AllowCustomModel)
+		_, err = tx.Exec(ctx, `INSERT INTO profile_targets(profile_id,position,engine,model,account_id,effort,speed,allow_custom_model,embedding_space) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, p.ID, i, t.Engine, t.Model, t.AccountID, t.Effort, speedDefault(t.Speed), t.AllowCustomModel, t.EmbeddingSpace)
 	}
 	if err != nil {
 		return err

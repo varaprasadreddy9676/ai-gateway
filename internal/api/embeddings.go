@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
@@ -36,6 +38,14 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_request", "model and input are required", nil)
 		return
 	}
+	if idx, why := loadEmbeddingLimits().validate(input); why != "" {
+		details := map[string]any{"reason": why}
+		if idx >= 0 {
+			details["index"] = idx
+		}
+		fail(w, r, 400, "invalid_embedding_input", why, details)
+		return
+	}
 	if err := s.admitKey(r.Context(), r); err != nil {
 		if keyRateFailure(w, r, err) {
 			return
@@ -43,9 +53,15 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	candidate, _, err := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, nil)
+	pin, pinErr := s.embeddingPin(r.Context(), appID(r), in.Model)
+	if pinErr != nil {
+		s.taskFailure(w, r, pinErr)
+		return
+	}
+	tried := map[string]bool{}
+	candidate, err := s.selectEmbeddingTarget(r, in.Model, pin, tried)
 	if err != nil {
-		s.taskFailure(w, r, err)
+		s.embeddingSelectFailure(w, r, err, pin)
 		return
 	}
 	if !isModelEngine(candidate.Engine) {
@@ -61,7 +77,6 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer done()
-	tried := map[string]bool{}
 	for {
 		if r.Context().Err() != nil {
 			modelFailure(w, r, r.Context().Err())
@@ -75,10 +90,23 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		attemptStarted := time.Now()
 		out, callErr := s.ModelGW.Embed(r.Context(), candidate.AccountID, candidate.Model, input)
 		if callErr == nil {
+			if bad := checkEmbeddingResult(out, len(input), pin); bad != "" {
+				s.recordUsage(r, "embedding", in.Model, candidate, attemptStarted, "failed", errors.New(bad), modelgw.Usage{}, nil, "")
+				fail(w, r, 502, "invalid_provider_response", bad, nil)
+				return
+			}
 			inputTokens := out.Usage.PromptTokens
 			u := modelgw.Usage{InputTokens: &inputTokens, CostUSD: out.Usage.Cost}
 			s.recordUsage(r, "embedding", in.Model, candidate, attemptStarted, "succeeded", nil, u, nil, "")
-			writeJSON(w, 200, out)
+			sort.SliceStable(out.Data, func(i, j int) bool { return out.Data[i].Index < out.Data[j].Index })
+			space := pin.Space
+			if space == "" {
+				space = s.targetSpace(r.Context(), in.Model, candidate.Engine, candidate.Model)
+			}
+			if space != "" {
+				w.Header().Set("X-Embedding-Space", space)
+			}
+			writeJSON(w, 200, map[string]any{"object": out.Object, "data": out.Data, "model": out.Model, "usage": out.Usage, "embedding_space": nilIfEmpty(space), "dimensions": firstDim(out)})
 			return
 		}
 		if !retryableModelError(callErr) {
@@ -88,9 +116,13 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = router.RecordFailure(r.Context(), s.Store.DB, candidate.AccountID, retryAfter(callErr))
 		failedCandidate := candidate
-		next, _, err := router.Select(r.Context(), s.Store.DB, appID(r), in.Model, tried)
+		next, err := s.selectEmbeddingTarget(r, in.Model, pin, tried)
 		if err != nil {
 			s.recordUsage(r, "embedding", in.Model, failedCandidate, attemptStarted, "failed", callErr, modelgw.Usage{}, nil, "")
+			if errors.Is(err, errEmbeddingSpaceMismatch) {
+				s.embeddingSelectFailure(w, r, err, pin)
+				return
+			}
 			modelFailure(w, r, callErr)
 			return
 		}
