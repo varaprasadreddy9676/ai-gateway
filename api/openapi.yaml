@@ -3623,6 +3623,34 @@ paths:
         '409':
           $ref: '#/components/responses/ErrorResponse'
 
+  /v1/audio/transcriptions/stream/capabilities:
+    get:
+      tags:
+        - Public - Models
+      summary: Live transcription capabilities
+      description: Reports whether live streaming transcription is supported (`supported`), the protocol version, the operations and whether streams are resumable. Currently `supported` is false because no configured provider offers it.
+      security:
+        - AppKeyAuth: []
+      responses:
+        '200':
+          description: Capabilities.
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /v1/audio/transcriptions/stream:
+    post:
+      tags:
+        - Public - Models
+      summary: Open a live transcription stream
+      description: Not available yet. Always answers `501 unsupported_provider` before reading any audio and points at the capabilities endpoint and the recorded-audio endpoint.
+      security:
+        - AppKeyAuth: []
+      responses:
+        '501':
+          $ref: '#/components/responses/ErrorResponse'
+
   /v1/snapshots:
     post:
       tags:

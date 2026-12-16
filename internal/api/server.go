@@ -152,6 +152,8 @@ func (s *Server) Handler() http.Handler {
 		r.Use(requestDeadline)
 		r.Use(correlation)
 		r.Get("/correlations/{id}", s.getCorrelation)
+		r.Get("/audio/transcriptions/stream/capabilities", s.liveTranscriptionCapabilities)
+		r.Post("/audio/transcriptions/stream", s.liveTranscriptionStream)
 		r.Post("/batches", s.idempotent("/v1/batches", s.createBatch))
 		r.Get("/batches/{id}", s.getBatch)
 		r.Get("/batches/{id}/items", s.listBatchItems)
