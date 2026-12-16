@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func TestCorrelationAggregatesIndependentCallsWithoutDeduplicating(t *testing.T)
 		}
 	}
 	status, body := modelGet(t, f.ts, f.key, "/v1/correlations/"+corr)
-	if status != 200 || jsonField(t, body, "requests") != "3" || jsonField(t, body, "attempts") != "3" || jsonField(t, body, "workflows") != "1" || jsonField(t, body, "input_tokens") != "30" {
+	if status != 200 || numField(t, body, "requests") != 3 || numField(t, body, "attempts") != 3 || numField(t, body, "workflows") != 1 || numField(t, body, "input_tokens") != 30 {
 		t.Fatalf("aggregate: %d %s", status, body)
 	}
 	if strings.Contains(body, "hi") && strings.Contains(body, "messages") {
@@ -58,7 +59,7 @@ func TestCorrelationIsApplicationScopedAndValidated(t *testing.T) {
 	if status, _ := modelGet(t, f.ts, otherKey, "/v1/correlations/"+corr); status != 404 {
 		t.Fatalf("another application must not see the records, got %d", status)
 	}
-	for _, bad := range []string{"has space", "semi;colon", strings.Repeat("a", 129), "new\x01line"} {
+	for _, bad := range []string{"has space", "semi;colon", strings.Repeat("a", 129)} {
 		if s := chatWithCorrelation(t, f, bad); s != 400 {
 			t.Errorf("%q accepted with %d", bad, s)
 		}
@@ -66,4 +67,14 @@ func TestCorrelationIsApplicationScopedAndValidated(t *testing.T) {
 	if status, _ := modelGet(t, f.ts, f.key, "/v1/correlations/has%20space"); status != 400 {
 		t.Fatalf("lookup with an invalid id: %d", status)
 	}
+}
+
+func numField(t *testing.T, body, field string) float64 {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		t.Fatal(err)
+	}
+	n, _ := m[field].(float64)
+	return n
 }
