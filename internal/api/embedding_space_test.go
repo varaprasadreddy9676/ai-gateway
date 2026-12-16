@@ -109,7 +109,7 @@ func TestPinnedProfileRefusesIncompatibleFallback(t *testing.T) {
 	second := "emb-second-" + randomID()[:6]
 	ctx := context.Background()
 	for _, q := range []string{
-		fmt.Sprintf(`INSERT INTO accounts(id,name,engine,enabled,health) SELECT '%s','%s',engine,true,'ok' FROM accounts WHERE id='%s'`, second, second, primary),
+		fmt.Sprintf(`INSERT INTO accounts(id,name,engine,auth_method,config,state_volume,health,max_concurrency) SELECT '%s','%s',engine,auth_method,config,'%s-vol',health,max_concurrency FROM accounts WHERE id='%s'`, second, second, second, primary),
 		fmt.Sprintf(`INSERT INTO application_accounts(application_id,account_id) SELECT application_id,'%s' FROM application_accounts WHERE account_id='%s'`, second, primary),
 		fmt.Sprintf(`UPDATE profiles SET embedding_space='space-a:4:l2:float', embedding_dimensions=4 WHERE name='%s'`, f.profile),
 		fmt.Sprintf(`UPDATE profile_targets SET embedding_space='space-a:4:l2:float', account_id='%s' WHERE profile_id=(SELECT id FROM profiles WHERE name='%s')`, primary, f.profile),
