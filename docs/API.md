@@ -648,3 +648,18 @@ Limits: 1 to `GW_RERANK_MAX_DOCS` (100) documents, each at most `GW_RERANK_MAX_D
 Supported targets: `openai` / `openai_compatible` accounts whose `config` declares `"supports_rerank": true`; the gateway calls `{base_url}/rerank` (Cohere/Jina-style `query`, `documents`, `top_n` in; `results[].index` and `relevance_score` out). Any other target is rejected with `400 unsupported_capability` before documents are sent. A provider result with an out-of-range or repeated index is rejected as `502 invalid_provider_response`. Profile policy, deadlines, budget reservation, idempotency and correlation apply; usage is recorded as kind `rerank`, unit `documents`, with cost unknown (not zero) because provider rerank pricing is not tracked.
 
 Not covered by #34: capability discovery/preflight for rerank, per-document billing, rerank via Bifrost-managed model accounts, and a console control for `supports_rerank`.
+
+## Optional media operations (accounts opt in)
+
+These operations only run on `openai` / `openai_compatible` accounts whose `config` declares support; everything else fails with `400 unsupported_capability` (or a more specific code) before any content is sent.
+
+| Operation | Account config | Notes |
+| --- | --- | --- |
+| `POST /v1/audio/translations` | `supports_translation`, `translation_targets` (default `["en"]`), `translation_sources` | Separate from transcription; request `language` and `target_language`; usage kind `audio_translation`. Translation cannot modify a transcript: the gateway holds none. Segment alignment is whatever the provider returns for `response_format=verbose_json`; the gateway does not normalise it. |
+| `POST /v1/audio/speech` | `supports_speech`, `speech_voices`, `speech_formats` | Streams audio with the right content type, `no-store`, never touches disk, cancels upstream on disconnect, metered in input characters (upper bound after a disconnect). Not idempotency-wrapped so no audio is retained. Voice rights and "synthetic voice" disclosure are the consumer's responsibility. |
+| `POST /v1/moderations` | `supports_moderation`, `moderation_taxonomy` | Returns the provider's category names plus `taxonomy_version`; unknown scores are `null`; any provider failure is `502 moderation_unavailable` with `classified:false`, never a clean result. Final user-facing actions stay in the consumer. Inputs are not logged. |
+| `POST /v1/images/edits` | `supports_image_edit`, `supports_image_mask`, `image_edit_sizes` | Validates image count, type, size, mask format and mask/image dimensions before dispatch; never falls back to generation; usage kind `image_edit`. |
+
+Usage rows are now written even if the client disconnects mid-request (they previously depended on the request context).
+
+Not done: scoped input-file grants and expiring result files for image edits (inputs are uploaded inline), preflight/capability discovery for these operations, provider-specific price tables, and a console control for the account flags.

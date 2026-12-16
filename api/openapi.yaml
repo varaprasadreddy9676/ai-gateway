@@ -3690,6 +3690,98 @@ paths:
         '502':
           $ref: '#/components/responses/ErrorResponse'
 
+  /v1/audio/translations:
+    post:
+      tags:
+        - Public - Models
+      summary: Translate speech (separate from transcription)
+      description: |
+        Multipart like transcriptions plus optional `language` (source) and `target_language` (default `en`). Offered only by accounts declaring `config.supports_translation` with `translation_targets` (default [en]) and optional `translation_sources`; unsupported pairs and same-language requests fail with 400 before any audio is sent. Metered as kind `audio_translation`. It never reads or changes a transcript.
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Provider result.
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/audio/speech:
+    post:
+      tags:
+        - Public - Models
+      summary: Synthesize speech
+      description: |
+        JSON `model`, `input` (at most GW_SPEECH_MAX_CHARS, default 4096 characters), `voice`, `response_format` (mp3, opus, aac, flac, wav, pcm), `speed` (0.25-4). Accounts declare `supports_speech`, approved `speech_voices` and optional `speech_formats`; anything else is 400 before dispatch. Audio is streamed to the client with the matching content type and `Cache-Control: no-store`, never written to disk, and a client disconnect cancels the provider call. Metered in input characters (an upper bound on disconnect). Not covered by Idempotency-Key so no audio is stored for replay. Voice rights and any disclosure that audio is synthetic are the consumer's responsibility.
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Provider result.
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/moderations:
+    post:
+      tags:
+        - Public - Models
+      summary: Classify text with the target's moderation taxonomy
+      description: |
+        Accounts declare `supports_moderation` and `moderation_taxonomy`. Results carry the taxonomy version, provider category names and scores; a score the provider did not give is null, not zero. A provider failure, incomplete or unreadable result returns 502 `moderation_unavailable` with `classified:false` and is never a clean result. Text only; other modalities return 400 `unsupported_modality`. The gateway stores no input.
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Provider result.
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /v1/images/edits:
+    post:
+      tags:
+        - Public - Models
+      summary: Edit images with an optional mask
+      description: |
+        Multipart: `model`, `prompt`, 1 to GW_IMAGE_EDIT_MAX_INPUTS (4) `image` files (png, jpeg, webp, each at most GW_IMAGE_EDIT_MAX_DIMENSION, default 4096, pixels per side), optional PNG `mask` with an alpha channel and the same size as the first image, `n`, `size`, `output_format`. Accounts declare `supports_image_edit` (and `supports_image_mask`, optional `image_edit_sizes`); an incompatible target fails with 400 and is never converted to text-to-image generation. Metered as kind `image_edit` in images.
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Provider result.
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/ErrorResponse'
+
   /v1/snapshots:
     post:
       tags:
