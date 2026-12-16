@@ -1,7 +1,10 @@
 package api
 
 import (
+	"time"
+
 	"context"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/admission"
 	"net/http"
 	"sync"
 	"testing"
@@ -83,5 +86,44 @@ func TestReservationHoldsBalanceUntilSettled(t *testing.T) {
 	}
 	if code, body := modelPost(t, f.ts, f.key, "/v1/images/generations", `{"model":"`+f.profile+`","prompt":"x"}`); code != http.StatusOK {
 		t.Fatalf("expired holds must not block: %d %s", code, body)
+	}
+}
+
+// The boundary itself: ten simultaneous reservations against room for two admit exactly two.
+func TestSimultaneousReservationsAtBoundaryAdmitExactlyTwo(t *testing.T) {
+	f := newMediaFixture(t)
+	ctx := context.Background()
+	var app string
+	_ = apiTestStore.DB.QueryRow(ctx, `SELECT application_id FROM app_keys WHERE prefix=$1`, f.key[:12]).Scan(&app)
+	if _, err := apiTestStore.DB.Exec(ctx, `UPDATE applications SET budget_usd=0.10 WHERE id=$1`, app); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	admitted := 0
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if id, err := admission.ReserveDirect(ctx, apiTestStore.DB, app, 50_000, time.Minute); err == nil && id != 0 {
+				mu.Lock()
+				admitted++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if admitted != 2 {
+		t.Fatalf("admitted %d reservations, want exactly 2", admitted)
+	}
+	// Releasing one makes room for exactly one more.
+	var first int64
+	_ = apiTestStore.DB.QueryRow(ctx, `SELECT min(id) FROM budget_reservations WHERE application_id=$1`, app).Scan(&first)
+	admission.Release(ctx, apiTestStore.DB, first)
+	if id, err := admission.ReserveDirect(ctx, apiTestStore.DB, app, 50_000, time.Minute); err != nil || id == 0 {
+		t.Fatalf("released balance should be reusable: %v", err)
+	}
+	if _, err := admission.ReserveDirect(ctx, apiTestStore.DB, app, 50_000, time.Minute); err == nil {
+		t.Fatal("balance must be exhausted again")
 	}
 }
