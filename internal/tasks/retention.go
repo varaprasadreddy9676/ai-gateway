@@ -132,7 +132,7 @@ func (w *Worker) ScrubPayloads(ctx context.Context, ceiling time.Duration, now t
 				SELECT t2.id FROM tasks t2 JOIN applications a ON a.id=t2.application_id
 				 WHERE t2.payload_scrubbed_at IS NULL AND t2.finished_at IS NOT NULL
 				   AND t2.status IN ('succeeded','failed','timed_out','cancelled','canceled')
-				   AND t2.finished_at < $1 - make_interval(secs => LEAST(COALESCE(a.payload_retention_seconds,$2),$2))
+				   AND t2.finished_at < $1::timestamptz - make_interval(secs => LEAST(COALESCE(a.payload_retention_seconds,$2::int),$2::int))
 				 ORDER BY t2.finished_at LIMIT $3)
 			RETURNING t.id`, now, ceilingSecs, retentionBatch)
 		if err != nil {
@@ -171,7 +171,7 @@ func (w *Worker) ScrubPayloads(ctx context.Context, ceiling time.Duration, now t
 	}
 	tag, err := w.db.Exec(ctx, `UPDATE requests r SET request_body=NULL, response_body=NULL
 		FROM applications a WHERE a.id=r.application_id AND (r.request_body IS NOT NULL OR r.response_body IS NOT NULL)
-		  AND r.started_at < $1 - make_interval(secs => LEAST(COALESCE(a.payload_retention_seconds,$2),$2))`, now, ceilingSecs)
+		  AND r.started_at < $1::timestamptz - make_interval(secs => LEAST(COALESCE(a.payload_retention_seconds,$2::int),$2::int))`, now, ceilingSecs)
 	if err != nil {
 		return scrubbedTasks, scrubbedRequests, err
 	}

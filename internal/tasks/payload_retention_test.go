@@ -30,7 +30,10 @@ func TestScrubPayloadsHonoursAppPolicyAndCeiling(t *testing.T) {
 	}
 	const marker = "SYNTHETIC-SECRET-MARKER"
 	twoHours, twoDays := now.Add(-2*time.Hour), now.Add(-48*time.Hour)
-	type row struct{ id, app, status string; finished time.Time }
+	type row struct {
+		id, app, status string
+		finished        time.Time
+	}
 	rows := []row{
 		{p + "-s-ok", short, "succeeded", twoHours}, {p + "-s-fail", short, "failed", twoHours},
 		{p + "-s-cancel", short, "cancelled", twoHours}, {p + "-i-ok", inherit, "succeeded", twoHours},
