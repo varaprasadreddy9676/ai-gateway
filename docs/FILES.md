@@ -50,3 +50,11 @@ link-local, and metadata address access. The clone has a 120 second deadline and
 a 500 MiB content limit. The caller supplies a destination path that does not
 already exist.
 
+
+## Snapshots: pinned, revocable bundles of uploaded files
+
+`POST /v1/snapshots` with `{"file_ids":[...],"tenant":"optional","ttl_seconds":86400}` pins already uploaded input files into an immutable bundle and returns `id` and `digest` (SHA-256 over the sorted `file id:content sha256` pairs). Snapshots belong to the calling application, never outlive their shortest-lived file, and last at most 30 days. `GET /v1/snapshots/{id}` shows one; `DELETE /v1/snapshots/{id}` revokes it.
+
+Submit a task with `input.snapshot_id` (and optionally `input.snapshot_digest` to require identical content, and `input.tenant` when the snapshot has a tenant). The files are added to the task as read-only inputs. The snapshot is authorized twice: when the task is submitted, and again immediately before the task is dispatched. A revoked or expired snapshot fails a queued task with `snapshot_unavailable` and no runner container is started; a retry or fallback re-reads the same files by content digest, so every attempt sees identical bytes or fails clearly, never a newer version. A task that is already running keeps the inputs it was given. A different application or a different tenant gets `404`, as if the snapshot did not exist.
+
+Scope of this release: snapshots bundle uploaded files, so remote clients without shared host paths can use them. Pinning of mutable host mounts, changed-path diffs between snapshots and snapshot reference counting are not implemented; host-mounted workspaces keep their existing `source_revision` Git verification and are not claimed to be reproducible.
