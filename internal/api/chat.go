@@ -16,6 +16,7 @@ import (
 	"github.com/varaprasadreddy9676/ai-gateway/internal/modelgw"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/profiles"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/usage"
 )
 
@@ -216,6 +217,12 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 				}
 				return
 			}
+			if problem := checkStructuredOutput(in.ResponseFormat, streamed.String(), result.FinishReason); problem != nil {
+				// Streamed data was provisional; the terminal event says it did not validate.
+				s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", errors.New(problem.Type), result.Usage, map[string]any{"messages": messages}, "")
+				streamError(w, flusher, r, &TaskError{Type: problem.Type, Message: problem.Message, Details: map[string]string{"location": problem.Location}})
+				return
+			}
 			_ = sent
 			if u := reportedModelUsage(result.Usage); u != nil {
 				_ = writeStreamChunk(w, flusher, chatResponse{ID: id, Object: "chat.completion.chunk", Created: created, Model: in.Model, Choices: []chatChoice{}, Usage: u})
@@ -244,6 +251,12 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 				s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", err, modelgw.Usage{}, map[string]any{"messages": messages}, "")
 			}
 			modelFailure(w, r, err)
+			return
+		}
+		if problem := checkStructuredOutput(in.ResponseFormat, result.Content, result.FinishReason); problem != nil {
+			// The tokens were spent, but the promised output is not valid: never return it as a success.
+			s.recordModelUsage(r, in.Model, candidate, attemptStarted, "failed", errors.New(problem.Type), result.Usage, map[string]any{"messages": messages}, "")
+			problem.write(w, r)
 			return
 		}
 		s.recordModelUsage(r, in.Model, candidate, attemptStarted, "succeeded", nil, result.Usage, map[string]any{"messages": messages}, result.Content)
@@ -811,4 +824,71 @@ func policyDenied(w http.ResponseWriter, r *http.Request, err error) bool {
 	}
 	fail(w, r, 403, "routing_policy_denied", "the routing policy does not allow any target for this request", map[string]string{"reason": "policy_denied"})
 	return true
+}
+
+// outputProblem is a failed promise of strict output. It carries a stable type and, for schema
+// mismatches, a JSON Pointer to the failing value; it never contains model output.
+type outputProblem struct {
+	Type     string
+	Status   int
+	Message  string
+	Location string
+}
+
+// checkStructuredOutput enforces the output a caller was promised. Syntax mode (json_object)
+// guarantees one JSON object; strict json_schema guarantees the schema. A refusal or truncation is
+// reported as such instead of as an invalid document. Requests without such a format are not checked.
+func checkStructuredOutput(format json.RawMessage, content, finish string) *outputProblem {
+	if len(format) == 0 {
+		return nil
+	}
+	var f struct {
+		Type       string `json:"type"`
+		JSONSchema struct {
+			Strict *bool           `json:"strict"`
+			Schema json.RawMessage `json:"schema"`
+		} `json:"json_schema"`
+	}
+	if json.Unmarshal(format, &f) != nil {
+		return nil
+	}
+	promised := f.Type == "json_object" || (f.Type == "json_schema" && f.JSONSchema.Strict != nil && *f.JSONSchema.Strict)
+	if !promised {
+		return nil
+	}
+	switch finish {
+	case "content_filter":
+		return &outputProblem{Type: "model_refusal", Status: 422, Message: "the model refused or filtered the response"}
+	case "length":
+		return &outputProblem{Type: "output_truncated", Status: 502, Message: "the response was cut off before the structured output was complete"}
+	}
+	if f.Type == "json_object" {
+		var v any
+		if err := json.Unmarshal([]byte(content), &v); err != nil {
+			return &outputProblem{Type: "invalid_model_output", Status: 502, Message: "the response is not valid JSON"}
+		}
+		if _, ok := v.(map[string]any); !ok {
+			return &outputProblem{Type: "invalid_model_output", Status: 502, Message: "the response is valid JSON but not an object"}
+		}
+		return nil
+	}
+	if len(f.JSONSchema.Schema) == 0 {
+		return nil
+	}
+	if p := runner.ValidateInstance(f.JSONSchema.Schema, []byte(content)); p != nil {
+		msg := "the response does not match the requested schema"
+		if p.Reason == "invalid_json" {
+			msg = "the response is not valid JSON"
+		}
+		return &outputProblem{Type: "invalid_model_output", Status: 502, Message: msg, Location: p.Location}
+	}
+	return nil
+}
+
+func (p *outputProblem) write(w http.ResponseWriter, r *http.Request) {
+	details := map[string]any{}
+	if p.Location != "" {
+		details["location"] = p.Location
+	}
+	fail(w, r, p.Status, p.Type, p.Message, details)
 }

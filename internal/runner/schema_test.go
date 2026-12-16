@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-
 func TestValidateInstanceReportsLocationWithoutContent(t *testing.T) {
 	schema := []byte(`{"type":"array","items":{"type":"object","required":["name","quantity"],"properties":{"name":{"type":"string"},"quantity":{"type":"integer"}},"additionalProperties":false}}`)
 	cases := []struct {
