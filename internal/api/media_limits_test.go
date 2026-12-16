@@ -26,7 +26,9 @@ type mediaFixture struct {
 	respond  func(w http.ResponseWriter)
 }
 
-func newMediaFixture(t *testing.T) *mediaFixture { return newMediaFixtureBackend(t, &fakeModelBackend{}) }
+func newMediaFixture(t *testing.T) *mediaFixture {
+	return newMediaFixtureBackend(t, &fakeModelBackend{})
+}
 
 func newMediaFixtureBackend(t *testing.T, backend *fakeModelBackend) *mediaFixture {
 	t.Helper()

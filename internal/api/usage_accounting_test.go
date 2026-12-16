@@ -38,7 +38,7 @@ func usageRowsFor(t *testing.T, profile string) []usageRow {
 func TestEmbeddingUsageIsRecordedAsEmbedding(t *testing.T) {
 	backend := &fakeModelBackend{}
 	backend.embed.Object = "list"
-	backend.embed.Data = []modelgw.Embedding{{Object: "embedding", Index: 0, Embedding: []float64{0.1, 0.2}}}
+	backend.embed.Data = []modelgw.Embedding{{Object: "embedding", Index: 0, Vector: []float64{0.1, 0.2}}}
 	backend.embed.Usage.PromptTokens = 10000
 	backend.embed.Usage.TotalTokens = 10000
 	f := newMediaFixtureBackend(t, backend)
