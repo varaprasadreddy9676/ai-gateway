@@ -1,9 +1,11 @@
 package runner
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -65,4 +67,61 @@ func strictObject(node any, path string) error {
 		return strictObject(item, path+"[]")
 	}
 	return nil
+}
+
+// InstanceProblem describes why model output failed validation without revealing its content.
+type InstanceProblem struct {
+	Reason   string // invalid_json | schema_mismatch
+	Location string // JSON Pointer to the failing value, for example /2/quantity ("" for the root)
+}
+
+// ValidateInstance checks one JSON document against a schema (any root type, including arrays).
+// It returns nil when the document is valid and a problem that names only a location otherwise.
+func ValidateInstance(schemaRaw, instance []byte) *InstanceProblem {
+	var value any
+	dec := json.NewDecoder(bytes.NewReader(instance))
+	dec.UseNumber()
+	if err := dec.Decode(&value); err != nil || dec.More() {
+		return &InstanceProblem{Reason: "invalid_json"}
+	}
+	schema, err := compileSchema(schemaRaw)
+	if err != nil {
+		return &InstanceProblem{Reason: "schema_mismatch"}
+	}
+	if err := schema.Validate(value); err != nil {
+		var ve *jsonschema.ValidationError
+		location := ""
+		if errors.As(err, &ve) {
+			location = deepestLocation(ve)
+		}
+		return &InstanceProblem{Reason: "schema_mismatch", Location: location}
+	}
+	return nil
+}
+
+func deepestLocation(ve *jsonschema.ValidationError) string {
+	best := ve.InstanceLocation
+	for _, c := range ve.Causes {
+		if loc := deepestLocationSlice(c); len(loc) > len(best) {
+			best = loc
+		}
+	}
+	if len(best) == 0 {
+		return ""
+	}
+	out := ""
+	for _, p := range best {
+		out += "/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(p)
+	}
+	return out
+}
+
+func deepestLocationSlice(ve *jsonschema.ValidationError) []string {
+	best := ve.InstanceLocation
+	for _, c := range ve.Causes {
+		if loc := deepestLocationSlice(c); len(loc) > len(best) {
+			best = loc
+		}
+	}
+	return best
 }
