@@ -638,3 +638,13 @@ Batches: `data[i].index` equals the position in `input` (duplicates are embedded
 Migrating to a new model: create a second profile pinned to the new space, re-embed the corpus into a shadow index, switch queries when it is complete, then retire the old profile. Switching the pin of an existing profile does not re-embed anything, so queries against an old index keep failing closed rather than silently mixing spaces.
 
 Not yet covered by #31: token-count (rather than byte) limits, a console editor for the pin, per-item failure reporting inside one provider call.
+
+## Reranking
+
+`POST /v1/rerank` with `{"model": <profile>, "query": "...", "documents": ["..."], "top_k": 5}` returns `results: [{index, score}]`, best first. `index` always refers to the caller's original `documents` array, duplicates are kept as distinct entries, and ties keep the original order, so the output is deterministic for a given provider score list. Results carry no document text and the gateway stores nothing from the request: no corpus is retained or indexed, and the application remains responsible for retrieval, document permissions and citations.
+
+Limits: 1 to `GW_RERANK_MAX_DOCS` (100) documents, each at most `GW_RERANK_MAX_DOC_BYTES` (32 KiB) and non-empty, `GW_RERANK_MAX_TOTAL_BYTES` (1 MiB) in total, query at most 8 KiB, `top_k` between 1 and the document count (`400` with `details.field` otherwise). Scores are provider-specific; do not compare them across models or profiles.
+
+Supported targets: `openai` / `openai_compatible` accounts whose `config` declares `"supports_rerank": true`; the gateway calls `{base_url}/rerank` (Cohere/Jina-style `query`, `documents`, `top_n` in; `results[].index` and `relevance_score` out). Any other target is rejected with `400 unsupported_capability` before documents are sent. A provider result with an out-of-range or repeated index is rejected as `502 invalid_provider_response`. Profile policy, deadlines, budget reservation, idempotency and correlation apply; usage is recorded as kind `rerank`, unit `documents`, with cost unknown (not zero) because provider rerank pricing is not tracked.
+
+Not covered by #34: capability discovery/preflight for rerank, per-document billing, rerank via Bifrost-managed model accounts, and a console control for `supports_rerank`.
