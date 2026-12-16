@@ -38,6 +38,9 @@ jobs:
           set -o pipefail
           go vet ./... 2>&1 | tee vet.log || { head -40 vet.log | sed 's/%/%25/g' | awk 'BEGIN{printf "::error title=go vet::"} {printf "%s%%0A", $0} END{print ""}'; exit 1; }
       - name: Test
+        env:
+          # Runs the pinned OpenAI Python SDK against the Responses adapter (needs Docker and pip).
+          GW_SDK_TESTS: "1"
         # Failures are repeated as an annotation so they can be read without downloading the log.
         run: |
           set -o pipefail
