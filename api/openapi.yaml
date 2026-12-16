@@ -3295,6 +3295,91 @@ paths:
         '500':
           $ref: '#/components/responses/ErrorResponse'
 
+  /v1/responses:
+    post:
+      tags:
+        - Public - Models
+      summary: Create a response (stateless Responses API adapter)
+      description: |
+        A scoped, stateless adapter for the OpenAI Responses API, routed through a gateway profile named in `model`. Supported: `instructions`, `input` as a string or an ordered list of messages with `input_text` and `input_image` (URL or data URL) blocks, `function_call` / `function_call_output` items, `text.format` (`text`, `json_object`, `json_schema` with strict validation), `temperature`, `top_p` (explicit zero is preserved), `max_output_tokens`, function `tools`, `tool_choice`, `parallel_tool_calls`, `user`, and `stream` with the standard event sequence. The response is never stored (`store` is always false). Unsupported features are rejected before any provider call with `400 unsupported_parameter` and `details.field` naming the exact field: `previous_response_id`, `conversation`, `background`, `prompt`, `include`, `reasoning`, non-function tools, `input_file` and file-id images (coming with the file bridge). Idempotency, deadlines, budget, routing policy and strict-output validation are the same as `/v1/chat/completions`. A stream that fails ends with an `error` event and `response.failed`, never `response.completed`.
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, input]
+              properties:
+                model:
+                  type: string
+                  description: Gateway profile name.
+                instructions:
+                  type: string
+                input:
+                  description: A string, or an array of message items.
+                text:
+                  type: object
+                  properties:
+                    format:
+                      type: object
+                stream:
+                  type: boolean
+                temperature:
+                  type: number
+                top_p:
+                  type: number
+                max_output_tokens:
+                  type: integer
+            example:
+              model: support-answers
+              instructions: Answer in one sentence.
+              input: What is idempotency?
+      responses:
+        '200':
+          description: A response object, or a `text/event-stream` of Responses events when `stream` is true.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  object:
+                    type: string
+                    enum: [response]
+                  status:
+                    type: string
+                    enum: [completed, incomplete, failed, in_progress]
+                  model:
+                    type: string
+                  output:
+                    type: array
+                    items:
+                      type: object
+                  usage:
+                    type: object
+                  store:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/ErrorResponse'
+        '504':
+          $ref: '#/components/responses/ErrorResponse'
+
   /v1/snapshots:
     post:
       tags:

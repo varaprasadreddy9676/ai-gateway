@@ -87,6 +87,9 @@ func newMediaFixtureBackend(t *testing.T, backend modelgw.Backend) *mediaFixture
 	if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO profile_targets(profile_id,position,engine,model) VALUES($1,0,'openai_compatible','media-model')`, "p-"+f.profile); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO account_models(account_id,model,label,vision,tools,structured_output) VALUES($1,'media-model','media-model',true,true,true)`, account); err != nil {
+		t.Fatal(err)
+	}
 	return f
 }
 
