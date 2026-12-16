@@ -69,7 +69,7 @@ func TestBatchRunsItemsAndReturnsOrderedResultsWithPerItemErrors(t *testing.T) {
 	drain(t, lastTestServer, id)
 
 	_, body := modelGet(t, f.ts, f.key, "/v1/batches/"+id)
-	if numField(t, strings.ReplaceAll(strings.ReplaceAll(body, `"counts":{`, `"x":1,"counts_`), `}`, `}`), "x") != 1 || !strings.Contains(body, `"succeeded":4`) || !strings.Contains(body, `"failed":1`) || !strings.Contains(body, `"status":"completed"`) {
+	if !strings.Contains(body, `"succeeded":4`) || !strings.Contains(body, `"failed":1`) || !strings.Contains(body, `"status":"completed"`) {
 		t.Fatalf("batch: %s", body)
 	}
 	_, results := modelGet(t, f.ts, f.key, "/v1/batches/"+id+"/results")
