@@ -563,3 +563,23 @@ Durations are milliseconds, `success_rate` is 0–1, and cached tokens are only 
 curl -fsS "http://localhost:8080/admin/v1/requests?profile=rag-answer&limit=25&offset=0" \
   -H "Authorization: Bearer gw_admin_xxx"
 ```
+
+## Media size limits
+
+Image, transcription and provider-response sizes are bounded before anything is forwarded. All limits are bytes and are set with environment variables; the default applies when the variable is unset.
+
+| Variable | Default | Applies to |
+| --- | --- | --- |
+| `GW_MEDIA_JSON_MAX_BYTES` | 2 MiB (2,097,152) | JSON wire size of `/v1/images/generations`, counted after base64 expansion (base64 adds about 33%, so 2 MiB of JSON carries roughly 1.5 MiB of binary data). |
+| `GW_MEDIA_AUDIO_MAX_BYTES` | 25 MiB (26,214,400) | One uploaded audio file. The multipart request may carry 1 MiB of form fields on top. |
+| `GW_MEDIA_RESPONSE_MAX_BYTES` | 64 MiB (67,108,864) | A provider response. A larger or interrupted response returns `502` (`provider_response_too_large` or `provider_incomplete_response`) and the attempt is recorded as failed; it is never reported as a success. |
+
+A request over its limit returns `413` before any provider call. The error `details` name the limit and the value, for example `{"limit":"GW_MEDIA_AUDIO_MAX_BYTES","limit_bytes":26214400,"unit":"bytes"}`. File contents are never echoed. A request exactly at the limit is accepted. These variables do not change limits on other routes.
+
+## Activity time buckets
+
+`GET /admin/v1/activity/series` buckets in UTC by default, independent of the database session time zone. Pass `timezone=<IANA name>` (for example `Asia/Kolkata`) for local reports; an unknown name returns `400`. Intervals are half-open: `from` is included and `to` is excluded, so an event exactly at `to` belongs to the next interval. Hour buckets are fixed one-hour steps that start on the zone's local hour (a half-hour-offset zone starts at :30 UTC). Day buckets start at local midnight, so a day that crosses a daylight-saving change is 23 or 25 hours long. Empty buckets are returned with zero counts.
+
+## Usage accounting
+
+Every provider attempt writes one usage record with an operation `kind` (`chat`, `embedding`, `image`, `audio`), `units` and `unit` (`tokens`, `input_tokens`, `images`, `audio_bytes`), and a `logical_request_id` shared by all attempts of one HTTP request. A repeated delivery of the same attempt is ignored. `cost_basis` is `unknown` when no price or provider cost is available, which is different from a cost of zero. Image and audio costs are `unknown` because provider media pricing is not tracked; audio is metered in bytes, not minutes. Cached-read and reasoning tokens are treated as parts of the input and output totals, so a request with 1,000 input tokens (400 cached) and 200 output tokens (50 reasoning) reports 1,200 tokens and bills each token once. A failed usage write is logged and counted in the `usage_record_failed` provider-error metric.
