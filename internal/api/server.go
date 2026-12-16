@@ -150,6 +150,9 @@ func (s *Server) Handler() http.Handler {
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(s.appAuth)
 		r.Mount("/files", s.fileRoutes())
+		r.Post("/snapshots", s.createSnapshot)
+		r.Get("/snapshots/{id}", s.getSnapshot)
+		r.Delete("/snapshots/{id}", s.revokeSnapshot)
 		r.Post("/tasks", s.submitTask)
 		r.Post("/sessions", s.createSession)
 		r.Get("/sessions/{id}", s.getSession)

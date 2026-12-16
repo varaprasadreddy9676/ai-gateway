@@ -10,6 +10,7 @@ import (
 	"github.com/varaprasadreddy9676/ai-gateway/internal/runner"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +39,9 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 			WorkspaceWrite    bool     `json:"workspace_write"`
 			WorkspaceCopy     bool     `json:"workspace_copy"`
 			FileIDs           []string `json:"file_ids"`
+			SnapshotID        string   `json:"snapshot_id,omitempty"`
+			SnapshotDigest    string   `json:"snapshot_digest,omitempty"`
+			Tenant            string   `json:"tenant,omitempty"`
 			Files             []struct {
 				Name string `json:"name"`
 				Text string `json:"text"`
@@ -151,6 +155,26 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	if total > 1<<20 {
 		fail(w, r, 413, "files_too_large", "inline files exceed 1 MB", nil)
 		return
+	}
+	var snapshotRef *SnapshotRef
+	if in.Input.SnapshotID != "" {
+		snap, snapErr := LoadSnapshot(r.Context(), s.Store.DB, appID(r), in.Input.SnapshotID, in.Input.Tenant, in.Input.SnapshotDigest)
+		switch {
+		case errors.Is(snapErr, pgx.ErrNoRows):
+			fail(w, r, 404, "not_found", "snapshot not found", nil)
+			return
+		case snapErr != nil:
+			fail(w, r, 409, snapshotUnavailable, snapErr.Error(), nil)
+			return
+		}
+		snapshotRef = &SnapshotRef{ID: snap.ID, Digest: snap.Digest, Tenant: snap.Tenant}
+		merged := append([]string(nil), snap.FileIDs...)
+		for _, id := range in.Input.FileIDs {
+			if !slices.Contains(merged, id) {
+				merged = append(merged, id)
+			}
+		}
+		in.Input.FileIDs = merged
 	}
 	if len(in.Input.FileIDs) > 0 {
 		fs, err := s.fileStore()
@@ -307,6 +331,9 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	storedInput := map[string]any{"instructions": in.Input.Instructions, "files": in.Input.Files, "file_ids": fileIDs, "uploaded_files": uploadedFileSnapshot}
 	if in.Input.WorkspaceMode != "" {
 		storedInput["workspace_mode"] = in.Input.WorkspaceMode
+	}
+	if snapshotRef != nil {
+		storedInput["snapshot"] = snapshotRef
 	}
 	if in.Input.SourceRevision != "" {
 		storedInput["source_revision"] = in.Input.SourceRevision

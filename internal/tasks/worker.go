@@ -204,7 +204,12 @@ type taskInput struct {
 	Instructions   string        `json:"instructions"`
 	Files          []runner.File `json:"files"`
 	FileIDs        []string      `json:"file_ids"`
-	WorkspaceWrite bool          `json:"workspace_write"`
+	Snapshot       *struct {
+		ID     string `json:"id"`
+		Digest string `json:"digest"`
+		Tenant string `json:"tenant"`
+	} `json:"snapshot"`
+	WorkspaceWrite bool `json:"workspace_write"`
 }
 type attemptInfo struct {
 	AccountID string `json:"account_id"`
@@ -229,6 +234,16 @@ func (w *Worker) execute(parent context.Context, id string) error {
 	}
 	if err = json.Unmarshal(inputRaw, &input); err != nil {
 		return err
+	}
+	if input.Snapshot != nil {
+		// Authorize again at dispatch: revocation, expiry or changed content must take effect before any work starts.
+		var ok bool
+		if qErr := w.db.QueryRow(parent, `SELECT true FROM file_snapshots WHERE id=$1 AND application_id=$2 AND revoked_at IS NULL AND expires_at > now() AND digest=$3`, input.Snapshot.ID, app, input.Snapshot.Digest).Scan(&ok); qErr != nil || !ok {
+			if qErr != nil && !errors.Is(qErr, pgx.ErrNoRows) {
+				return qErr
+			}
+			return w.failQueued(parent, id, "snapshot_unavailable", "input_preparation", "the snapshot was revoked, expired or changed before the task started", "Create a new snapshot and submit a new task.")
+		}
 	}
 	if len(fileIDs) > 0 {
 		var fs *filedata.Store
