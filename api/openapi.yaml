@@ -3806,6 +3806,228 @@ paths:
                   purged:
                     type: integer
 
+  /v1/workspaces:
+    post:
+      tags:
+        - Public - Models
+      summary: Create a persistent workspace
+      description: |
+        Application-scoped, quota-bound storage the caller fills through the API. Body `{name, quota_bytes, expires_in_seconds}` (quota defaults to GW_WORKSPACE_DEFAULT_QUOTA_BYTES, 100 MiB, and may not exceed GW_WORKSPACE_MAX_QUOTA_BYTES, 1 GiB). Supports `Idempotency-Key`. Returns id, revision, quota, usage and expiry. Task attachment by workspace id is not implemented yet.
+      security:
+        - AppKeyAuth: []
+      responses:
+        '201':
+          description: Workspace created.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+    get:
+      tags:
+        - Public - Models
+      summary: List workspaces (paginated with limit and after)
+      security:
+        - AppKeyAuth: []
+      responses:
+        '200':
+          description: A page of workspaces; `next_after` continues.
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/workspaces/{id}:
+    get:
+      tags:
+        - Public - Models
+      summary: Inspect a workspace
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Workspace.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+    patch:
+      tags:
+        - Public - Models
+      summary: Rename a workspace or change its expiry
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated workspace.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags:
+        - Public - Models
+      summary: Delete a workspace and its bytes
+      description: Marks the workspace deleting (it disappears at once), removes the bytes and the row; a failed removal is retried by the cleanup pass.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Deleted.
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+  /v1/workspaces/{id}/tree:
+    get:
+      tags:
+        - Public - Models
+      summary: List files with size, SHA-256 and revision
+      description: Query `prefix`, `limit` (at most 1000) and `after` (path cursor).
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A page of files.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+  /v1/workspaces/{id}/files/{path}:
+    get:
+      tags:
+        - Public - Models
+      summary: Read a file (or `?meta=1` for metadata)
+      description: Streams bytes with `ETag` (SHA-256), `X-File-Revision` and `X-Workspace-Revision`. An existing empty file returns 200 with no body; a missing path is 404.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: File bytes.
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+    put:
+      tags:
+        - Public - Models
+      summary: Create or replace a file atomically
+      description: Body is the raw bytes (at most GW_FILE_MAX_BYTES). Optional `X-Expected-Revision` makes the write conditional on the workspace revision (409 `revision_conflict`). Quota overflow is 413 `quota_exceeded`. Paths must be plain relative paths.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: New size, SHA-256 and revision.
+          content:
+            application/json:
+              schema:
+                type: object
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags:
+        - Public - Models
+      summary: Delete a file
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+  /v1/workspaces/{id}/append/{path}:
+    post:
+      tags:
+        - Public - Models
+      summary: Append bytes to a file, idempotently
+      description: Requires `Idempotency-Key` (bound to workspace, path and payload). The payload is appended exactly as sent; no delimiter or newline is inserted. An exact replay returns the original outcome (`Idempotent-Replayed: true`) before any revision check; the same key with a different payload is 409 `idempotency_conflict`. A missing file is created.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Result of the append.
+          content:
+            application/json:
+              schema:
+                type: object
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
   /v1/snapshots:
     post:
       tags:
