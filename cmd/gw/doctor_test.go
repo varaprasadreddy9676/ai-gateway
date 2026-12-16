@@ -10,6 +10,7 @@ import (
 
 func TestDoctorOfflineReportsMissingDependenciesWithoutLeakingConfig(t *testing.T) {
 	env := map[string]string{
+		"GW_DOCKER_SOCKET":  "/nonexistent/docker.sock",
 		"GW_DATABASE_URL":   "postgres://gwuser:S3CRET-PW@db.internal.example:5432/gw",
 		"GW_BIFROST_URL":    "https://bifrost.internal.example/?token=URLSECRET",
 		"GW_BIFROST_TOKEN":  "TOKSECRET",
@@ -34,7 +35,12 @@ func TestDoctorOfflineReportsMissingDependenciesWithoutLeakingConfig(t *testing.
 }
 
 func TestDoctorOfflineModeWithNothingConfigured(t *testing.T) {
-	rep := runDoctor(context.Background(), func(string) string { return "" }, nil, nil)
+	rep := runDoctor(context.Background(), func(k string) string {
+		if k == "GW_DOCKER_SOCKET" {
+			return "/nonexistent/docker.sock"
+		}
+		return ""
+	}, nil, nil)
 	if !strings.HasPrefix(rep.Mode, "offline") || len(rep.Next) < 2 {
 		t.Fatalf("%+v", rep)
 	}

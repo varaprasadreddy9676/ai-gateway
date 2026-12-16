@@ -53,7 +53,7 @@ func runDoctor(ctx context.Context, getenv func(string) string, pool *pgxpool.Po
 		"model_gateway_token": set("GW_BIFROST_TOKEN"),
 		"master_key_file":     exists(getenv("GW_MASTER_KEY_FILE")),
 		"workspace_root":      set("GW_WORKSPACE_ROOT"),
-		"docker_socket":       exists("/var/run/docker.sock"),
+		"docker_socket":       exists(orDefault(getenv("GW_DOCKER_SOCKET"), "/var/run/docker.sock")),
 		"files_dir":           set("GW_FILES_DIR"),
 	}, Operations: map[string]bool{}}
 	modelReady, agentReady := r.Config["model_gateway_url"], r.Config["docker_socket"]
@@ -159,4 +159,11 @@ func versionString() string {
 		c = c[:12]
 	}
 	return b.Version + "+" + c
+}
+
+func orDefault(v, d string) string {
+	if v == "" {
+		return d
+	}
+	return v
 }
