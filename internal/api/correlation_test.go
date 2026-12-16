@@ -35,7 +35,7 @@ func TestCorrelationAggregatesIndependentCallsWithoutDeduplicating(t *testing.T)
 		}
 	}
 	status, body := modelGet(t, f.ts, f.key, "/v1/correlations/"+corr)
-	if status != 200 || jsonField(t, body, "requests") != float64(3) || jsonField(t, body, "attempts") != float64(3) || jsonField(t, body, "workflows") != float64(1) || jsonField(t, body, "input_tokens") != float64(30) {
+	if status != 200 || jsonField(t, body, "requests") != "3" || jsonField(t, body, "attempts") != "3" || jsonField(t, body, "workflows") != "1" || jsonField(t, body, "input_tokens") != "30" {
 		t.Fatalf("aggregate: %d %s", status, body)
 	}
 	if strings.Contains(body, "hi") && strings.Contains(body, "messages") {
