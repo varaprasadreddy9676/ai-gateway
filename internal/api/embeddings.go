@@ -63,6 +63,10 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 	defer done()
 	tried := map[string]bool{}
 	for {
+		if r.Context().Err() != nil {
+			modelFailure(w, r, r.Context().Err())
+			return
+		}
 		if !isModelEngine(candidate.Engine) {
 			fail(w, r, 400, "unsupported_capability", "the selected target does not support embeddings", nil)
 			return

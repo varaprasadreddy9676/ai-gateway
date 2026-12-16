@@ -149,6 +149,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(s.appAuth)
+		r.Use(requestDeadline)
 		r.Mount("/files", s.fileRoutes())
 		r.Post("/snapshots", s.createSnapshot)
 		r.Get("/snapshots/{id}", s.getSnapshot)
@@ -165,10 +166,11 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/tasks/{id}/input", s.taskInput)
 		r.Delete("/tasks/{id}", s.cancelTask)
 		r.Post("/tasks/{id}/cancel", s.cancelTaskIdempotent)
-		r.Post("/chat/completions", s.chatCompletions)
-		r.Post("/embeddings", s.embeddings)
-		r.Post("/images/generations", s.imageGenerations)
-		r.Post("/audio/transcriptions", s.audioTranscriptions)
+		r.Post("/chat/completions", s.idempotent("/v1/chat/completions", s.chatCompletions))
+		r.Post("/embeddings", s.idempotent("/v1/embeddings", s.embeddings))
+		r.Post("/images/generations", s.idempotent("/v1/images/generations", s.imageGenerations))
+		r.Post("/audio/transcriptions", s.idempotent("/v1/audio/transcriptions", s.audioTranscriptions))
+		r.Get("/operations/{key}", s.getOperation)
 		r.Get("/models", s.usableModels)
 	})
 	return r

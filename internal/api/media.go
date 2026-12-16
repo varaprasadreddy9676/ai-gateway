@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -121,6 +122,10 @@ func (s *Server) mediaForward(w http.ResponseWriter, r *http.Request, provider *
 	client := &http.Client{Timeout: 180 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(r.Context().Err(), context.DeadlineExceeded) {
+			fail(w, r, 504, "deadline_exceeded", "the request deadline passed before the provider answered", nil)
+			return http.StatusGatewayTimeout
+		}
 		fail(w, r, 502, "provider_unavailable", "provider request failed", nil)
 		return http.StatusBadGateway
 	}

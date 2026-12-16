@@ -166,6 +166,11 @@ func (s *Server) modelChat(w http.ResponseWriter, r *http.Request, in chatReques
 	options := chatOptions(in, autoInject)
 	tried := map[string]bool{}
 	for {
+		if r.Context().Err() != nil {
+			// Cancelled or past its deadline: no further attempt may start.
+			modelFailure(w, r, r.Context().Err())
+			return
+		}
 		if !isModelEngine(candidate.Engine) {
 			s.agentFallback(w, r, in)
 			return
@@ -448,6 +453,10 @@ func retryAfter(err error) time.Duration {
 	return 0
 }
 func modelFailure(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(r.Context().Err(), context.DeadlineExceeded) {
+		fail(w, r, 504, "deadline_exceeded", "the request deadline passed before the provider answered", nil)
+		return
+	}
 	var e *modelgw.HTTPError
 	if errors.As(err, &e) {
 		status := 502
