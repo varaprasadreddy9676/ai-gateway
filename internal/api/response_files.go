@@ -29,7 +29,9 @@ var allowedFileTypes = map[string]bool{
 	"application/pdf": true, "text/plain": true, "text/markdown": true, "text/csv": true, "application/json": true,
 }
 
-func allowedFileType(mime string) bool { return allowedFileTypes[mime] || strings.HasPrefix(mime, "image/") }
+func allowedFileType(mime string) bool {
+	return allowedFileTypes[mime] || strings.HasPrefix(mime, "image/")
+}
 
 // fileResolver turns an input_file or input_image block into a chat content part. It is the only
 // place gateway file ids are bridged to model input: ownership, expiry and the content digest are
@@ -139,4 +141,3 @@ func (fr *fileResolver) resolve(field string, block map[string]json.RawMessage, 
 	}
 	return map[string]any{"type": "file", "file": map[string]any{"filename": filename, "file_data": dataURL}}, nil
 }
-
