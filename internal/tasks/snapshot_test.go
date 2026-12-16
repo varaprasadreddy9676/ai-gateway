@@ -37,8 +37,8 @@ func TestRevokedSnapshotStopsQueuedTask(t *testing.T) {
 	_, _, _ = startWorker(t)
 	waitStatus(t, id, "failed", 30*time.Second)
 	var errType string
-	_ = testDB.QueryRow(ctx, `SELECT coalesce(error->>'type','') FROM tasks WHERE id=$1`, id).Scan(&errType)
-	if errType != "input_unavailable" && errType != "snapshot_unavailable" {
+	_ = testDB.QueryRow(ctx, `SELECT coalesce(error->>'error_code','') FROM tasks WHERE id=$1`, id).Scan(&errType)
+	if errType != "snapshot_unavailable" {
 		t.Fatalf("error type = %q", errType)
 	}
 	if cs := taskContainers(t, dockerClient, id); len(cs) != 0 {
