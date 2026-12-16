@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/varaprasadreddy9676/ai-gateway/internal/apps"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/audit"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/store"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
 )
 
 func (s *Server) getApplicationAccounts(w http.ResponseWriter, r *http.Request) {
@@ -167,19 +170,20 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name                 string   `json:"name"`
-		GroupName            string   `json:"group_name"`
-		Disabled             bool     `json:"disabled"`
-		AllowWorkspaces      *bool    `json:"allow_workspaces"`
-		AllowWorkspaceWrites *bool    `json:"allow_workspace_writes"`
-		MaxInflight          *int     `json:"max_inflight"`
-		Priority             *int     `json:"priority"`
-		BudgetUSD            *float64 `json:"budget_usd"`
-		BudgetAlertPct       *int     `json:"budget_alert_pct"`
-		BudgetBasis          *string  `json:"budget_basis"`
-		WorkspaceAccessMode  *string  `json:"workspace_access_mode"`
-		WorkspaceRunnerUID   *int     `json:"workspace_runner_uid"`
-		WorkspaceRunnerGID   *int     `json:"workspace_runner_gid"`
+		Name                    string   `json:"name"`
+		GroupName               string   `json:"group_name"`
+		Disabled                bool     `json:"disabled"`
+		AllowWorkspaces         *bool    `json:"allow_workspaces"`
+		AllowWorkspaceWrites    *bool    `json:"allow_workspace_writes"`
+		MaxInflight             *int     `json:"max_inflight"`
+		Priority                *int     `json:"priority"`
+		BudgetUSD               *float64 `json:"budget_usd"`
+		BudgetAlertPct          *int     `json:"budget_alert_pct"`
+		BudgetBasis             *string  `json:"budget_basis"`
+		WorkspaceAccessMode     *string  `json:"workspace_access_mode"`
+		WorkspaceRunnerUID      *int     `json:"workspace_runner_uid"`
+		WorkspaceRunnerGID      *int     `json:"workspace_runner_gid"`
+		PayloadRetentionSeconds *int     `json:"payload_retention_seconds"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -259,6 +263,17 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.WorkspaceRunnerGID = *in.WorkspaceRunnerGID
 	}
+	if in.PayloadRetentionSeconds != nil {
+		if !isAdminRole(r) {
+			fail(w, r, 403, "forbidden", "admin role required to change retention", nil)
+			return
+		}
+		ceiling := int(tasks.PayloadCeiling() / time.Second)
+		if *in.PayloadRetentionSeconds < -1 || (ceiling > 0 && *in.PayloadRetentionSeconds > ceiling) {
+			fail(w, r, 400, "invalid_application", fmt.Sprintf("payload_retention_seconds must be -1 (inherit) or between 0 and the operator ceiling of %d seconds", ceiling), nil)
+			return
+		}
+	}
 	var prevApp store.Application
 	var notFound bool
 	err := s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
@@ -271,6 +286,19 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			notFound = true
 			return nil
+		}
+		if in.PayloadRetentionSeconds != nil {
+			var value any
+			if *in.PayloadRetentionSeconds >= 0 {
+				value = *in.PayloadRetentionSeconds
+			}
+			if _, err := s.Store.Conn(txCtx).Exec(txCtx, `UPDATE applications SET payload_retention_seconds=$2 WHERE id=$1`, a.ID, value); err != nil {
+				return err
+			}
+			if err := s.writeAuditTx(txCtx, r, audit.Entry{Action: "application.retention_update", ResourceType: "application", ResourceID: a.ID, AppID: a.ID,
+				Summary: "Changed payload retention for application " + a.Name, After: mustJSON(map[string]any{"payload_retention_seconds": value})}); err != nil {
+				return err
+			}
 		}
 		action := "application.update"
 		summary := "Updated application " + a.Name

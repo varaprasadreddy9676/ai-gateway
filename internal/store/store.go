@@ -139,6 +139,8 @@ type Application struct {
 	BudgetUSD      float64 `json:"budget_usd"`
 	BudgetAlertPct int     `json:"budget_alert_pct"`
 	BudgetBasis    string  `json:"budget_basis"`
+	// PayloadRetentionSeconds bounds how long task and trace content is kept; nil inherits the operator ceiling.
+	PayloadRetentionSeconds *int `json:"payload_retention_seconds"`
 }
 type Target struct {
 	Engine           string  `json:"engine"`

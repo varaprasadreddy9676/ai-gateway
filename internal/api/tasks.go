@@ -278,6 +278,10 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if s.metadataOnly(r) {
+		fail(w, r, 409, "retention_incompatible", "this application keeps metadata only (payload_retention_seconds=0); durable tasks need stored input", nil)
+		return
+	}
 	priority, e := admission.Admit(r.Context(), tx, app)
 	if e != nil {
 		if budgetFailure(w, r, e) {

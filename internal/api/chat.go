@@ -482,7 +482,7 @@ func (s *Server) recordUsage(r *http.Request, kind, profile string, c router.Can
 		errorJSON = mustJSON(map[string]string{"message": runErr.Error()})
 	}
 	var requestBody, responseBody any
-	if gatewayBodiesEnabled() && requestContent != nil {
+	if gatewayBodiesEnabled() && requestContent != nil && !s.metadataOnly(r) {
 		requestBody = mustJSON(requestContent)
 		if responseText != "" || status == "succeeded" {
 			responseBody = mustJSON(map[string]string{"text": responseText})

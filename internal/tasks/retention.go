@@ -52,6 +52,11 @@ func (w *Worker) CleanupHistory(ctx context.Context, r Retention, now time.Time)
 	if _, err := w.db.Exec(ctx, `DELETE FROM app_key_windows WHERE window_start < $1`, now.Add(-time.Hour)); err != nil {
 		return 0, 0, err
 	}
+	if ceiling := PayloadCeiling(); ceiling > 0 {
+		if _, _, err := w.ScrubPayloads(ctx, ceiling, now); err != nil {
+			return 0, 0, err
+		}
+	}
 	if r.Requests > 0 {
 		deletedRequests, err = w.deleteOldRequests(ctx, now.Add(-r.Requests))
 		if err != nil {
@@ -101,4 +106,74 @@ func (w *Worker) deleteOldTasks(ctx context.Context, before time.Time) (int64, e
 			return total, err
 		}
 	}
+}
+
+// PayloadCeiling is the operator limit on how long any content is kept after a task finishes
+// (GW_PAYLOAD_RETENTION_MAX, default: the task retention). An application can shorten but never
+// extend it.
+func PayloadCeiling() time.Duration {
+	return retentionEnv("GW_PAYLOAD_RETENTION_MAX", defaultTaskRetention)
+}
+
+// ScrubPayloads removes prompts, results, error text, event data and traced bodies of finished tasks
+// (and of traced direct requests) once they are older than the effective retention for their
+// application: min(application setting, operator ceiling). Metadata (status, timing, tokens, cost)
+// stays. It is idempotent, so a restart during cleanup simply resumes on the next run.
+func (w *Worker) ScrubPayloads(ctx context.Context, ceiling time.Duration, now time.Time) (scrubbedTasks, scrubbedRequests int64, err error) {
+	if ceiling <= 0 {
+		return 0, 0, nil
+	}
+	ceilingSecs := int64(ceiling / time.Second)
+	for {
+		rows, err := w.db.Query(ctx, `UPDATE tasks t SET input='{}'::jsonb, result=NULL,
+				error=CASE WHEN t.error IS NULL THEN NULL ELSE jsonb_build_object('type', t.error->'type') END,
+				payload_scrubbed_at=$1
+			WHERE t.id IN (
+				SELECT t2.id FROM tasks t2 JOIN applications a ON a.id=t2.application_id
+				 WHERE t2.payload_scrubbed_at IS NULL AND t2.finished_at IS NOT NULL
+				   AND t2.status IN ('succeeded','failed','timed_out','cancelled','canceled')
+				   AND t2.finished_at < $1 - make_interval(secs => LEAST(COALESCE(a.payload_retention_seconds,$2),$2))
+				 ORDER BY t2.finished_at LIMIT $3)
+			RETURNING t.id`, now, ceilingSecs, retentionBatch)
+		if err != nil {
+			return scrubbedTasks, scrubbedRequests, err
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return scrubbedTasks, scrubbedRequests, err
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return scrubbedTasks, scrubbedRequests, err
+		}
+		if len(ids) > 0 {
+			if _, err := w.db.Exec(ctx, `UPDATE task_events SET data=CASE WHEN type IN ('failed','cancelled') THEN jsonb_build_object('type', data->'type') ELSE '{}'::jsonb END WHERE task_id = ANY($1)`, ids); err != nil {
+				return scrubbedTasks, scrubbedRequests, err
+			}
+			if _, err := w.db.Exec(ctx, `UPDATE requests SET request_body=NULL, response_body=NULL,
+					error=CASE WHEN error IS NULL THEN NULL ELSE jsonb_build_object('status', error->'status') END
+				WHERE task_id = ANY($1)`, ids); err != nil {
+				return scrubbedTasks, scrubbedRequests, err
+			}
+		}
+		scrubbedTasks += int64(len(ids))
+		if len(ids) < retentionBatch {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return scrubbedTasks, scrubbedRequests, err
+		}
+	}
+	tag, err := w.db.Exec(ctx, `UPDATE requests r SET request_body=NULL, response_body=NULL
+		FROM applications a WHERE a.id=r.application_id AND (r.request_body IS NOT NULL OR r.response_body IS NOT NULL)
+		  AND r.started_at < $1 - make_interval(secs => LEAST(COALESCE(a.payload_retention_seconds,$2),$2))`, now, ceilingSecs)
+	if err != nil {
+		return scrubbedTasks, scrubbedRequests, err
+	}
+	return scrubbedTasks, tag.RowsAffected(), nil
 }

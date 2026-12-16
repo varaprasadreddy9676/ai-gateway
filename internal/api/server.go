@@ -263,8 +263,8 @@ func gatewayBodiesEnabled() bool {
 	if value, ok := os.LookupEnv("GW_TRACE_BODIES"); ok {
 		return strings.EqualFold(strings.TrimSpace(value), "1") || strings.EqualFold(strings.TrimSpace(value), "true") || strings.EqualFold(strings.TrimSpace(value), "yes") || strings.EqualFold(strings.TrimSpace(value), "on")
 	}
-	env := strings.ToLower(strings.TrimSpace(os.Getenv("GW_ENV")))
-	return env != "production" && env != "prod"
+	// Content tracing is opt-in: prompts and responses are not stored unless GW_TRACE_BODIES is true.
+	return false
 }
 func (s *Server) saveTaskClientRequestID(r *http.Request, taskID string) {
 	if id := clientRequestID(r); id != "" && s.Store != nil && s.Store.DB != nil {
@@ -306,4 +306,17 @@ func randomSecret() string { var b [32]byte; _, _ = rand.Read(b[:]); return hex.
 func exists(ctx context.Context, s *store.Store, q string, args ...any) bool {
 	var ok bool
 	return s.DB.QueryRow(ctx, q, args...).Scan(&ok) == nil && ok
+}
+
+// appPayloadRetention returns the application's payload retention in seconds, or nil to inherit
+// the operator ceiling. Zero means metadata only.
+func (s *Server) appPayloadRetention(ctx context.Context, app string) *int {
+	var v *int
+	_ = s.Store.DB.QueryRow(ctx, `SELECT payload_retention_seconds FROM applications WHERE id=$1`, app).Scan(&v)
+	return v
+}
+
+func (s *Server) metadataOnly(r *http.Request) bool {
+	v := s.appPayloadRetention(r.Context(), appID(r))
+	return v != nil && *v == 0
 }
