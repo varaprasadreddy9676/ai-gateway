@@ -203,3 +203,13 @@ An application with a monthly budget has its remaining balance reserved before e
 A hold ends when the request finishes (direct operations), when its task leaves `queued`/`running`, or when it expires (15 minutes for direct operations, 2 hours for tasks), so a crash or restart never blocks an application permanently. After that the real cost is counted from the request records. Work whose price is unknown is therefore charged the reserve rather than treated as free, and an exhausted application never affects another one. Per-key request limits (`429 key_rate_limited`), per-application in-flight limits and the budget error are distinct error types. Applications without a budget are not tracked.
 
 Not implemented: interactive and batch priority classes with starvation protection beyond the existing task priority, token and media-duration limits, and `Retry-After` hints for budget refusals (the budget resets monthly).
+
+## Profile revisions, dry runs and rollback
+
+Every profile create, update and rollback appends an immutable row to `profile_revisions` (a database trigger rejects updates) with the full snapshot (settings and targets), the actor, a summary and the time. `GET /admin/v1/profiles/{id}/revisions[/{rev}]` reads them; history survives deletion of the profile.
+
+`POST /admin/v1/profiles/{id}/compare` with `{from, to, scenarios:[{name, mode, required_capabilities}]}` is a dry run: it lists changed fields and, per synthetic scenario, which target each revision would route to under the profile routing mode and engine capability matrix. It calls no provider and uses no user payload, so it is reproducible and free.
+
+`POST /admin/v1/profiles/{id}/rollback` with `{revision, summary}` restores that snapshot as a new revision, audited as `profile.rollback`. New requests route by the restored profile immediately and deterministically; requests already executing keep the target they were routed to.
+
+Not implemented for #39 (so the issue stays open): canary assignment and percentage rollout, pinning an in-flight operation or queued task to the revision it started under, latency/cost/schema-quality comparison from replayed fixtures, and a console view.

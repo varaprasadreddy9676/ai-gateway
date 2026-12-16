@@ -5246,6 +5246,101 @@ paths:
         '401':
           $ref: '#/components/responses/ErrorResponse'
 
+  /admin/v1/profiles/{id}/revisions:
+    get:
+      tags:
+        - Admin - Profiles
+      summary: List immutable profile revisions
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Revisions, newest first, with actor, summary and timestamp.
+  /admin/v1/profiles/{id}/revisions/{rev}:
+    get:
+      tags:
+        - Admin - Profiles
+      summary: Get one revision snapshot
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: rev
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: The full profile as it was at that revision.
+        '404':
+          description: Unknown revision.
+  /admin/v1/profiles/{id}/compare:
+    post:
+      tags:
+        - Admin - Profiles
+      summary: Dry-run comparison of two revisions
+      description: Diffs two revisions and shows, for caller-supplied synthetic scenarios (`name`, `mode`, `required_capabilities`), which target each revision would route to. No provider is called and no user payload is used.
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Changed fields and per-scenario routing under each revision.
+        '404':
+          description: Unknown revision.
+  /admin/v1/profiles/{id}/rollback:
+    post:
+      tags:
+        - Admin - Profiles
+      summary: Roll a profile back to an earlier revision
+      description: Restores the snapshot as a new revision (history is append-only) and audits it. New requests route by the restored profile immediately; executing requests keep their targets.
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              properties:
+                revision:
+                  type: integer
+                summary:
+                  type: string
+      responses:
+        '200':
+          description: The new revision number.
+        '404':
+          description: Unknown revision.
   /admin/v1/profiles/{id}:
     put:
       tags:
