@@ -184,6 +184,10 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/images/generations", s.idempotent("/v1/images/generations", s.imageGenerations))
 		r.Post("/rerank", s.idempotent("/v1/rerank", s.rerank))
 		r.Post("/audio/transcriptions", s.idempotent("/v1/audio/transcriptions", s.audioTranscriptions))
+		r.Post("/audio/translations", s.idempotent("/v1/audio/translations", s.audioTranslations))
+		r.Post("/audio/speech", s.audioSpeech) // not idempotency-wrapped: replay would store generated audio
+		r.Post("/moderations", s.idempotent("/v1/moderations", s.moderations))
+		r.Post("/images/edits", s.idempotent("/v1/images/edits", s.imageEdits))
 		r.Get("/operations/{key}", s.getOperation)
 		r.Get("/models", s.usableModels)
 	})

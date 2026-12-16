@@ -44,6 +44,7 @@ func tooLarge(w http.ResponseWriter, r *http.Request, typ, message, limitName st
 }
 
 type mediaProvider struct {
+	config  map[string]any
 	rerank  bool // the account declares config.supports_rerank
 	baseURL string
 	apiKey  string
@@ -86,7 +87,7 @@ func (s *Server) resolveMediaProvider(r *http.Request, profile string) (*mediaPr
 		base += "/v1"
 	}
 	declared, _ := config["supports_rerank"].(bool)
-	provider := &mediaProvider{baseURL: base, rerank: declared, model: candidate.Model, engine: candidate.Engine, account: candidate.AccountID}
+	provider := &mediaProvider{config: config, baseURL: base, rerank: declared, model: candidate.Model, engine: candidate.Engine, account: candidate.AccountID}
 	if authMethod == "api_key" {
 		if s.Logins == nil {
 			return nil, http.StatusServiceUnavailable, "model_unavailable", "credentials are unavailable"
@@ -221,6 +222,13 @@ func (s *Server) imageGenerations(w http.ResponseWriter, r *http.Request) {
 
 // audioTranscriptions forwards an OpenAI-compatible multipart transcription request.
 func (s *Server) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
+	s.audioOp(w, r, "/audio/transcriptions", "audio", nil)
+}
+
+// audioGate may refuse a request before any audio is sent: it returns the offending field and a reason.
+type audioGate func(p *mediaProvider, form map[string][]string) (field, reason string)
+
+func (s *Server) audioOp(w http.ResponseWriter, r *http.Request, path, kind string, gate audioGate) {
 	if err := s.admitKey(r.Context(), r); err != nil {
 		if keyRateFailure(w, r, err) {
 			return
@@ -269,6 +277,12 @@ func (s *Server) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, status, typ, message, nil)
 		return
 	}
+	if gate != nil {
+		if field, reason := gate(provider, r.MultipartForm.Value); reason != "" {
+			fail(w, r, 400, "unsupported_capability", reason, map[string]string{"field": field})
+			return
+		}
+	}
 	done, ok := s.reserveSpend(w, r)
 	if !ok {
 		return
@@ -293,8 +307,8 @@ func (s *Server) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 	_, _ = part.Write(content)
 	_ = writer.Close()
 	started := time.Now()
-	code := s.mediaForward(w, r, provider, "/audio/transcriptions", buf.Bytes(), writer.FormDataContentType())
-	s.recordMedia(r, profile, "audio", provider.engine, provider.account, provider.model, started, code, int64(len(content)), "audio_bytes")
+	code := s.mediaForward(w, r, provider, path, buf.Bytes(), writer.FormDataContentType())
+	s.recordMedia(r, profile, kind, provider.engine, provider.account, provider.model, started, code, int64(len(content)), "audio_bytes")
 }
 
 // imageCount is the number of images the request asks for (the OpenAI "n" field, default 1).

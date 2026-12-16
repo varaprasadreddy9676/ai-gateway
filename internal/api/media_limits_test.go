@@ -26,6 +26,8 @@ type mediaFixture struct {
 	last     atomic.Value // []byte of the last uploaded file
 	respond  func(w http.ResponseWriter)
 	onBody   func([]byte)
+	hold     chan struct{}
+	lastPath atomic.Value
 }
 
 func newMediaFixture(t *testing.T) *mediaFixture {
@@ -37,6 +39,7 @@ func newMediaFixtureBackend(t *testing.T, backend modelgw.Backend) *mediaFixture
 	f := &mediaFixture{}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.calls.Add(1)
+		f.lastPath.Store(r.URL.Path)
 		switch r.URL.Path {
 		case "/v1/audio/transcriptions":
 			_ = r.ParseMultipartForm(1 << 20)
