@@ -601,3 +601,21 @@ Not covered yet: per-credential scoping, region limits and per-target tool or wo
 ## Strict structured output
 
 When a chat request promises a shape (`response_format` of `json_object`, or `json_schema` with `"strict": true`) the gateway validates the answer before returning it. A response that does not validate is never returned as a completion. Failures are distinct: `502 invalid_model_output` (not JSON, wrong shape or schema mismatch; `details.location` is a JSON Pointer such as `/2/quantity`, never the value), `502 output_truncated` (finish reason `length`), and `422 model_refusal` (finish reason `content_filter`). The schema dialect is JSON Schema as supported by the task `output_schema` validator; any root type is allowed, including arrays, and values are never coerced (a string is not accepted for an integer). `json_object` checks syntax and that the root is an object. A `json_schema` request without `strict: true` is passed through without a promise. For streams, text deltas are provisional: the stream ends with an error event instead of `[DONE]` when the assembled output does not validate. Tool calls are forwarded with their ids, order and arguments and are never executed by the gateway.
+
+## Responses API (stateless adapter)
+
+`POST /v1/responses` lets the OpenAI Responses client call a gateway profile (`model` is the profile name). It is stateless: nothing is stored and `store` in the reply is always `false`.
+
+| Field | Support |
+| --- | --- |
+| `instructions` | Sent as the first `system` message. |
+| `input` | A string, or ordered messages with `input_text`, `output_text`, `input_image` (URL or data URL, optional `detail`), `function_call` and `function_call_output` items. Content order is preserved. |
+| `text.format` | `text`, `json_object`, and `json_schema` (`strict: true` is validated, see Strict structured output). |
+| `temperature`, `top_p`, `max_output_tokens` | Mapped; an explicit `0` is preserved. |
+| `tools`, `tool_choice`, `parallel_tool_calls` | Function tools only. |
+| `stream` | Events: `response.created`, `response.in_progress`, `response.output_item.added`, `response.content_part.added`, `response.output_text.delta`, `response.output_text.done`, `response.content_part.done`, `response.output_item.done`, then `response.completed` (or `response.incomplete`). A failure sends `error` then `response.failed`. |
+| `previous_response_id`, `conversation`, `background`, `prompt`, `include`, `reasoning`, hosted tools, `input_file`, file-id images | Rejected with `400 unsupported_parameter` and `details.field` naming the field, before any provider call or charge. |
+
+The reply carries `output` items (`message` with `output_text`, and `function_call`), `status`, and `usage` (`input_tokens`, `output_tokens`, `total_tokens`, `input_tokens_details.cached_tokens`). Idempotency, deadlines, budget reservation, routing policy and request correlation behave as for `/v1/chat/completions`, which this route reuses. Stream errors on `/v1/chat/completions` are now framed as `data:` events as well.
+
+Compatibility status: the field matrix above is covered by contract tests against a mock upstream (instruction role, content order, explicit zero sampling values, usage mapping, event order, failure events). Pinned Python and TypeScript SDK fixtures are not part of CI yet, so SDK-computed helpers such as `output_text` have not been verified against a specific SDK version.
