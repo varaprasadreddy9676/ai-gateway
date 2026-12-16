@@ -155,3 +155,45 @@ func TestApplicationPayloadRetentionPolicy(t *testing.T) {
 		t.Fatalf("metadata-only status=%d", code)
 	}
 }
+
+// A summarisation client limited to model-only execution must never reach an agent target,
+// even when the model target is gone: no provider call and no task row.
+func TestModelOnlyApplicationNeverFallsBackToAgent(t *testing.T) {
+	backend := &fakeModelBackend{}
+	f := newMediaFixtureBackend(t, backend)
+	ctx := context.Background()
+	var app string
+	_ = apiTestStore.DB.QueryRow(ctx, `SELECT application_id FROM app_keys WHERE prefix=$1`, f.key[:12]).Scan(&app)
+	if _, err := apiTestStore.DB.Exec(ctx, `UPDATE applications SET execution_modes='model_only' WHERE id=$1`, app); err != nil {
+		t.Fatal(err)
+	}
+	// Replace the model target with an agent (CLI) target on a profile the app can reach.
+	if _, err := apiTestStore.DB.Exec(ctx, `UPDATE profile_targets SET engine='codex' WHERE profile_id=$1`, "p-"+f.profile); err != nil {
+		t.Fatal(err)
+	}
+	account := "agent-acct-" + randomID()
+	if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO accounts(id,name,engine,auth_method,state_volume,health,max_concurrency) VALUES($1,$1,'codex','subscription',$1,'healthy',5)`, account); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO application_accounts(application_id,account_id) VALUES($1,$2)`, app, account); err != nil {
+		t.Fatal(err)
+	}
+	var tasksBefore int
+	_ = apiTestStore.DB.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE application_id=$1`, app).Scan(&tasksBefore)
+	status, body := modelPost(t, f.ts, f.key, "/v1/chat/completions", `{"model":"`+f.profile+`","messages":[{"role":"user","content":"hi"}]}`)
+	if status != http.StatusForbidden || !strings.Contains(body, "routing_policy_denied") {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+	var tasksAfter int
+	_ = apiTestStore.DB.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE application_id=$1`, app).Scan(&tasksAfter)
+	if tasksAfter != tasksBefore || backend.chatCalls != 0 || f.calls.Load() != 0 {
+		t.Fatalf("policy denial created work: tasks %d->%d, chat calls %d, provider calls %d", tasksBefore, tasksAfter, backend.chatCalls, f.calls.Load())
+	}
+	// Lifting the restriction restores the legacy mixed behaviour for this profile.
+	if _, err := apiTestStore.DB.Exec(ctx, `UPDATE applications SET execution_modes='any' WHERE id=$1`, app); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := modelPost(t, f.ts, f.key, "/v1/chat/completions", `{"model":"`+f.profile+`","messages":[{"role":"user","content":"hi"}]}`); code == http.StatusForbidden {
+		t.Fatal("an unrestricted application must not be denied")
+	}
+}

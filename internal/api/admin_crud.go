@@ -184,6 +184,7 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 		WorkspaceRunnerUID      *int     `json:"workspace_runner_uid"`
 		WorkspaceRunnerGID      *int     `json:"workspace_runner_gid"`
 		PayloadRetentionSeconds *int     `json:"payload_retention_seconds"`
+		ExecutionModes          *string  `json:"execution_modes"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -263,6 +264,16 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.WorkspaceRunnerGID = *in.WorkspaceRunnerGID
 	}
+	if in.ExecutionModes != nil {
+		if !isAdminRole(r) {
+			fail(w, r, 403, "forbidden", "admin role required to change execution modes", nil)
+			return
+		}
+		if m := *in.ExecutionModes; m != "any" && m != "model_only" && m != "agent_only" {
+			fail(w, r, 400, "invalid_application", "execution_modes must be any, model_only or agent_only", nil)
+			return
+		}
+	}
 	if in.PayloadRetentionSeconds != nil {
 		if !isAdminRole(r) {
 			fail(w, r, 403, "forbidden", "admin role required to change retention", nil)
@@ -286,6 +297,15 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			notFound = true
 			return nil
+		}
+		if in.ExecutionModes != nil {
+			if _, err := s.Store.Conn(txCtx).Exec(txCtx, `UPDATE applications SET execution_modes=$2 WHERE id=$1`, a.ID, *in.ExecutionModes); err != nil {
+				return err
+			}
+			if err := s.writeAuditTx(txCtx, r, audit.Entry{Action: "application.execution_modes_update", ResourceType: "application", ResourceID: a.ID, AppID: a.ID,
+				Summary: "Changed execution modes for application " + a.Name, After: mustJSON(map[string]any{"execution_modes": *in.ExecutionModes})}); err != nil {
+				return err
+			}
 		}
 		if in.PayloadRetentionSeconds != nil {
 			var value any

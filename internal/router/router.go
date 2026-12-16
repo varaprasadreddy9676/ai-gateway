@@ -8,6 +8,7 @@ package router
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -37,6 +38,37 @@ type Skip struct {
 // ErrNoEligibleAccount means no allowed account can run the request now; the skips say why.
 var ErrNoEligibleAccount = errors.New("no_eligible_account")
 
+// ErrPolicyDenied means every candidate was excluded by the profile or application execution-mode
+// policy. It wraps ErrNoEligibleAccount so existing handling still applies; it is never temporary.
+var ErrPolicyDenied = fmt.Errorf("%w: routing_policy_denied", ErrNoEligibleAccount)
+
+// ReasonPolicyDenied is the stable skip reason for a candidate removed by execution-mode policy.
+const ReasonPolicyDenied = "policy_denied:execution_mode"
+
+func allPolicyDenied(skips []Skip) bool {
+	for _, s := range skips {
+		if s.Reason != ReasonPolicyDenied {
+			return false
+		}
+	}
+	return true
+}
+
+// ModeAllowed reports whether an engine class (model or agent) may serve a request given the
+// profile routing mode and the application execution mode. Both must permit it.
+func ModeAllowed(isModel bool, profileMode, appMode string) bool {
+	permits := func(mode string) bool {
+		switch mode {
+		case "model_only":
+			return isModel
+		case "agent_only":
+			return !isModel
+		}
+		return true // mixed, any, or an unset legacy value
+	}
+	return permits(profileMode) && permits(appMode)
+}
+
 const (
 	baseCooldown = 60 * time.Second
 	maxCooldown  = 5 * time.Minute
@@ -49,8 +81,10 @@ const candidatesSQL = `
 SELECT t.position, t.engine, t.model, t.effort, t.speed, a.id, a.name, a.enabled, a.health, a.cooldown_until, a.max_concurrency,
        (SELECT count(*) FROM tasks x WHERE x.account_id = a.id AND x.status = 'running') AS busy,
        a.auth_method, a.secret_enc IS NOT NULL,
-       am.context_window, am.max_output, am.tools, am.vision, am.structured_output, am.speeds, am.efforts
+       am.context_window, am.max_output, am.tools, am.vision, am.structured_output, am.speeds, am.efforts,
+       p.routing_mode, ap.execution_modes
   FROM profiles p
+  JOIN applications ap         ON ap.id = $1
   JOIN profile_targets t       ON t.profile_id = p.id
   JOIN application_accounts aa ON aa.application_id = $1
   JOIN accounts a              ON a.id = aa.account_id AND a.engine = t.engine
@@ -82,6 +116,10 @@ func SelectCompatible(ctx context.Context, db *pgxpool.Pool, appID, profile stri
 		return Candidate{}, skips, err
 	}
 	if !found {
+		// Only policy denials: no capacity will ever fix this, so report it distinctly.
+		if len(skips) > 0 && allPolicyDenied(skips) {
+			return Candidate{}, skips, ErrPolicyDenied
+		}
 		return Candidate{}, skips, ErrNoEligibleAccount
 	}
 	return chosen, skips, nil
@@ -125,11 +163,12 @@ func walk(ctx context.Context, db *pgxpool.Pool, appID, profile string, exclude 
 			ctxWin, maxOut           *int
 			tools, vision, structOut *bool
 			speeds, efforts          []byte
+			routingMode, appModes    string
 		)
 		c := &o.Candidate
 		if err := rows.Scan(&position, &c.Engine, &c.Model, &c.Effort, &c.Speed, &c.AccountID, &o.AccountName, &enabled, &health,
 			&o.CooldownUntil, &c.MaxConcurrency, &c.Busy, &authMethod, &credentialConfigured,
-			&ctxWin, &maxOut, &tools, &vision, &structOut, &speeds, &efforts); err != nil {
+			&ctxWin, &maxOut, &tools, &vision, &structOut, &speeds, &efforts, &routingMode, &appModes); err != nil {
 			return err
 		}
 		o.Capabilities = engines.EffectiveCapabilities(c.Engine, &engines.ModelCapabilityOverride{
@@ -141,7 +180,9 @@ func walk(ctx context.Context, db *pgxpool.Pool, appID, profile string, exclude 
 			HasSpeed:         strings.Contains(string(speeds), `"priority"`) || strings.Contains(string(speeds), `"fast"`),
 			HasEffort:        len(efforts) > 2,
 		})
-		if missing := engines.MissingCapabilities(o.Capabilities, requiredCaps); len(requiredCaps) > 0 && len(missing) > 0 {
+		if !ModeAllowed(engines.IsModel(c.Engine), routingMode, appModes) {
+			o.Reason = ReasonPolicyDenied
+		} else if missing := engines.MissingCapabilities(o.Capabilities, requiredCaps); len(requiredCaps) > 0 && len(missing) > 0 {
 			o.Reason = "incompatible_capabilities:" + strings.Join(missing, ",")
 		} else {
 			o.Reason = skipReason(*c, enabled, health, o.CooldownUntil, now, exclude, authMethod, credentialConfigured)
@@ -206,4 +247,20 @@ func RecordSuccess(ctx context.Context, db *pgxpool.Pool, accountID string) erro
 		`UPDATE accounts SET cooldown_until = NULL, failure_streak = 0, health = 'up', health_detail = NULL WHERE id = $1`,
 		accountID)
 	return err
+}
+
+// CheckPolicy returns ErrPolicyDenied when the profile has candidates but the execution-mode
+// policy removes every one of them. Capacity, health and cooldown are ignored: it answers only
+// "may this application ever run this profile", so callers can refuse before creating any work.
+func CheckPolicy(ctx context.Context, db *pgxpool.Pool, appID, profile string) error {
+	opts, err := Options(ctx, db, appID, profile)
+	if err != nil || len(opts) == 0 {
+		return err
+	}
+	for _, o := range opts {
+		if o.Reason != ReasonPolicyDenied {
+			return nil
+		}
+	}
+	return ErrPolicyDenied
 }

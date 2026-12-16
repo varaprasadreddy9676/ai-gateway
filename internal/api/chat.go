@@ -82,6 +82,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		candidate, _, routeErr := router.SelectCompatible(r.Context(), s.Store.DB, appID(r), in.Model, nil, chatReqs)
+		if errors.Is(routeErr, router.ErrPolicyDenied) {
+			policyDenied(w, r, routeErr)
+			return
+		}
 		if routeErr == nil && isModelEngine(candidate.Engine) {
 			s.modelChat(w, r, in, candidate, autoInject, chatReqs)
 			return
@@ -694,6 +698,9 @@ func chatCapabilityRequirements(in chatRequest) []string {
 	return engines.UniqueCapabilities(reqs)
 }
 func (s *Server) taskFailure(w http.ResponseWriter, r *http.Request, err error) {
+	if policyDenied(w, r, err) {
+		return
+	}
 	if budgetFailure(w, r, err) {
 		s.maybeBudgetAlert(r.Context(), appID(r))
 		return
@@ -712,6 +719,9 @@ func (s *Server) taskFailure(w http.ResponseWriter, r *http.Request, err error) 
 		}
 		if e.Type == "session_account_unavailable" {
 			status = 503
+		}
+		if e.Type == "routing_policy_denied" {
+			status = 403
 		}
 		typ, message := e.Type, e.Message
 		if typ == "" {
@@ -777,4 +787,14 @@ func nullIfEmpty(s string) any {
 		return nil
 	}
 	return s
+}
+
+// policyDenied answers 403 with a stable, sanitized reason when execution-mode policy removed every
+// candidate. It is distinct from no_eligible_account, which means temporary lack of capacity.
+func policyDenied(w http.ResponseWriter, r *http.Request, err error) bool {
+	if !errors.Is(err, router.ErrPolicyDenied) {
+		return false
+	}
+	fail(w, r, 403, "routing_policy_denied", "the routing policy does not allow any target for this request", map[string]string{"reason": "policy_denied"})
+	return true
 }

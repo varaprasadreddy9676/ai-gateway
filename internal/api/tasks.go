@@ -18,9 +18,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/admission"
-	"github.com/varaprasadreddy9676/ai-gateway/internal/engines"
 	filedata "github.com/varaprasadreddy9676/ai-gateway/internal/files"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/profiles"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/tasks"
 )
 
@@ -277,6 +277,10 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+	if err := router.CheckPolicy(r.Context(), s.Store.DB, app, in.Profile); errors.Is(err, router.ErrPolicyDenied) {
+		policyDenied(w, r, err)
+		return
 	}
 	if s.metadataOnly(r) {
 		fail(w, r, 409, "retention_incompatible", "this application keeps metadata only (payload_retention_seconds=0); durable tasks need stored input", nil)

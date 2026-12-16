@@ -190,7 +190,9 @@ type Profile struct {
 	Defaults             json.RawMessage `json:"defaults"`
 	Policy               json.RawMessage `json:"policy,omitempty"`
 	TimeoutS             int             `json:"timeout_s"`
-	Targets              []Target        `json:"targets"`
+	// RoutingMode is model_only, agent_only or mixed (legacy default); it limits which engine class may serve the profile.
+	RoutingMode string   `json:"routing_mode"`
+	Targets     []Target `json:"targets"`
 }
 type UsageFilter struct{ Application, Account, Engine, Profile, From, To, CostBasis string }
 type UsageSummary struct {
@@ -336,9 +338,9 @@ func (s *Store) SaveProfile(ctx context.Context, p Profile, create bool) error {
 		reqCaps = []byte("[]")
 	}
 	if create {
-		_, err = tx.Exec(ctx, `INSERT INTO profiles(id,name,kind,capability,defaults,timeout_s,policy,required_capabilities) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy, reqCaps)
+		_, err = tx.Exec(ctx, `INSERT INTO profiles(id,name,kind,capability,defaults,timeout_s,policy,required_capabilities,routing_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE(NULLIF($9,''),'mixed'))`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy, reqCaps, p.RoutingMode)
 	} else {
-		tag, e := tx.Exec(ctx, `UPDATE profiles SET name=$2,kind=$3,capability=$4,defaults=$5,timeout_s=$6,policy=$7,required_capabilities=$8 WHERE id=$1`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy, reqCaps)
+		tag, e := tx.Exec(ctx, `UPDATE profiles SET name=$2,kind=$3,capability=$4,defaults=$5,timeout_s=$6,policy=$7,required_capabilities=$8,routing_mode=COALESCE(NULLIF($9,''),routing_mode) WHERE id=$1`, p.ID, p.Name, p.Kind, p.Capability, p.Defaults, p.TimeoutS, p.Policy, reqCaps, p.RoutingMode)
 		err = e
 		if err == nil && tag.RowsAffected() == 0 {
 			return pgx.ErrNoRows

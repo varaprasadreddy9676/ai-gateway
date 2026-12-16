@@ -38,6 +38,8 @@ func Save(ctx context.Context, s *store.Store, p store.Profile, create bool) err
 		return invalid("at least one target is required")
 	case p.TimeoutS < 1:
 		return invalid("timeout_s must be at least 1")
+	case p.RoutingMode != "" && p.RoutingMode != "model_only" && p.RoutingMode != "agent_only" && p.RoutingMode != "mixed":
+		return invalid("routing_mode must be model_only, agent_only or mixed")
 	}
 	if p.Capability != nil && !validCapability(*p.Capability) {
 		return invalid("capability may only contain lowercase letters, digits, - and _")

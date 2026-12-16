@@ -57,6 +57,9 @@ type mediaProvider struct {
 func (s *Server) resolveMediaProvider(r *http.Request, profile string) (*mediaProvider, int, string, string) {
 	candidate, _, err := router.Select(r.Context(), s.Store.DB, appID(r), profile, nil)
 	if err != nil {
+		if errors.Is(err, router.ErrPolicyDenied) {
+			return nil, http.StatusForbidden, "routing_policy_denied", "the routing policy does not allow any target for this request"
+		}
 		return nil, http.StatusNotFound, "no_eligible_account", "no account can run this profile"
 	}
 	if candidate.Engine != "openai" && candidate.Engine != "openai_compatible" {
