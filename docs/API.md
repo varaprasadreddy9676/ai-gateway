@@ -628,3 +628,13 @@ Send `X-Correlation-ID` (1-128 characters of letters, digits, `.`, `_`, `:`, `-`
 `GET /v1/correlations/{id}` returns one workflow with its logical `requests`, every `attempt` (fallbacks and retries are separate attempts), `failed_attempts`, token totals, `cost_micros_known`, `attempts_with_unknown_cost`, `billable_attempt_ms` (sum over attempts) and `wall_ms` (first start to last finish, so overlapping work counts once). No prompts, filenames or credentials are returned.
 
 Not yet covered by #29: queue-wait and first-token fields in the console, percentile dashboards, and a console view of this aggregate.
+
+## Embeddings: spaces, batches and failure
+
+An index must only ever hold vectors from one space. A profile may pin that with `embedding_space` (a versioned identifier covering model revision, dimension, normalization and encoding, e.g. `acme-embed-v3:768:l2:float`) and `embedding_dimensions`; each target declares the space it produces in `embedding_space`. Targets whose declared space differs from the profile's pin are never called, even when the dimension matches: if the primary is down and only an incompatible fallback remains the request fails with `409 embedding_space_mismatch` before any vector is returned. The reply carries `embedding_space`, `dimensions` and an `X-Embedding-Space` header. A result whose vector count, indexes or dimensions do not match the request is rejected as `502 invalid_provider_response`.
+
+Batches: `data[i].index` equals the position in `input` (duplicates are embedded and returned individually; the gateway restores input order if a provider reorders). Limits (`GW_EMBEDDING_MAX_ITEMS` 256, `GW_EMBEDDING_MAX_ITEM_BYTES` 64 KiB, `GW_EMBEDDING_MAX_TOTAL_BYTES` 1 MiB) and empty inputs are refused with `400 invalid_embedding_input` and `details.index` naming the offending input, before any provider call or charge. A batch is all-or-nothing: there are no partial vectors, so a client retries only the failed batch. `usage.prompt_tokens` is the provider-reported count for that operation only.
+
+Migrating to a new model: create a second profile pinned to the new space, re-embed the corpus into a shadow index, switch queries when it is complete, then retire the old profile. Switching the pin of an existing profile does not re-embed anything, so queries against an old index keep failing closed rather than silently mixing spaces.
+
+Not yet covered by #31: token-count (rather than byte) limits, a console editor for the pin, per-item failure reporting inside one provider call.
