@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -39,6 +40,7 @@ func loadOpenAPIDoc(t *testing.T) openAPIDoc {
 }
 
 func normalizeRoutePath(p string) string {
+	p = regexp.MustCompile(`\{([a-zA-Z_]+):[^}]*\}`).ReplaceAllString(p, "{$1}")
 	p = strings.ReplaceAll(p, "//", "/")
 	if len(p) > 1 {
 		p = strings.TrimSuffix(p, "/")
