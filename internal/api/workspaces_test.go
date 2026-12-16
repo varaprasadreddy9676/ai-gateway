@@ -1,0 +1,187 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func wsDo(t *testing.T, f *mediaFixture, key, method, path, body string, headers map[string]string) (int, http.Header, string) {
+	t.Helper()
+	req, _ := http.NewRequest(method, f.ts.URL+path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+key)
+	if body != "" && strings.HasPrefix(body, "{") && !strings.Contains(path, "/files/") && !strings.Contains(path, "/append/") {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header, string(b)
+}
+
+func newWS(t *testing.T, f *mediaFixture, body string) string {
+	t.Helper()
+	status, _, out := wsDo(t, f, f.key, "POST", "/v1/workspaces", body, nil)
+	if status != 201 {
+		t.Fatalf("create: %d %s", status, out)
+	}
+	return jsonField(t, out, "id")
+}
+
+func TestWorkspaceLifecycleScopingAndCreateIdempotency(t *testing.T) {
+	t.Setenv("GW_WORKSPACES_DIR", t.TempDir())
+	f := newMediaFixture(t)
+	status, _, a := wsDo(t, f, f.key, "POST", "/v1/workspaces", `{"name":"notes"}`, map[string]string{"Idempotency-Key": "k1"})
+	_, h, b := wsDo(t, f, f.key, "POST", "/v1/workspaces", `{"name":"notes"}`, map[string]string{"Idempotency-Key": "k1"})
+	if status != 201 || a != b || h.Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("idempotent create: %d %s vs %s", status, a, b)
+	}
+	if status, _, body := wsDo(t, f, f.key, "POST", "/v1/workspaces", `{"quota_bytes":999999999999}`, nil); status != 400 || !strings.Contains(body, "quota_bytes") {
+		t.Fatalf("ceiling: %d %s", status, body)
+	}
+	id := jsonField(t, a, "id")
+	other, otherKey := "ws-other-"+randomID(), "gwk_"+strings.Repeat("5", 32)
+	_, _ = apiTestStore.DB.Exec(context.Background(), `INSERT INTO applications(id,name) VALUES($1,$1)`, other)
+	insertKey(t, other, otherKey)
+	for _, m := range [][2]string{{"GET", ""}, {"PATCH", ""}, {"DELETE", ""}, {"GET", "/tree"}, {"GET", "/files/x"}} {
+		if status, _, _ := wsDo(t, f, otherKey, m[0], "/v1/workspaces/"+id+m[1], "", nil); status != 404 {
+			t.Errorf("%s %s visible to another application: %d", m[0], m[1], status)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		newWS(t, f, `{}`)
+	}
+	_, _, page := wsDo(t, f, f.key, "GET", "/v1/workspaces?limit=2", "", nil)
+	var lst struct {
+		Data      []map[string]any `json:"data"`
+		NextAfter string           `json:"next_after"`
+	}
+	_ = json.Unmarshal([]byte(page), &lst)
+	if len(lst.Data) != 2 || lst.NextAfter == "" {
+		t.Fatalf("pagination: %s", page)
+	}
+	_, _, rest := wsDo(t, f, f.key, "GET", "/v1/workspaces?limit=50&after="+lst.NextAfter, "", nil)
+	if !strings.Contains(rest, `"data"`) || strings.Contains(rest, lst.NextAfter) {
+		t.Fatalf("after cursor: %s", rest)
+	}
+	if status, _, _ := wsDo(t, f, f.key, "DELETE", "/v1/workspaces/"+id, "", nil); status != 204 {
+		t.Fatal(status)
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("GW_WORKSPACES_DIR"), id)); !os.IsNotExist(err) {
+		t.Fatal("deleted workspace left bytes behind")
+	}
+	if status, _, _ := wsDo(t, f, f.key, "GET", "/v1/workspaces/"+id, "", nil); status != 404 {
+		t.Fatal("deleted workspace still visible")
+	}
+	// A deletion that failed half-way is retried by cleanup.
+	stuck := newWS(t, f, `{}`)
+	_, _ = apiTestStore.DB.Exec(context.Background(), `UPDATE workspaces SET state='deleting' WHERE id=$1`, stuck)
+	if n := f.server().CleanupWorkspaces(context.Background()); n < 1 {
+		t.Fatalf("cleanup finished %d", n)
+	}
+	if _, err := os.Stat(filepath.Join(os.Getenv("GW_WORKSPACES_DIR"), stuck)); !os.IsNotExist(err) {
+		t.Fatal("cleanup left bytes")
+	}
+}
+
+func (f *mediaFixture) server() *Server { return lastTestServer }
+
+func TestWorkspaceFilesRevisionsQuotaAndPaths(t *testing.T) {
+	t.Setenv("GW_WORKSPACES_DIR", t.TempDir())
+	f := newMediaFixture(t)
+	id := newWS(t, f, `{"quota_bytes":100}`)
+	base := "/v1/workspaces/" + id
+	status, _, body := wsDo(t, f, f.key, "PUT", base+"/files/docs/a.txt", "hello", nil)
+	if status != 200 || jsonField(t, body, "sha256") != "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" {
+		t.Fatalf("write: %d %s", status, body)
+	}
+	status, h, got := wsDo(t, f, f.key, "GET", base+"/files/docs/a.txt", "", nil)
+	if status != 200 || got != "hello" || h.Get("X-Workspace-Revision") != "1" || !strings.Contains(h.Get("ETag"), "2cf24dba") {
+		t.Fatalf("read: %d %q %v", status, got, h)
+	}
+	// An empty file is not a missing file.
+	if status, _, _ := wsDo(t, f, f.key, "PUT", base+"/files/empty", "", nil); status != 200 {
+		t.Fatalf("empty write %d", status)
+	}
+	if status, _, got := wsDo(t, f, f.key, "GET", base+"/files/empty", "", nil); status != 200 || got != "" {
+		t.Fatalf("empty read %d %q", status, got)
+	}
+	if status, _, _ := wsDo(t, f, f.key, "GET", base+"/files/missing", "", nil); status != 404 {
+		t.Fatalf("missing %d", status)
+	}
+	// Conditional writes: workspace revision is now 2.
+	if status, _, body := wsDo(t, f, f.key, "PUT", base+"/files/docs/a.txt", "stale", map[string]string{"X-Expected-Revision": "1"}); status != 409 || !strings.Contains(body, "revision_conflict") {
+		t.Fatalf("stale write: %d %s", status, body)
+	}
+	if status, _, _ := wsDo(t, f, f.key, "PUT", base+"/files/docs/a.txt", "hello world", map[string]string{"X-Expected-Revision": "2"}); status != 200 {
+		t.Fatalf("fresh conditional write %d", status)
+	}
+	// Quota accounting: 11 bytes used; replace shrinks, overflow is refused without changing anything.
+	if status, _, body := wsDo(t, f, f.key, "PUT", base+"/files/big", strings.Repeat("x", 95), nil); status != 413 || !strings.Contains(body, "quota_exceeded") {
+		t.Fatalf("over quota: %d %s", status, body)
+	}
+	_, _, ws := wsDo(t, f, f.key, "GET", base, "", nil)
+	if !strings.Contains(ws, `"used_bytes":11`) || !strings.Contains(ws, `"file_count":2`) {
+		t.Fatalf("accounting after refusal: %s", ws)
+	}
+	wsDo(t, f, f.key, "PUT", base+"/files/docs/a.txt", "hi", nil)
+	wsDo(t, f, f.key, "DELETE", base+"/files/empty", "", nil)
+	_, _, ws = wsDo(t, f, f.key, "GET", base, "", nil)
+	if !strings.Contains(ws, `"used_bytes":2`) || !strings.Contains(ws, `"file_count":1`) {
+		t.Fatalf("accounting after replace/delete: %s", ws)
+	}
+	for _, bad := range []string{"a%5Cb", ".staging/x", "a//b", "%2e%2e/x", "./x"} {
+		if status, _, _ := wsDo(t, f, f.key, "PUT", base+"/files/"+bad, "x", nil); status != 400 && status != 404 {
+			t.Errorf("path %q accepted with %d", bad, status)
+		}
+	}
+	// Tree listing with prefix and pagination.
+	for _, p := range []string{"src/a", "src/b", "src/c", "other"} {
+		wsDo(t, f, f.key, "PUT", base+"/files/"+p, "z", nil)
+	}
+	_, _, tree := wsDo(t, f, f.key, "GET", base+"/tree?prefix=src/&limit=2", "", nil)
+	if strings.Count(tree, `"path"`) != 2 || !strings.Contains(tree, `"next_after":"src/b"`) {
+		t.Fatalf("tree: %s", tree)
+	}
+}
+
+func TestWorkspaceAppendIsIdempotentAndInsertsNoDelimiter(t *testing.T) {
+	t.Setenv("GW_WORKSPACES_DIR", t.TempDir())
+	f := newMediaFixture(t)
+	id := newWS(t, f, `{}`)
+	url := "/v1/workspaces/" + id + "/append/log.txt"
+	if status, _, _ := wsDo(t, f, f.key, "POST", url, "a", nil); status != 400 {
+		t.Fatalf("append without a key: %d", status)
+	}
+	_, _, first := wsDo(t, f, f.key, "POST", url, "alpha", map[string]string{"Idempotency-Key": "e1"})
+	wsDo(t, f, f.key, "POST", url, "beta", map[string]string{"Idempotency-Key": "e2"})
+	// Replay of e1 after the workspace moved on: original outcome, nothing appended, no stale-revision error.
+	status, h, replay := wsDo(t, f, f.key, "POST", url, "alpha", map[string]string{"Idempotency-Key": "e1", "X-Expected-Revision": "1"})
+	if status != 200 || replay != first || h.Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("replay: %d %s", status, replay)
+	}
+	if status, _, body := wsDo(t, f, f.key, "POST", url, "different", map[string]string{"Idempotency-Key": "e1"}); status != 409 || !strings.Contains(body, "idempotency_conflict") {
+		t.Fatalf("same key other payload: %d %s", status, body)
+	}
+	_, _, content := wsDo(t, f, f.key, "GET", "/v1/workspaces/"+id+"/files/log.txt", "", nil)
+	if content != "alphabeta" {
+		t.Fatalf("content %q (appends insert no delimiter and replays do not repeat)", content)
+	}
+	// A new key with a stale expected revision is refused.
+	if status, _, _ := wsDo(t, f, f.key, "POST", url, "x", map[string]string{"Idempotency-Key": "e3", "X-Expected-Revision": "1"}); status != 409 {
+		t.Fatalf("stale append: %d", status)
+	}
+	_ = fmt.Sprint
+}
