@@ -267,7 +267,7 @@ func (s *Server) workspaceTree(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) wsFilePath(w http.ResponseWriter, r *http.Request) (string, bool) {
-	p, ok := cleanRelPath(chi.URLParam(r, "path"))
+	p, ok := cleanRelPath(chi.URLParam(r, "*"))
 	if !ok {
 		fail(w, r, 400, "invalid_path", "path must be a plain workspace-relative path without '.', '..', empty segments or backslashes", map[string]string{"field": "path"})
 	}

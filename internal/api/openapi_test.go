@@ -41,6 +41,9 @@ func loadOpenAPIDoc(t *testing.T) openAPIDoc {
 
 func normalizeRoutePath(p string) string {
 	p = regexp.MustCompile(`\{([a-zA-Z_]+):[^}]*\}`).ReplaceAllString(p, "{$1}")
+	if strings.HasSuffix(p, "/*") {
+		p = strings.TrimSuffix(p, "*") + "{path}"
+	}
 	p = strings.ReplaceAll(p, "//", "/")
 	if len(p) > 1 {
 		p = strings.TrimSuffix(p, "/")
