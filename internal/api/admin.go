@@ -468,6 +468,9 @@ func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) {
 		if err := profiles.Save(txCtx, s.Store, p, true); err != nil {
 			return err
 		}
+		if _, err := s.recordProfileRevision(txCtx, r, p.ID, "Created profile "+p.Name); err != nil {
+			return err
+		}
 		return s.writeAuditTx(txCtx, r, audit.Entry{
 			Action:       "profile.create",
 			ResourceType: "profile",
@@ -511,6 +514,9 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err := profiles.Save(txCtx, s.Store, p, false); err != nil {
+			return err
+		}
+		if _, err := s.recordProfileRevision(txCtx, r, p.ID, "Updated profile "+p.Name); err != nil {
 			return err
 		}
 		_, afterSnap := s.loadProfileSnapshot(txCtx, p.ID)

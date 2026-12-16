@@ -117,6 +117,10 @@ func (s *Server) Handler() http.Handler {
 			r.With(requireTier(tierRead)).Get("/profiles", s.listProfiles)
 			r.With(requireTier(tierOperate)).Put("/profiles/{id}", s.updateProfile)
 			r.With(requireTier(tierOperate)).Delete("/profiles/{id}", s.deleteProfile)
+			r.With(requireTier(tierRead)).Get("/profiles/{id}/revisions", s.listProfileRevisions)
+			r.With(requireTier(tierRead)).Get("/profiles/{id}/revisions/{rev}", s.getProfileRevision)
+			r.With(requireTier(tierRead)).Post("/profiles/{id}/compare", s.compareProfileRevisions)
+			r.With(requireTier(tierOperate)).Post("/profiles/{id}/rollback", s.rollbackProfile)
 
 			r.With(requireTier(tierAppRead)).Get("/usage/profiles", s.profileUsage)
 			r.With(requireTier(tierRead)).Get("/usage/prices", s.listPrices)
