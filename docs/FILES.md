@@ -58,3 +58,16 @@ already exist.
 Submit a task with `input.snapshot_id` (and optionally `input.snapshot_digest` to require identical content, and `input.tenant` when the snapshot has a tenant). The files are added to the task as read-only inputs. The snapshot is authorized twice: when the task is submitted, and again immediately before the task is dispatched. A revoked or expired snapshot fails a queued task with `snapshot_unavailable` and no runner container is started; a retry or fallback re-reads the same files by content digest, so every attempt sees identical bytes or fails clearly, never a newer version. A task that is already running keeps the inputs it was given. A different application or a different tenant gets `404`, as if the snapshot did not exist.
 
 Scope of this release: snapshots bundle uploaded files, so remote clients without shared host paths can use them. Pinning of mutable host mounts, changed-path diffs between snapshots and snapshot reference counting are not implemented; host-mounted workspaces keep their existing `source_revision` Git verification and are not claimed to be reproducible.
+
+## Persistent workspaces (`/v1/workspaces`)
+
+A workspace is an application-scoped, quota-bound store the caller fills through the API and reads back; what the files mean stays with the caller. Bytes live under `GW_WORKSPACES_DIR` (default `/data/workspaces`) and are only reached through `os.Root`, so a crafted path or symlink cannot leave the workspace. Another application always gets 404.
+
+- **Lifecycle:** `POST /v1/workspaces` (idempotent with `Idempotency-Key`; `quota_bytes` default 100 MiB, ceiling `GW_WORKSPACE_MAX_QUOTA_BYTES` 1 GiB; optional `expires_in_seconds`), `GET` (paginated by `limit`/`after`), `GET|PATCH|DELETE /v1/workspaces/{id}`. Delete marks the workspace deleting, removes the bytes, then the row; a failed removal is retried every five minutes, and expired workspaces are cleaned the same way.
+- **Files:** `GET /tree?prefix=&limit=&after=` lists path, size, SHA-256 and revision. `GET|PUT|DELETE /files/{path}` read (with `ETag`, `X-File-Revision`, `X-Workspace-Revision`; `?meta=1` for JSON), atomically replace and delete. An existing empty file is 200 with no body; a missing path is 404. `PUT` is bounded by `GW_FILE_MAX_BYTES` and the quota.
+- **Revisions:** every mutation increments the workspace revision. Send `X-Expected-Revision` to make a write or delete conditional (409 `revision_conflict` if the workspace moved).
+- **Append:** `POST /append/{path}` requires `Idempotency-Key`, appends the payload bytes exactly as sent (no delimiter or newline is inserted), creates a missing file, and replays the original outcome for an exact repeat before checking any expected revision. The same key with another payload is 409.
+- **Paths:** plain relative paths only: no `.`/`..`/empty segments, no backslashes, no leading slash, at most 512 characters.
+- **Quota:** accounting and the revision check run under a row lock together with the file change, so used bytes, file count and file contents agree.
+
+Not implemented yet (issues #61–#64 stay open): attaching a workspace to a task by id and revision, multiple pinned mounts per task, importing an authorized uploaded file by id, manifest/delta synchronisation (#63), per-grant delegation, and an orphan sweep for directories whose row was lost.
