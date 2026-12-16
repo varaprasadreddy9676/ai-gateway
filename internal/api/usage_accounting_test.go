@@ -114,3 +114,44 @@ func TestDuplicateAttemptDeliveryIsIgnored(t *testing.T) {
 		t.Fatalf("duplicate delivery produced %d rows", n)
 	}
 }
+
+func TestApplicationPayloadRetentionPolicy(t *testing.T) {
+	ts, token := testServer(t)
+	ctx := context.Background()
+	app, other := "ret-app-"+randomID(), "ret-other-"+randomID()
+	for _, id := range []string{app, other} {
+		if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO applications(id,name) VALUES($1,$1)`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put := func(body map[string]any) int {
+		body["name"] = app
+		code, _ := requestJSON(t, http.MethodPut, ts.URL+"/admin/v1/applications/"+app, token, body)
+		return code
+	}
+	t.Setenv("GW_PAYLOAD_RETENTION_MAX", "24h")
+	if code := put(map[string]any{"payload_retention_seconds": 999999}); code != http.StatusBadRequest {
+		t.Fatalf("a permissive app must not exceed the operator ceiling, got %d", code)
+	}
+	if code := put(map[string]any{"payload_retention_seconds": 3600}); code != http.StatusOK {
+		t.Fatalf("valid retention status=%d", code)
+	}
+	var got, otherGot *int
+	_ = apiTestStore.DB.QueryRow(ctx, `SELECT payload_retention_seconds FROM applications WHERE id=$1`, app).Scan(&got)
+	_ = apiTestStore.DB.QueryRow(ctx, `SELECT payload_retention_seconds FROM applications WHERE id=$1`, other).Scan(&otherGot)
+	if got == nil || *got != 3600 || otherGot != nil {
+		t.Fatalf("policy must apply to its own application only: %v %v", got, otherGot)
+	}
+	var audits int
+	_ = apiTestStore.DB.QueryRow(ctx, `SELECT count(*) FROM admin_audit WHERE action='application.retention_update' AND resource_id=$1`, app).Scan(&audits)
+	if audits != 1 {
+		t.Fatalf("the policy change must be audited, found %d entries", audits)
+	}
+	if code := put(map[string]any{"payload_retention_seconds": -1}); code != http.StatusOK {
+		t.Fatalf("clearing status=%d", code)
+	}
+	// Metadata-only applications cannot submit durable tasks.
+	if code := put(map[string]any{"payload_retention_seconds": 0}); code != http.StatusOK {
+		t.Fatalf("metadata-only status=%d", code)
+	}
+}
