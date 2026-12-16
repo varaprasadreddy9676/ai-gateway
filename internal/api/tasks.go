@@ -360,6 +360,12 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 500, "internal", "task could not be created", nil)
 		return
 	}
+	if cid := correlationID(r); cid != nil && inserted.RowsAffected() > 0 {
+		if _, e := tx.Exec(r.Context(), `UPDATE tasks SET correlation_id=$2 WHERE id=$1`, id, cid); e != nil {
+			fail(w, r, 500, "internal", "task could not be created", nil)
+			return
+		}
+	}
 	if inserted.RowsAffected() == 0 && idem != "" {
 		var actual string
 		if e = tx.QueryRow(r.Context(), "SELECT id FROM tasks WHERE application_id=$1 AND idempotency_key=$2", app, idem).Scan(&actual); e != nil {

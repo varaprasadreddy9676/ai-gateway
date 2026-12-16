@@ -159,9 +159,9 @@ func (s *Server) recordMedia(r *http.Request, profile, kind, engine, account, mo
 		logicalID = id
 	}
 	// Provider media pricing is not tracked, so cost stays unknown (NULL), never zero.
-	_, err := s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,units,unit,logical_request_id)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING`, appID(r), profile, kind, engine, account, model, started,
-		time.Since(started).Milliseconds(), map[bool]string{true: "succeeded", false: "failed"}[status < 400], errJSON, units, unit, logicalID)
+	_, err := s.Store.DB.Exec(r.Context(), `INSERT INTO requests(application_id,profile,kind,engine,account_id,model,started_at,duration_ms,status,error,units,unit,logical_request_id,correlation_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING`, appID(r), profile, kind, engine, account, model, started,
+		time.Since(started).Milliseconds(), map[bool]string{true: "succeeded", false: "failed"}[status < 400], errJSON, units, unit, logicalID, correlationID(r))
 	if err != nil {
 		slog.Error("usage record failed", "kind", kind, "profile", profile, "request_id", requestIDFrom(r), "error", err)
 		if s.Metrics != nil {

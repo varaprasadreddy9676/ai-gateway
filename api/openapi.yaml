@@ -3380,6 +3380,33 @@ paths:
         '504':
           $ref: '#/components/responses/ErrorResponse'
 
+  /v1/correlations/{id}:
+    get:
+      tags:
+        - Public - Models
+      summary: Aggregate everything done under one correlation id
+      description: |
+        `X-Correlation-ID` (1-128 characters: letters, digits `.` `_` `:` `-`) is an opaque parent identifier a client may send on any model or task call. It is scoped to the authenticated application, is distinct from request ids, trace spans and idempotency keys, never deduplicates requests, is propagated into queued tasks, and is never a metric label. Invalid values are rejected with `400 invalid_correlation_id`. This endpoint returns one workflow with its logical requests, every attempt, token totals, known cost, the wall-clock span (overlapping work counts once) and the summed billable attempt time. No prompts, filenames or credentials are included.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Aggregate for the correlation id.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
   /v1/snapshots:
     post:
       tags:

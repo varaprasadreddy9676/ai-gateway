@@ -150,6 +150,8 @@ func (s *Server) Handler() http.Handler {
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(s.appAuth)
 		r.Use(requestDeadline)
+		r.Use(correlation)
+		r.Get("/correlations/{id}", s.getCorrelation)
 		r.Mount("/files", s.fileRoutes())
 		r.Post("/snapshots", s.createSnapshot)
 		r.Get("/snapshots/{id}", s.getSnapshot)
@@ -274,6 +276,9 @@ func gatewayBodiesEnabled() bool {
 	return false
 }
 func (s *Server) saveTaskClientRequestID(r *http.Request, taskID string) {
+	if cid := correlationID(r); cid != nil && s.Store != nil && s.Store.DB != nil {
+		_, _ = s.Store.DB.Exec(r.Context(), `UPDATE tasks SET correlation_id=$2 WHERE id=$1 AND application_id=$3`, taskID, cid, appID(r))
+	}
 	if id := clientRequestID(r); id != "" && s.Store != nil && s.Store.DB != nil {
 		_, _ = s.Store.DB.Exec(r.Context(), `UPDATE tasks SET client_request_id=$2 WHERE id=$1 AND application_id=$3`, taskID, id, appID(r))
 	}
