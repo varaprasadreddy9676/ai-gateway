@@ -663,3 +663,17 @@ These operations only run on `openai` / `openai_compatible` accounts whose `conf
 Usage rows are now written even if the client disconnects mid-request (they previously depended on the request context).
 
 Not done: scoped input-file grants and expiring result files for image edits (inputs are uploaded inline), preflight/capability discovery for these operations, provider-specific price tables, and a console control for the account flags.
+
+## Response caching (opt-in)
+
+Default off. An administrator enables it per application with `response_cache_ttl_seconds` (0 = off, at most `GW_CACHE_MAX_TTL_SECONDS`, default 86400); setting 0 deletes stored responses. It applies to `/v1/chat/completions` only.
+
+Eligible: non-streaming, no `tools`, deterministic (`temperature` explicitly 0, or the caller sends `X-Gateway-Cache-Nondeterministic: accept`), and the application keeps payloads (applications with `payload_retention_seconds` 0 are never cached). Only `200` responses are stored; failures, refusals, truncated or schema-invalid outputs are never cached, and a cancelled producer stores nothing.
+
+Identity (SHA-256): application id, `X-Cache-Scope` (use it for per-tenant or per-user boundaries inside one application), `X-Cache-Context-Version` (bump it when the retrieved corpus or other context changes), a digest of the profile and all its targets (any profile change is a new revision), and the canonicalised request (messages, parameters, `response_format` and schema). Entries are per application, so another application can never read them, and authentication happens before lookup, so a revoked key gets nothing. Responses carry `X-Gateway-Cache: hit|miss`.
+
+Accounting: a hit calls no provider and costs nothing. It is recorded as kind `cache_hit` with the avoided tokens as an estimate in `units` (unit `saved_tokens`); provider prompt-cache counters (`cached_read_tokens`) are untouched and are never incremented by a response-cache hit. Concurrent identical misses in one gateway process share a single execution; a waiter whose client leaves does not cancel the others, and if the leader fails each waiter runs its own attempt.
+
+Bounds: `GW_CACHE_MAX_ENTRIES` (1000 per application, oldest evicted), `GW_CACHE_MAX_ENTRY_BYTES` (256 KiB). `DELETE /v1/cache[?profile=name]` purges the caller's entries.
+
+Limits to know: single-flight is per process (replicas may each execute once); the corpus/permission boundary is whatever the caller puts in `X-Cache-Scope` and `X-Cache-Context-Version`, the gateway cannot see it; workspace-task reuse (the other half of #40) is not implemented.
