@@ -265,21 +265,35 @@ func (s *Store) AdminTaskAttempts(ctx context.Context, id string) ([]json.RawMes
 	return out, nil
 }
 
+// ActivitySeries buckets requests in UTC. See ActivitySeriesIn for local reports.
 func (s *Store) ActivitySeries(ctx context.Context, from, to time.Time, bucket string, limit, offset int) ([]ActivityBucket, error) {
-	trunc := "hour"
-	step := "1 hour"
-	if bucket == "day" {
-		trunc = "day"
-		step = "1 day"
-	}
-	rows, err := s.DB.Query(ctx, `WITH buckets AS (
-		SELECT generate_series(date_trunc($1,$2::timestamptz),date_trunc($1,$3::timestamptz),$4::interval) AS bucket
+	return s.ActivitySeriesIn(ctx, from, to, bucket, "UTC", limit, offset)
+}
+
+// ActivitySeriesIn returns zero-filled buckets for the half-open interval [from, to). Bucket
+// boundaries and request grouping both use the IANA zone tz, never the database session zone.
+// Hour buckets are fixed 1-hour steps starting on the zone's local hour boundary. Day buckets
+// start at local midnight, so a day that crosses a daylight-saving change is 23 or 25 hours long.
+func (s *Store) ActivitySeriesIn(ctx context.Context, from, to time.Time, bucket, tz string, limit, offset int) ([]ActivityBucket, error) {
+	query := `WITH buckets AS (
+		SELECT generate_series(date_trunc('hour',$1::timestamptz,$3),date_trunc('hour',$2::timestamptz,$3),interval '1 hour') AS bucket
 	), totals AS (
-		SELECT date_trunc($1,started_at) AS bucket,count(*) AS requests,count(*) FILTER(WHERE status<>'succeeded') AS failures,
+		SELECT date_trunc('hour',started_at,$3) AS bucket,count(*) AS requests,count(*) FILTER(WHERE status<>'succeeded') AS failures,
 			coalesce(sum(input_tokens),0) AS input_tokens,coalesce(sum(output_tokens),0) AS output_tokens
-		FROM requests WHERE started_at >= $2 AND started_at < $3 GROUP BY 1
+		FROM requests WHERE started_at >= $1 AND started_at < $2 GROUP BY 1
 	) SELECT b.bucket,coalesce(t.requests,0),coalesce(t.failures,0),coalesce(t.input_tokens,0),coalesce(t.output_tokens,0)
-		FROM buckets b LEFT JOIN totals t USING(bucket) WHERE b.bucket < $3 ORDER BY b.bucket LIMIT $5 OFFSET $6`, trunc, from, to, step, limit, offset)
+		FROM buckets b LEFT JOIN totals t USING(bucket) WHERE b.bucket < $2 ORDER BY b.bucket LIMIT $4 OFFSET $5`
+	if bucket == "day" {
+		query = `WITH buckets AS (
+			SELECT g AT TIME ZONE $3 AS bucket FROM generate_series(date_trunc('day',$1::timestamptz AT TIME ZONE $3),date_trunc('day',$2::timestamptz AT TIME ZONE $3),interval '1 day') g
+		), totals AS (
+			SELECT date_trunc('day',started_at AT TIME ZONE $3) AT TIME ZONE $3 AS bucket,count(*) AS requests,count(*) FILTER(WHERE status<>'succeeded') AS failures,
+				coalesce(sum(input_tokens),0) AS input_tokens,coalesce(sum(output_tokens),0) AS output_tokens
+			FROM requests WHERE started_at >= $1 AND started_at < $2 GROUP BY 1
+		) SELECT b.bucket,coalesce(t.requests,0),coalesce(t.failures,0),coalesce(t.input_tokens,0),coalesce(t.output_tokens,0)
+			FROM buckets b LEFT JOIN totals t USING(bucket) WHERE b.bucket < $2 ORDER BY b.bucket LIMIT $4 OFFSET $5`
+	}
+	rows, err := s.DB.Query(ctx, query, from, to, tz, limit, offset)
 	if err != nil {
 		return nil, err
 	}

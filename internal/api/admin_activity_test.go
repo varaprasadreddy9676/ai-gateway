@@ -316,3 +316,94 @@ func TestOverviewIssuesFromRealState(t *testing.T) {
 		t.Fatalf("empty range success rate should be null: %v", out["success_rate"])
 	}
 }
+
+// seriesFor requests the series on a pool whose session timezone is dbZone, proving the buckets
+// do not depend on the database setting.
+func seriesTotals(t *testing.T, ts, token, query string) []map[string]any {
+	t.Helper()
+	code, out := requestJSON(t, http.MethodGet, ts+"/admin/v1/activity/series?"+query, token, nil)
+	if code != 200 {
+		t.Fatalf("status=%d response=%v", code, out)
+	}
+	var rows []map[string]any
+	for _, v := range out["data"].([]any) {
+		rows = append(rows, v.(map[string]any))
+	}
+	return rows
+}
+
+func TestActivitySeriesIgnoresDatabaseTimezone(t *testing.T) {
+	ctx := context.Background()
+	for _, dbZone := range []string{"UTC", "Asia/Kolkata", "America/New_York"} {
+		t.Run(dbZone, func(t *testing.T) {
+			if _, err := apiTestStore.DB.Exec(ctx, `SET timezone TO '`+dbZone+`'`); err != nil {
+				t.Fatal(err)
+			}
+			defer apiTestStore.DB.Exec(ctx, `RESET timezone`)
+			ts, token := testServer(t)
+			app := "app-" + randomID()
+			if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO applications(id,name) VALUES($1,$1)`, app); err != nil {
+				t.Fatal(err)
+			}
+			// A far-past window keeps fixtures from colliding with other tests.
+			from := time.Date(2001, 5, 6, 0, 0, 0, 0, time.UTC)
+			to := from.Add(3 * time.Hour)
+			insert := func(at time.Time) {
+				if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO requests(application_id,profile,kind,started_at,status) VALUES($1,'p','chat',$2,'succeeded')`, app, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			insert(from.Add(30 * time.Minute))
+			insert(to) // exactly at the exclusive end: must not appear
+			insert(to.Add(-time.Nanosecond))
+			q := "bucket=hour&from=" + from.Format(time.RFC3339) + "&to=" + to.Format(time.RFC3339)
+			rows := seriesTotals(t, ts.URL, token, q)
+			if len(rows) != 3 {
+				t.Fatalf("three UTC hours must give three buckets, got %d: %v", len(rows), rows)
+			}
+			if rows[0]["requests"].(float64) != 1 || rows[1]["requests"].(float64) != 0 || rows[2]["requests"].(float64) != 1 {
+				t.Fatalf("totals=%v", rows)
+			}
+			// Pagination keeps the order and the exclusive end.
+			page := seriesTotals(t, ts.URL, token, q+"&limit=1&offset=2")
+			if len(page) != 1 || page[0]["requests"].(float64) != 1 {
+				t.Fatalf("page=%v", page)
+			}
+		})
+	}
+}
+
+func TestActivitySeriesExplicitTimezone(t *testing.T) {
+	ts, token := testServer(t)
+	ctx := context.Background()
+	app := "app-" + randomID()
+	if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO applications(id,name) VALUES($1,$1)`, app); err != nil {
+		t.Fatal(err)
+	}
+	// 2002-03-10 is the US spring-forward day: the local day is 23 hours long.
+	nyStart := time.Date(2002, 3, 10, 5, 0, 0, 0, time.UTC) // local midnight, UTC-5
+	nyEnd := time.Date(2002, 3, 11, 4, 0, 0, 0, time.UTC)   // next local midnight, UTC-4
+	for _, at := range []time.Time{nyStart, nyEnd.Add(-time.Second), nyEnd} {
+		if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO requests(application_id,profile,kind,started_at,status) VALUES($1,'p','chat',$2,'succeeded')`, app, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := "bucket=day&timezone=America/New_York&from=" + nyStart.Format(time.RFC3339) + "&to=" + nyEnd.Format(time.RFC3339)
+	rows := seriesTotals(t, ts.URL, token, q)
+	if len(rows) != 1 || rows[0]["requests"].(float64) != 2 {
+		t.Fatalf("a 23-hour local day must be one bucket holding both requests before its end: %v", rows)
+	}
+	// Half-hour offset: IST hours start at :30 UTC.
+	ist := time.Date(2003, 1, 1, 18, 30, 0, 0, time.UTC) // 00:00 IST on 2 January
+	if _, err := apiTestStore.DB.Exec(ctx, `INSERT INTO requests(application_id,profile,kind,started_at,status) VALUES($1,'p','chat',$2,'succeeded')`, app, ist.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	rows = seriesTotals(t, ts.URL, token, "bucket=hour&timezone=Asia/Kolkata&from="+ist.Format(time.RFC3339)+"&to="+ist.Add(2*time.Hour).Format(time.RFC3339))
+	if len(rows) != 2 || rows[0]["requests"].(float64) != 1 {
+		t.Fatalf("fractional offset buckets=%v", rows)
+	}
+	code, _ := requestJSON(t, http.MethodGet, ts.URL+"/admin/v1/activity/series?timezone=Not/AZone", token, nil)
+	if code != 400 {
+		t.Fatalf("invalid timezone status=%d", code)
+	}
+}

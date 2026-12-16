@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // validate IANA zone names even on minimal images
 
 	"github.com/go-chi/chi/v5"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/auth"
@@ -506,12 +507,21 @@ func (s *Server) activitySeries(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_filter", err.Error(), nil)
 		return
 	}
-	out, err := s.Store.ActivitySeries(r.Context(), from, to, bucket, limit, offset)
+	// Buckets use UTC unless an IANA zone is requested; intervals are half-open [from, to).
+	tz := r.URL.Query().Get("timezone")
+	if tz == "" {
+		tz = "UTC"
+	}
+	if _, err := time.LoadLocation(tz); err != nil {
+		fail(w, r, 400, "invalid_filter", "timezone must be an IANA zone name such as UTC or Asia/Kolkata", nil)
+		return
+	}
+	out, err := s.Store.ActivitySeriesIn(r.Context(), from, to, bucket, tz, limit, offset)
 	if err != nil {
 		internalError(w, r)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"data": out, "bucket": bucket, "from": from, "to": to, "limit": limit, "offset": offset})
+	writeJSON(w, 200, map[string]any{"data": out, "bucket": bucket, "timezone": tz, "from": from, "to": to, "limit": limit, "offset": offset})
 }
 
 func (s *Server) accountDetails(w http.ResponseWriter, r *http.Request) {
