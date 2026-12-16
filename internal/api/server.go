@@ -182,6 +182,7 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/responses", s.idempotent("/v1/responses", s.responses))
 		r.Post("/embeddings", s.idempotent("/v1/embeddings", s.embeddings))
 		r.Post("/images/generations", s.idempotent("/v1/images/generations", s.imageGenerations))
+		r.Post("/rerank", s.idempotent("/v1/rerank", s.rerank))
 		r.Post("/audio/transcriptions", s.idempotent("/v1/audio/transcriptions", s.audioTranscriptions))
 		r.Get("/operations/{key}", s.getOperation)
 		r.Get("/models", s.usableModels)

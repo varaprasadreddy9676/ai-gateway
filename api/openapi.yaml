@@ -3651,6 +3651,45 @@ paths:
         '501':
           $ref: '#/components/responses/ErrorResponse'
 
+  /v1/rerank:
+    post:
+      tags:
+        - Public - Models
+      summary: Rerank caller-supplied documents for a query
+      description: |
+        Returns the `top_k` best documents as original `index` plus a provider-specific `score`, highest first; ties keep the caller's original order. The gateway keeps no corpus: documents are used for this call only and are not stored or indexed, and results contain no document text. The application remains responsible for retrieval, permissions and citations. Scores from different models or profiles are not comparable. Limits: `GW_RERANK_MAX_DOCS` (100), `GW_RERANK_MAX_DOC_BYTES` (32 KiB), `GW_RERANK_MAX_TOTAL_BYTES` (1 MiB). A target must be an openai or openai_compatible account that declares `config.supports_rerank: true` (it is called at `{base_url}/rerank`); any other target is rejected with `400 unsupported_capability` before documents are sent. Profile policy, deadlines, budget reservation, idempotency and metering (kind `rerank`, unit `documents`) apply.
+      security:
+        - AppKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, query, documents]
+              properties:
+                model:
+                  type: string
+                query:
+                  type: string
+                documents:
+                  type: array
+                  items:
+                    type: string
+                top_k:
+                  type: integer
+      responses:
+        '200':
+          description: Ranked results.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/ErrorResponse'
+
   /v1/snapshots:
     post:
       tags:

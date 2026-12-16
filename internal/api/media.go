@@ -44,6 +44,7 @@ func tooLarge(w http.ResponseWriter, r *http.Request, typ, message, limitName st
 }
 
 type mediaProvider struct {
+	rerank  bool // the account declares config.supports_rerank
 	baseURL string
 	apiKey  string
 	model   string
@@ -84,7 +85,8 @@ func (s *Server) resolveMediaProvider(r *http.Request, profile string) (*mediaPr
 	if !strings.HasSuffix(base, "/v1") {
 		base += "/v1"
 	}
-	provider := &mediaProvider{baseURL: base, model: candidate.Model, engine: candidate.Engine, account: candidate.AccountID}
+	declared, _ := config["supports_rerank"].(bool)
+	provider := &mediaProvider{baseURL: base, rerank: declared, model: candidate.Model, engine: candidate.Engine, account: candidate.AccountID}
 	if authMethod == "api_key" {
 		if s.Logins == nil {
 			return nil, http.StatusServiceUnavailable, "model_unavailable", "credentials are unavailable"

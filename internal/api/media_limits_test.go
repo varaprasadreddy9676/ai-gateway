@@ -25,6 +25,7 @@ type mediaFixture struct {
 	received atomic.Int64
 	last     atomic.Value // []byte of the last uploaded file
 	respond  func(w http.ResponseWriter)
+	onBody   func([]byte)
 }
 
 func newMediaFixture(t *testing.T) *mediaFixture {
@@ -51,6 +52,9 @@ func newMediaFixtureBackend(t *testing.T, backend modelgw.Backend) *mediaFixture
 		default:
 			raw, _ := io.ReadAll(r.Body)
 			f.received.Store(int64(len(raw)))
+			if f.onBody != nil {
+				f.onBody(raw)
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if f.respond != nil {
