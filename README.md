@@ -123,6 +123,8 @@ reserved for generic capabilities, security, reliability and new engines/provide
 | [Contributing](CONTRIBUTING.md) | Setup, required checks, where changes go |
 | [Security policy](SECURITY.md) | Private vulnerability reporting, supported versions |
 | [Trust boundaries](docs/TRUST-BOUNDARIES.md) | API-only vs CLI workloads, provider accounts, retention, external processing |
+| [Deployment modes](docs/DEPLOYMENT-MODES.md) | Zero-credential quickstart, `gw doctor`, CLI-only, model-only, mixed, offline, production |
+| [Adapters](docs/ADAPTERS.md) | Provider adapter contract, extension checklist |
 | [Compatibility](docs/COMPATIBILITY.md) | API versioning policy, breaking-change detection, deprecation, tested feature matrix |
 | [Live transcription](docs/LIVE_TRANSCRIPTION.md) | Streaming transcription protocol (core only) |
 | [Frontend](docs/FRONTEND.md) | Console structure and conventions |
