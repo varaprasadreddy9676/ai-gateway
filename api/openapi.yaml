@@ -3159,6 +3159,55 @@ paths:
         '500':
           $ref: '#/components/responses/ErrorResponse'
 
+  /v1/operations/{key}:
+    get:
+      tags:
+        - Public - Models
+      summary: Look up an operation by its Idempotency-Key
+      description: |
+        Reports what the gateway knows about a chat, embedding, image or transcription request that was sent with an `Idempotency-Key`. `state` is `started` (still running), `completed`, or `unknown` (the provider may or may not have finished, so the gateway will not repeat it). The same key with the same payload replays a stored result (`Idempotent-Replayed: true`); the same key with different content returns `409 idempotency_conflict`; a retry while running returns `409 operation_in_progress`; a retry after an ambiguous failure returns `409 operation_outcome_unknown`. Requests refused before reaching a provider leave no record and may be retried with the same key. Records are kept for `GW_IDEMPOTENCY_TTL` (default 24h). Send `X-Request-Timeout-Ms` on any `/v1` request to bound it; when the deadline passes the gateway answers `504 deadline_exceeded` and starts no further attempt.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The recorded operation.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, endpoint, state, created_at, updated_at]
+                properties:
+                  key:
+                    type: string
+                  endpoint:
+                    type: string
+                  state:
+                    type: string
+                    enum: [started, completed, unknown]
+                  status_code:
+                    type: integer
+                  created_at:
+                    type: string
+                    format: date-time
+                  updated_at:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ErrorResponse'
+
   /v1/snapshots:
     post:
       tags:
