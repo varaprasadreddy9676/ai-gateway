@@ -195,3 +195,11 @@ Retention is a deployment policy, not a backup strategy. Take PostgreSQL and
   only cleans up its own. Do not run two deployments against a cloned database without
   rotating that identifier.
 - `gw` runs migrations itself (`migrate` is available separately for ordering).
+
+## Spend reservations and admission
+
+An application with a monthly budget has its remaining balance reserved before every paid operation: chat and embeddings through model engines, image generation, transcription and agent tasks. The reservation (`GW_BUDGET_RESERVE_USD`, default `0.05` per operation) is taken under a lock on the application row, so simultaneous requests at the boundary cannot each spend the same balance. When spent plus held plus the new hold would exceed the budget the request gets `429 budget_exceeded` before any provider is called.
+
+A hold ends when the request finishes (direct operations), when its task leaves `queued`/`running`, or when it expires (15 minutes for direct operations, 2 hours for tasks), so a crash or restart never blocks an application permanently. After that the real cost is counted from the request records. Work whose price is unknown is therefore charged the reserve rather than treated as free, and an exhausted application never affects another one. Per-key request limits (`429 key_rate_limited`), per-application in-flight limits and the budget error are distinct error types. Applications without a budget are not tracked.
+
+Not implemented: interactive and batch priority classes with starvation protection beyond the existing task priority, token and media-duration limits, and `Retry-After` hints for budget refusals (the budget resets monthly).
