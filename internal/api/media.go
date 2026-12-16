@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -12,9 +13,33 @@ import (
 	"github.com/varaprasadreddy9676/ai-gateway/internal/router"
 )
 
-const maxMediaRequestBytes = 2 << 20
-const maxMediaResponseBytes = 64 << 20
-const maxAudioBytes = 25 << 20
+// Defaults for media limits. Each can be changed with the environment variable named on the
+// mediaLimits fields; the environment value wins over these defaults.
+const (
+	defaultMediaJSONBytes     = 2 << 20
+	defaultMediaResponseBytes = 64 << 20
+	defaultAudioBytes         = 25 << 20
+	// multipartOverheadBytes is room for form fields and boundaries around the file part.
+	multipartOverheadBytes = 1 << 20
+)
+
+type mediaLimits struct {
+	JSONBytes     int64 // GW_MEDIA_JSON_MAX_BYTES: wire size of a JSON media request
+	AudioBytes    int64 // GW_MEDIA_AUDIO_MAX_BYTES: size of one uploaded audio file
+	ResponseBytes int64 // GW_MEDIA_RESPONSE_MAX_BYTES: size of a provider response
+}
+
+func currentMediaLimits() mediaLimits {
+	return mediaLimits{
+		JSONBytes:     envInt64Value("GW_MEDIA_JSON_MAX_BYTES", defaultMediaJSONBytes),
+		AudioBytes:    envInt64Value("GW_MEDIA_AUDIO_MAX_BYTES", defaultAudioBytes),
+		ResponseBytes: envInt64Value("GW_MEDIA_RESPONSE_MAX_BYTES", defaultMediaResponseBytes),
+	}
+}
+
+func tooLarge(w http.ResponseWriter, r *http.Request, typ, message, limitName string, limit int64) {
+	fail(w, r, http.StatusRequestEntityTooLarge, typ, message, map[string]any{"limit": limitName, "limit_bytes": limit, "unit": "bytes"})
+}
 
 type mediaProvider struct {
 	baseURL string
@@ -96,11 +121,22 @@ func (s *Server) mediaForward(w http.ResponseWriter, r *http.Request, provider *
 		return http.StatusBadGateway
 	}
 	defer resp.Body.Close()
+	// Read one byte past the limit so an oversized or broken response is never reported as complete.
+	limit := currentMediaLimits().ResponseBytes
+	payload, readErr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if readErr != nil {
+		fail(w, r, 502, "provider_incomplete_response", "provider response was interrupted", nil)
+		return http.StatusBadGateway
+	}
+	if int64(len(payload)) > limit {
+		fail(w, r, 502, "provider_response_too_large", "provider response exceeds the configured limit", map[string]any{"limit": "GW_MEDIA_RESPONSE_MAX_BYTES", "limit_bytes": limit, "unit": "bytes"})
+		return http.StatusBadGateway
+	}
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, io.LimitReader(resp.Body, maxMediaResponseBytes))
+	_, _ = w.Write(payload)
 	return resp.StatusCode
 }
 
@@ -123,9 +159,15 @@ func (s *Server) imageGenerations(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxMediaRequestBytes))
+	limits := currentMediaLimits()
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limits.JSONBytes))
 	if err != nil {
-		fail(w, r, 400, "invalid_request", "request body is too large", nil)
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			tooLarge(w, r, "request_too_large", "JSON request exceeds the configured limit", "GW_MEDIA_JSON_MAX_BYTES", limits.JSONBytes)
+			return
+		}
+		fail(w, r, 400, "invalid_request", "request body could not be read", nil)
 		return
 	}
 	var body map[string]any
@@ -159,10 +201,22 @@ func (s *Server) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	if err := r.ParseMultipartForm(maxAudioBytes + (1 << 20)); err != nil {
+	limits := currentMediaLimits()
+	r.Body = http.MaxBytesReader(w, r.Body, limits.AudioBytes+multipartOverheadBytes)
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			tooLarge(w, r, "request_too_large", "multipart request exceeds the configured limit", "GW_MEDIA_AUDIO_MAX_BYTES", limits.AudioBytes)
+			return
+		}
 		fail(w, r, 400, "invalid_request", "expected multipart form data", nil)
 		return
 	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
 	profile := r.FormValue("model")
 	if strings.TrimSpace(profile) == "" {
 		fail(w, r, 400, "invalid_request", "model is required", nil)
@@ -174,9 +228,13 @@ func (s *Server) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	content, err := io.ReadAll(io.LimitReader(file, maxAudioBytes))
+	content, err := io.ReadAll(io.LimitReader(file, limits.AudioBytes+1))
 	if err != nil || len(content) == 0 {
-		fail(w, r, 400, "invalid_request", "audio file is empty or too large", nil)
+		fail(w, r, 400, "invalid_request", "audio file is empty or unreadable", nil)
+		return
+	}
+	if int64(len(content)) > limits.AudioBytes {
+		tooLarge(w, r, "file_too_large", "audio file exceeds the configured limit", "GW_MEDIA_AUDIO_MAX_BYTES", limits.AudioBytes)
 		return
 	}
 	provider, status, typ, message := s.resolveMediaProvider(r, profile)
