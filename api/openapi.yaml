@@ -3782,6 +3782,30 @@ paths:
         '502':
           $ref: '#/components/responses/ErrorResponse'
 
+  /v1/cache:
+    delete:
+      tags:
+        - Public - Models
+      summary: Purge this application's cached chat responses
+      description: Deletes the caller's response-cache entries, optionally only those of one `profile`. Response caching is opt-in per application; see docs/API.md.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: profile
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Number of purged entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  purged:
+                    type: integer
+
   /v1/snapshots:
     post:
       tags:
