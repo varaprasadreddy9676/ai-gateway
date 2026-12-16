@@ -3926,7 +3926,8 @@ paths:
       tags:
         - Public - Models
       summary: Read a file (or `?meta=1` for metadata)
-      description: Streams bytes with `ETag` (SHA-256), `X-File-Revision` and `X-Workspace-Revision`. An existing empty file returns 200 with no body; a missing path is 404.
+      description: |
+        Streams bytes with `ETag` (SHA-256), `X-File-Revision` and `X-Workspace-Revision`. An existing empty file returns 200 with no body; a missing path is 404.
       security:
         - AppKeyAuth: []
       parameters:
@@ -3949,7 +3950,8 @@ paths:
       tags:
         - Public - Models
       summary: Create or replace a file atomically
-      description: Body is the raw bytes (at most GW_FILE_MAX_BYTES). Optional `X-Expected-Revision` makes the write conditional on the workspace revision (409 `revision_conflict`). Quota overflow is 413 `quota_exceeded`. Paths must be plain relative paths.
+      description: |
+        Body is the raw bytes (at most GW_FILE_MAX_BYTES). Optional `X-Expected-Revision` makes the write conditional on the workspace revision (409 `revision_conflict`). Quota overflow is 413 `quota_exceeded`. Paths must be plain relative paths.
       security:
         - AppKeyAuth: []
       parameters:
@@ -4005,7 +4007,8 @@ paths:
       tags:
         - Public - Models
       summary: Append bytes to a file, idempotently
-      description: Requires `Idempotency-Key` (bound to workspace, path and payload). The payload is appended exactly as sent; no delimiter or newline is inserted. An exact replay returns the original outcome (`Idempotent-Replayed: true`) before any revision check; the same key with a different payload is 409 `idempotency_conflict`. A missing file is created.
+      description: |
+        Requires `Idempotency-Key` (bound to workspace, path and payload). The payload is appended exactly as sent; no delimiter or newline is inserted. An exact replay returns the original outcome (`Idempotent-Replayed: true`) before any revision check; the same key with a different payload is 409 `idempotency_conflict`. A missing file is created.
       security:
         - AppKeyAuth: []
       parameters:
