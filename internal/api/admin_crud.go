@@ -184,6 +184,7 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 		WorkspaceRunnerUID      *int     `json:"workspace_runner_uid"`
 		WorkspaceRunnerGID      *int     `json:"workspace_runner_gid"`
 		PayloadRetentionSeconds *int     `json:"payload_retention_seconds"`
+		ResponseCacheTTLSeconds *int     `json:"response_cache_ttl_seconds"`
 		ExecutionModes          *string  `json:"execution_modes"`
 	}
 	if !decode(w, r, &in) {
@@ -285,6 +286,16 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if in.ResponseCacheTTLSeconds != nil {
+		if !isAdminRole(r) {
+			fail(w, r, 403, "forbidden", "admin role required to change response caching", nil)
+			return
+		}
+		if *in.ResponseCacheTTLSeconds < 0 || *in.ResponseCacheTTLSeconds > cacheMaxTTL() {
+			fail(w, r, 400, "invalid_application", fmt.Sprintf("response_cache_ttl_seconds must be 0 (off) to %d", cacheMaxTTL()), nil)
+			return
+		}
+	}
 	var prevApp store.Application
 	var notFound bool
 	err := s.Store.WithTx(r.Context(), func(txCtx context.Context) error {
@@ -304,6 +315,18 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 			}
 			if err := s.writeAuditTx(txCtx, r, audit.Entry{Action: "application.execution_modes_update", ResourceType: "application", ResourceID: a.ID, AppID: a.ID,
 				Summary: "Changed execution modes for application " + a.Name, After: mustJSON(map[string]any{"execution_modes": *in.ExecutionModes})}); err != nil {
+				return err
+			}
+		}
+		if in.ResponseCacheTTLSeconds != nil {
+			if _, err := s.Store.Conn(txCtx).Exec(txCtx, `UPDATE applications SET response_cache_ttl_seconds=$2 WHERE id=$1`, a.ID, *in.ResponseCacheTTLSeconds); err != nil {
+				return err
+			}
+			if *in.ResponseCacheTTLSeconds == 0 {
+				_, _ = s.Store.Conn(txCtx).Exec(txCtx, `DELETE FROM response_cache WHERE application_id=$1`, a.ID)
+			}
+			if err := s.writeAuditTx(txCtx, r, audit.Entry{Action: "application.response_cache_update", ResourceType: "application", ResourceID: a.ID, AppID: a.ID,
+				Summary: "Changed response caching for application " + a.Name, After: mustJSON(map[string]any{"response_cache_ttl_seconds": *in.ResponseCacheTTLSeconds})}); err != nil {
 				return err
 			}
 		}
