@@ -1,0 +1,10 @@
+{
+  "direct_inference":      {"max_error_rate": 0.01, "max_p95_ms": 500},
+  "streamed_output":       {"max_error_rate": 0.01, "max_p95_ms": 1000},
+  "embedding_batch":       {"max_error_rate": 0.01, "max_p95_ms": 800},
+  "mixed_tenant_a":        {"max_error_rate": 0.01, "max_p95_ms": 800},
+  "mixed_tenant_b":        {"max_error_rate": 0.01, "max_p95_ms": 800},
+  "noisy_neighbor":        {"max_error_rate": 0.02, "max_ratio_to_baseline": 5},
+  "mid_stream_disconnect": {"max_error_rate": 0.0},
+  "cli_subsequent_tasks":  {"max_error_rate": 0.0}
+}
