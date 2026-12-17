@@ -4337,6 +4337,21 @@ paths:
                 type: object
         '410':
           $ref: '#/components/responses/ErrorResponse'
+  /v1/analysis/runtime:
+    get:
+      tags:
+        - Public - Tasks
+      summary: Discover the opt-in pinned analysis runtime
+      description: Reports availability, the digest-pinned image, architecture, tool versions (from the operator-supplied packages file) and the enforced controls. Tasks opt in with `input.analysis.allow_code_execution=true`; the run writes `/out/reproducibility.json`.
+      security:
+        - AppKeyAuth: []
+      responses:
+        '200':
+          description: Runtime description.
+          content:
+            application/json:
+              schema:
+                type: object
   /v1/snapshots:
     post:
       tags:
