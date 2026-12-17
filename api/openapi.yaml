@@ -4309,6 +4309,32 @@ paths:
                 type: object
         '422':
           $ref: '#/components/responses/ErrorResponse'
+  /v1/workspaces/{id}/import:
+    post:
+      tags:
+        - Public - Files
+      summary: Import an uploaded file into a workspace
+      description: |
+        Body `{file_id, path, expected_revision?}`. Copies the bytes of a file you uploaded through `/v1/files` into a workspace path using the same atomic write as `PUT`, so the quota, per-file limit and revision check apply. The file must belong to the calling application and still be live; a deleted, expired or foreign id returns 404 `file_not_found`. The response is the normal write result.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Imported.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
   /v1/workspaces/{id}/derivations/{did}:
     get:
       tags:

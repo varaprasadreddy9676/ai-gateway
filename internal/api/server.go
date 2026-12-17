@@ -166,6 +166,7 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/templates/{id}/versions/{version}/retire", s.templateVersionAction("retire"))
 		r.Get("/document-adapters", s.listDocumentAdapters)
 		r.Post("/workspaces/{id}/derive", s.deriveDocument)
+		r.Post("/workspaces/{id}/import", s.importWorkspaceFile)
 		r.Get("/workspaces/{id}/derivations/{did}", s.getDerivation)
 		r.Get("/analysis/runtime", s.analysisRuntime)
 		r.Post("/evidence/verify", s.verifyEvidence)
