@@ -115,16 +115,16 @@ func Cohorts(recs []Rec, tz map[string]string, site string) (map[string]Cohort, 
 	return out, nil
 }
 
-	Prev     string  `json:"previous_month"`
-	Cur      string  `json:"current_month"`
-	MeanPrev float64 `json:"previous_mean_hours"`
-	MeanCur  float64 `json:"current_mean_hours"`
-	MeanPrev, MeanCur float64  `json:"overall_mean_hours"`
-	Change            float64  `json:"change_hours"`
-	Within            float64  `json:"within_site_hours"` // sum of w1*(m1-m0)
-	Mix               float64  `json:"mix_shift_hours"`   // sum of (w1-w0)*m0
-	Sites             []string `json:"sites_decomposed"`
-	NotDecomposed     []string `json:"sites_in_one_month_only"`
+type Decomposition struct {
+	Prev          string   `json:"previous_month"`
+	Cur           string   `json:"current_month"`
+	MeanPrev      float64  `json:"previous_mean_hours"`
+	MeanCur       float64  `json:"current_mean_hours"`
+	Change        float64  `json:"change_hours"`
+	Within        float64  `json:"within_site_hours"` // sum of w1*(m1-m0)
+	Mix           float64  `json:"mix_shift_hours"`   // sum of (w1-w0)*m0
+	Sites         []string `json:"sites_decomposed"`
+	NotDecomposed []string `json:"sites_in_one_month_only"`
 }
 
 // Decompose splits the change in the mean over the sites present in BOTH months into within-site and
