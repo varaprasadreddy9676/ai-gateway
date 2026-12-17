@@ -63,7 +63,7 @@ func TestNestedEditPreservesEverythingElse(t *testing.T) {
 	if !strings.Contains(out, `"label": "VAT number",`+"\n"+`          "visible_if"`) {
 		t.Fatalf("edited property moved or other property lost:\n%s", out)
 	}
-	if !strings.Contains(out, `"price": 1.50`) || !strings.Contains(out, `{"ref": "f-plan"}`) == false && !strings.Contains(out, `"ref": "f-plan"`) {
+	if !strings.Contains(out, `"price": 1.50`) || !strings.Contains(out, `"ref": "f-plan"`) {
 		t.Fatalf("untouched content changed:\n%s", out)
 	}
 	billingBefore := before[strings.Index(before, `"id": "sec-billing"`):]
