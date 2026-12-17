@@ -1,0 +1,101 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func sum(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+func man(files map[string]string, extra string) string {
+	var parts []string
+	for p, c := range files {
+		parts = append(parts, fmt.Sprintf(`{"path":%q,"size":%d,"sha256":%q}`, p, len(c), sum(c)))
+	}
+	return `{"files":[` + strings.Join(parts, ",") + `]` + extra + `}`
+}
+
+func TestWorkspaceDeltaSync(t *testing.T) {
+	t.Setenv("GW_WORKSPACES_DIR", t.TempDir())
+	f := newMediaFixture(t)
+	id := newWS(t, f, `{"quota_bytes":1000}`)
+	base := "/v1/workspaces/" + id
+	v1 := map[string]string{"a.txt": "alpha", "d/b.txt": "beta", "c.txt": "alpha"}
+	_, _, plan := wsDo(t, f, f.key, "POST", base+"/sync/plan", man(v1, ""), nil)
+	var p struct {
+		Missing    []string `json:"missing"`
+		NeedUpload []string `json:"need_upload"`
+	}
+	_ = json.Unmarshal([]byte(plan), &p)
+	if len(p.Missing) != 3 || len(p.NeedUpload) != 3 {
+		t.Fatalf("plan: %s", plan)
+	}
+	// commit before staging is refused and changes nothing
+	if status, _, body := wsDo(t, f, f.key, "POST", base+"/sync/commit", man(v1, ""), nil); status != 409 || !strings.Contains(body, "bytes_not_staged") {
+		t.Fatalf("unstaged commit: %d %s", status, body)
+	}
+	// wrong bytes for a digest are rejected
+	if status, _, _ := wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+sum("alpha"), "tampered", nil); status != 422 {
+		t.Fatalf("digest mismatch: %d", status)
+	}
+	wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+sum("alpha"), "alpha", nil)
+	// resume: the plan now reports alpha as staged, only beta needs upload
+	_, _, plan = wsDo(t, f, f.key, "POST", base+"/sync/plan", man(v1, ""), nil)
+	if !strings.Contains(plan, `"already_staged":["a.txt","c.txt"]`) || !strings.Contains(plan, `"need_upload":["d/b.txt"]`) {
+		t.Fatalf("resume plan: %s", plan)
+	}
+	wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+sum("beta"), "beta", nil)
+	// dry run commits nothing
+	_, _, dry := wsDo(t, f, f.key, "POST", base+"/sync/commit", man(v1, `,"dry_run":true`), nil)
+	if !strings.Contains(dry, `"dry_run":true`) {
+		t.Fatal(dry)
+	}
+	if status, _, _ := wsDo(t, f, f.key, "GET", base+"/files/a.txt", "", nil); status != 404 {
+		t.Fatal("dry run wrote a file")
+	}
+	status, _, res := wsDo(t, f, f.key, "POST", base+"/sync/commit", man(v1, ""), nil)
+	if status != 200 || !strings.Contains(res, `"committed":true`) || !strings.Contains(res, `"bytes_transferred":14`) {
+		t.Fatalf("commit: %d %s", status, res)
+	}
+	if _, _, got := wsDo(t, f, f.key, "GET", base+"/files/d/b.txt", "", nil); got != "beta" {
+		t.Fatalf("content %q", got)
+	}
+	// second round: one changed, one unchanged, new file reusing existing content (no upload), extra file stays without mirror
+	v2 := map[string]string{"a.txt": "alpha2", "d/b.txt": "beta", "copy.txt": "beta"}
+	wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+sum("alpha2"), "alpha2", nil)
+	status, _, res = wsDo(t, f, f.key, "POST", base+"/sync/commit", man(v2, ""), nil)
+	if status != 200 || !strings.Contains(res, `"bytes_reused":4`) || !strings.Contains(res, `"unchanged":["d/b.txt"]`) || !strings.Contains(res, `"removed":0`) {
+		t.Fatalf("round 2: %d %s", status, res)
+	}
+	if status, _, _ := wsDo(t, f, f.key, "GET", base+"/files/c.txt", "", nil); status != 200 {
+		t.Fatal("non-mirror sync removed a file")
+	}
+	// stale base revision
+	if status, _, _ := wsDo(t, f, f.key, "POST", base+"/sync/commit", man(v2, `,"base_revision":1`), nil); status != 409 {
+		t.Fatalf("stale base: %d", status)
+	}
+	// mirror removes c.txt
+	status, _, res = wsDo(t, f, f.key, "POST", base+"/sync/commit", man(v2, `,"mirror":true`), nil)
+	if status != 200 || !strings.Contains(res, `"removed":1`) {
+		t.Fatalf("mirror: %d %s", status, res)
+	}
+	if status, _, _ := wsDo(t, f, f.key, "GET", base+"/files/c.txt", "", nil); status != 404 {
+		t.Fatal("mirror left c.txt")
+	}
+	_, _, ws := wsDo(t, f, f.key, "GET", base, "", nil)
+	if !strings.Contains(ws, `"file_count":3`) || !strings.Contains(ws, `"used_bytes":14`) {
+		t.Fatalf("accounting: %s", ws)
+	}
+	// invalid manifest and quota
+	if status, _, _ := wsDo(t, f, f.key, "POST", base+"/sync/plan", `{"files":[{"path":"../x","size":1,"sha256":"`+sum("x")+`"}]}`, nil); status != 400 {
+		t.Fatal(status)
+	}
+	big := strings.Repeat("z", 2000)
+	wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+sum(big), big, nil)
+	if status, _, _ := wsDo(t, f, f.key, "POST", base+"/sync/commit", man(map[string]string{"big": big}, ""), nil); status != 413 {
+		t.Fatalf("quota: %d", status)
+	}
+}

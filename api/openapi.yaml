@@ -4031,6 +4031,82 @@ paths:
                 type: object
         '409':
           $ref: '#/components/responses/ErrorResponse'
+  /v1/workspaces/{id}/sync/plan:
+    post:
+      tags:
+        - Public - Models
+      summary: Plan a manifest sync (missing, changed, unchanged, removal candidates)
+      description: |
+        Body `{files:[{path,size,sha256}], base_revision?, mirror?}` (at most GW_SYNC_MAX_ENTRIES entries; manifest pagination is not implemented). Returns what to upload (`need_upload`), what is `already_staged` (resume) and what would be removed in mirror mode. Equal digests mean the bytes are unchanged, not that an earlier model answer is still valid.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Plan.
+          content:
+            application/json:
+              schema:
+                type: object
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+  /v1/workspaces/{id}/sync/stage/{sha}:
+    put:
+      tags:
+        - Public - Models
+      summary: Stage bytes for a later commit, verified against the digest
+      description: A mismatching body is 422 `digest_mismatch` and nothing is staged. Re-staging a digest is a no-op. Staged bytes are per workspace and expire after an hour.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sha
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Staged.
+          content:
+            application/json:
+              schema:
+                type: object
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+  /v1/workspaces/{id}/sync/commit:
+    post:
+      tags:
+        - Public - Models
+      summary: Commit a manifest atomically against a base revision
+      description: |
+        Same body as plan, plus `dry_run`. Refuses with 409 `bytes_not_staged` until every needed digest is staged, 409 `revision_conflict` on a stale `base_revision`, 413 on quota. Files absent from the manifest are removed only when `mirror` is true. Reports `bytes_transferred` and `bytes_reused`.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Committed (or dry-run plan).
+          content:
+            application/json:
+              schema:
+                type: object
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
   /v1/snapshots:
     post:
       tags:

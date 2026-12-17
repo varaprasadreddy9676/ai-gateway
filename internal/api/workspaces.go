@@ -204,6 +204,7 @@ func (s *Server) finishWorkspaceDelete(ctx context.Context, id string) bool {
 
 // CleanupWorkspaces retries stuck deletions and removes expired workspaces. Safe to call repeatedly.
 func (s *Server) CleanupWorkspaces(ctx context.Context) int {
+	cleanStaging(time.Hour)
 	rows, err := s.Store.DB.Query(ctx, `UPDATE workspaces SET state='deleting' WHERE state='active' AND expires_at IS NOT NULL AND expires_at<=now() RETURNING id`)
 	if err == nil {
 		rows.Close()
