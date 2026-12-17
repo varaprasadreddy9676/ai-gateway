@@ -2,7 +2,11 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"os/exec"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -341,4 +345,67 @@ func itoa64(n int64) string {
 		b = append([]byte{byte('0' + n%10)}, b...)
 	}
 	return string(b)
+}
+
+// TestWarmColdVersusWarmLatency compares startup and end-to-end latency for the same workload with warm
+// capacity off and on. It is opt-in (GW_WARM_BENCH=<tasks>) because it takes a while and its numbers
+// depend on the host; the result is printed, not asserted, apart from warm not being slower to start.
+func TestWarmColdVersusWarmLatency(t *testing.T) {
+	nText := os.Getenv("GW_WARM_BENCH")
+	if nText == "" {
+		t.Skip("set GW_WARM_BENCH=<tasks per arm> to run")
+	}
+	n, _ := strconv.Atoi(nText)
+	measure := func(f *warmFixture, waitBetween bool) (startup, total []float64) {
+		var last time.Duration
+		perf.StartupObserver = func(s perf.Startup) { last = s.Duration }
+		defer func() { perf.StartupObserver = nil }()
+		for i := 0; i < n; i++ {
+			if waitBetween && i > 0 {
+				f.waitIdle(1)
+			}
+			began := time.Now()
+			if _, err := f.run(context.Background(), "hello", nil); err != nil {
+				t.Fatal(err)
+			}
+			total = append(total, float64(time.Since(began).Milliseconds()))
+			startup = append(startup, float64(last.Microseconds())/1000)
+		}
+		return
+	}
+	pct := func(v []float64, p float64) float64 {
+		s := append([]float64{}, v...)
+		sort.Float64s(s)
+		return s[int(float64(len(s)-1)*p)]
+	}
+	cold := newWarmFixture(t, "0")
+	cs, ct := measure(cold, false)
+	warm := newWarmFixture(t, "1")
+	if _, err := warm.run(context.Background(), "prime", nil); err != nil {
+		t.Fatal(err)
+	}
+	ws, wt := measure(warm, true)
+	// idle cost of one slot: memory actually used by the idle container
+	warm.waitIdle(1)
+	var idleMem uint64
+	for _, id := range warm.warmContainers() {
+		resp, err := warm.r.Docker.ContainerStatsOneShot(context.Background(), id)
+		if err == nil {
+			var st struct {
+				MemoryStats struct {
+					Usage uint64 `json:"usage"`
+				} `json:"memory_stats"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&st)
+			resp.Body.Close()
+			idleMem = st.MemoryStats.Usage
+		}
+	}
+	t.Logf("tasks per arm: %d", n)
+	t.Logf("startup ms   cold p50=%.1f p95=%.1f | warm p50=%.1f p95=%.1f", pct(cs, .5), pct(cs, .95), pct(ws, .5), pct(ws, .95))
+	t.Logf("end-to-end ms cold p50=%.0f p95=%.0f | warm p50=%.0f p95=%.0f", pct(ct, .5), pct(ct, .95), pct(wt, .5), pct(wt, .95))
+	t.Logf("idle slot memory in use: %.1f MiB (limit reserved: %d MiB)", float64(idleMem)/(1<<20), taskMemory()>>20)
+	if pct(ws, .5) > pct(cs, .5) {
+		t.Fatalf("warm median startup (%.1fms) is slower than cold (%.1fms)", pct(ws, .5), pct(cs, .5))
+	}
 }
