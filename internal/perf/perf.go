@@ -1,9 +1,9 @@
 // Package perf holds the switches and observation hooks for scheduling and startup optimizations.
 //
 // What exists: images are pre-pulled and an absent image is pulled on demand (instead of failing the
-// task), and queue wait, startup time and cold-start reasons are measured. What does not exist: a pool of
-// pre-started warm containers, and locality-aware placement (the runner is single-host). See
-// docs/PERFORMANCE.md for why a warm pool is not offered yet.
+// task), queue wait, startup time and cold-start reasons are measured, and an opt-in pool of single-use
+// pre-started containers (GW_WARM_POOL_SIZE) can skip container start. Locality placement does not apply (the runner is single-host). See
+// docs/PERFORMANCE.md for the contract.
 package perf
 
 import (
