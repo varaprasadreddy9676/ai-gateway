@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/docker/docker/errdefs"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/analysis"
 	"log/slog"
 	"os"
 	"strconv"
@@ -251,6 +252,18 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			return w.failQueued(parent, id, "snapshot_unavailable", "input_preparation", "the snapshot was revoked, expired or changed before the task started", "Create a new snapshot and submit a new task.")
 		}
 	}
+	var analysisInfo *runner.AnalysisInfo
+	if input.Analysis != nil {
+		rt := analysis.Discover(os.Getenv)
+		if !rt.Available || rt.Image != input.Analysis.Image {
+			return w.failQueued(parent, id, "analysis_runtime_unavailable", "input_preparation", "the pinned analysis runtime is no longer configured as it was at submission", "Check GET /v1/analysis/runtime and submit a new task.")
+		}
+		var ins []any
+		for _, m := range input.WorkspaceMounts {
+			ins = append(ins, map[string]any{"alias": m.Alias, "workspace": m.ID, "revision": m.Revision, "manifest_digest": m.Digest})
+		}
+		analysisInfo = &runner.AnalysisInfo{Image: rt.Image, Seed: input.Analysis.Seed, Inputs: ins}
+	}
 	var taskMounts []runner.Mount
 	if len(input.WorkspaceMounts) > 0 {
 		var cleanupMounts func()
@@ -453,7 +466,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			inputCh = make(chan string, 16)
 			go w.pumpTaskInputs(ctx, id, attempt, inputCh)
 		}
-		req := runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Custom: custom, APIKey: apiKey, APIKeyEnv: apiKeyEnv, Interactive: interactive, Input: inputCh, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceMode: input.WorkspaceMode, SourceRevision: input.SourceRevision, Mounts: taskMounts, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
+		req := runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Custom: custom, APIKey: apiKey, APIKeyEnv: apiKeyEnv, Interactive: interactive, Input: inputCh, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceMode: input.WorkspaceMode, SourceRevision: input.SourceRevision, Mounts: taskMounts, Analysis: analysisInfo, Image: analysisImage(analysisInfo), WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
 			fs, storeErr := w.fileStore()
 			if storeErr != nil {
 				return storeErr

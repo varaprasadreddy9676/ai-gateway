@@ -220,3 +220,25 @@ func TestTaskWorkspaceMountsValidation(t *testing.T) {
 		t.Errorf("mount count: %d %s", status, body)
 	}
 }
+
+func TestAnalysisRuntimeDiscoveryAndTaskGuards(t *testing.T) {
+	f := newMediaFixture(t)
+	_, _, body := wsDo(t, f, f.key, "GET", "/v1/analysis/runtime", "", nil)
+	if !strings.Contains(body, `"available":false`) || !strings.Contains(body, "opt-in") {
+		t.Fatalf("default discovery: %s", body)
+	}
+	task := `{"profile":"p","input":{"instructions":"go","analysis":{"allow_code_execution":true}}}`
+	if status, _, b := wsDo(t, f, f.key, "POST", "/v1/tasks", task, nil); status != 422 || !strings.Contains(b, "analysis_runtime_unavailable") {
+		t.Fatalf("unconfigured: %d %s", status, b)
+	}
+	t.Setenv("GW_ANALYSIS_IMAGE", "gw/analysis@sha256:"+strings.Repeat("c", 64))
+	if _, _, b := wsDo(t, f, f.key, "GET", "/v1/analysis/runtime", "", nil); !strings.Contains(b, `"available":true`) || !strings.Contains(b, "sha256:"+strings.Repeat("c", 64)) {
+		t.Fatalf("configured discovery: %s", b)
+	}
+	if status, _, b := wsDo(t, f, f.key, "POST", "/v1/tasks", `{"profile":"p","input":{"instructions":"go","analysis":{}}}`, nil); status != 400 || !strings.Contains(b, "code_execution_not_permitted") {
+		t.Fatalf("no explicit permission: %d %s", status, b)
+	}
+	if status, _, b := wsDo(t, f, f.key, "POST", "/v1/tasks", `{"profile":"p","input":{"instructions":"go","workspace_write":true,"analysis":{"allow_code_execution":true}}}`, nil); status != 400 {
+		t.Fatalf("writable analysis: %d %s", status, b)
+	}
+}

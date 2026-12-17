@@ -83,3 +83,10 @@ func itoa(n int) string {
 	}
 	return string(b)
 }
+
+func analysisImage(a *runner.AnalysisInfo) string {
+	if a == nil {
+		return ""
+	}
+	return a.Image
+}

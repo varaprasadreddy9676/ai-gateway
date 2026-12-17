@@ -35,14 +35,15 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 			WorkspaceMode  string `json:"workspace_mode,omitempty"`
 			SourceRevision string `json:"source_revision,omitempty"`
 			// WorkspaceRevision is accepted as an alias and folded into SourceRevision.
-			WorkspaceRevision string      `json:"workspace_revision,omitempty"`
-			WorkspaceWrite    bool        `json:"workspace_write"`
-			WorkspaceCopy     bool        `json:"workspace_copy"`
-			FileIDs           []string    `json:"file_ids"`
-			SnapshotID        string      `json:"snapshot_id,omitempty"`
-			Workspaces        []taskMount `json:"workspaces,omitempty"`
-			SnapshotDigest    string      `json:"snapshot_digest,omitempty"`
-			Tenant            string      `json:"tenant,omitempty"`
+			WorkspaceRevision string           `json:"workspace_revision,omitempty"`
+			WorkspaceWrite    bool             `json:"workspace_write"`
+			WorkspaceCopy     bool             `json:"workspace_copy"`
+			FileIDs           []string         `json:"file_ids"`
+			SnapshotID        string           `json:"snapshot_id,omitempty"`
+			Workspaces        []taskMount      `json:"workspaces,omitempty"`
+			Analysis          *analysisRequest `json:"analysis,omitempty"`
+			SnapshotDigest    string           `json:"snapshot_digest,omitempty"`
+			Tenant            string           `json:"tenant,omitempty"`
 			Files             []struct {
 				Name string `json:"name"`
 				Text string `json:"text"`
@@ -109,6 +110,13 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Input.WorkspaceMode == "direct_write" {
 		in.Input.WorkspaceWrite = true
+	}
+	var analysisRef map[string]any
+	if in.Input.Analysis != nil {
+		var ok bool
+		if analysisRef, ok = s.resolveAnalysis(w, r, in.Input.Analysis, in.Input.WorkspaceWrite || in.Input.WorkspaceCopy); !ok {
+			return
+		}
 	}
 	var workspaceMounts []map[string]any
 	if len(in.Input.Workspaces) > 0 {
@@ -390,6 +398,9 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if templateRef != nil {
 		storedInput["template"] = templateRef
+	}
+	if analysisRef != nil {
+		storedInput["analysis"] = analysisRef
 	}
 	if in.Input.SourceRevision != "" {
 		storedInput["source_revision"] = in.Input.SourceRevision

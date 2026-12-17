@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/analysis"
 	"io"
 	"os"
 	"path"
@@ -40,6 +41,8 @@ type Request struct {
 	WorkspaceMode              string
 	SourceRevision             string
 	Mounts                     []Mount
+	Image                      string
+	Analysis                   *AnalysisInfo
 	WorkspaceWritable          bool
 	WorkspaceCopy              bool
 	Policy                     engines.Policy
@@ -307,7 +310,7 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	if !Isolated(req.WorkspaceMode) {
 		args = blockProjectConfig(req.Engine, args)
 	}
-	containerConfig := &containertypes.Config{Image: r.Image, Cmd: args, Env: env, WorkingDir: "/workspace", User: "1000:1000", Labels: map[string]string{"gw.task": req.TaskID, "gw.attempt": fmt.Sprint(req.Attempt), "gw.instance": r.Instance}}
+	containerConfig := &containertypes.Config{Image: imageFor(r.Image, req), Cmd: args, Env: env, WorkingDir: "/workspace", User: "1000:1000", Labels: map[string]string{"gw.task": req.TaskID, "gw.attempt": fmt.Sprint(req.Attempt), "gw.instance": r.Instance}}
 	if usesStdin(req) || req.Interactive {
 		containerConfig.OpenStdin = true
 		containerConfig.StdinOnce = !req.Interactive
@@ -475,6 +478,11 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	if req.WorkspaceCopy && copySource != "" {
 		if diffErr := WriteWorkspaceDiff(copySource, workspaceMountSource, outDir); diffErr != nil {
 			emit(engines.Event{Type: "workspace_diff_failed", Data: map[string]any{"error": diffErr.Error()}})
+		}
+	}
+	if req.Analysis != nil {
+		if mErr := analysis.WriteManifest(outDir, req.Analysis.Image, req.Analysis.Seed, req.Analysis.Inputs); mErr != nil {
+			emit(engines.Event{Type: "reproducibility_manifest_failed", Data: map[string]any{"error": mErr.Error()}})
 		}
 	}
 	result.Artifacts, result.ArtifactsTruncated, err = collectArtifacts(outDir, req.MaxArtifactCount, req.MaxArtifactBytes)

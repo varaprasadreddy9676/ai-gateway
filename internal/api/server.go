@@ -167,6 +167,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/document-adapters", s.listDocumentAdapters)
 		r.Post("/workspaces/{id}/derive", s.deriveDocument)
 		r.Get("/workspaces/{id}/derivations/{did}", s.getDerivation)
+		r.Get("/analysis/runtime", s.analysisRuntime)
 		r.Post("/evidence/verify", s.verifyEvidence)
 		r.Post("/workspaces", s.idempotent("/v1/workspaces", s.createWorkspace))
 		r.Get("/workspaces", s.listWorkspaces)

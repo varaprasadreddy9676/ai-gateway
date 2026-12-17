@@ -1,0 +1,3 @@
+# Generate with: pip-compile --generate-hashes requirements.in  (run on the build host, review, commit).
+# Intentionally empty of hashes here: this repository does not ship package hashes it has not verified.
+# build.sh refuses to build while this file contains no hashed requirements.
