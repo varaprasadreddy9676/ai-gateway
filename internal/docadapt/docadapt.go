@@ -219,10 +219,12 @@ func pdfPage(r *pdf.Reader, i int) (text string, err error) {
 		if !first {
 			if d := prev.Y - t.Y; d > 1 || d < -1 {
 				sb.WriteByte('\n')
-			} else if gap := t.X - (prev.X + prev.W); gap > 0.2*t.FontSize || t.S == " " || prev.S == " " {
-				if t.S != " " && prev.S != " " {
-					sb.WriteByte(' ')
-				}
+			} else if t.S == " " {
+				sb.WriteByte(' ')
+				prev = t
+				continue
+			} else if gap := t.X - (prev.X + prev.W); prev.S != " " && gap > 0.2*t.FontSize {
+				sb.WriteByte(' ')
 			}
 		}
 		first = false
