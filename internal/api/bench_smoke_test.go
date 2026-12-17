@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,10 @@ func TestBenchmarkSuiteSmoke(t *testing.T) {
 	other, otherKey := "bench-b-"+randomID(), "gwk_"+strings.Repeat("9", 32)
 	_, _ = apiTestStore.DB.Exec(context.Background(), `INSERT INTO applications(id,name) VALUES($1,$1)`, other)
 	insertKey(t, other, otherKey)
+	sumA := sha256.Sum256([]byte(f.key))
+	if _, err := apiTestStore.DB.Exec(context.Background(), `INSERT INTO application_accounts(application_id,account_id) SELECT $1, account_id FROM application_accounts WHERE application_id=(SELECT application_id FROM app_keys WHERE key_hash=$2)`, other, sumA[:]); err != nil {
+		t.Fatal(err)
+	}
 	cfg := bench.DefaultConfig()
 	cfg.Base, cfg.KeyA, cfg.KeyB, cfg.ChatProfile = f.ts.URL, f.key, otherKey, f.profile
 	cfg.Requests, cfg.Concurrency, cfg.NoisyHammer = 12, 4, 4
