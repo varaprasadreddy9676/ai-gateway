@@ -81,3 +81,71 @@ func TestAnalysisRuntimeRemovedBeforeDispatchStopsTask(t *testing.T) {
 		t.Fatalf("a runner started: %d", len(cs))
 	}
 }
+
+// A real runner container sees the pinned workspace at /mounts/<alias>, can read it, cannot write it,
+// and sees only the aliases it was given. Edits made to the workspace after dispatch do not reach it.
+func TestMountedWorkspaceIsReadableReadOnlyAndIsolated(t *testing.T) {
+	s := seed(t, 30)
+	ctx := context.Background()
+	dir := t.TempDir()
+	t.Setenv("GW_WORKSPACES_DIR", dir)
+	ws := "ws_" + s.app
+	if err := os.MkdirAll(filepath.Join(dir, ws, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ws, "notes", "a.txt"), []byte("mounted-marker-7"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testDB.Exec(ctx, `INSERT INTO workspaces(id,application_id,quota_bytes,revision) VALUES($1,$2,1000,2)`, ws, s.app); err != nil {
+		t.Fatal(err)
+	}
+	// a second workspace the task was NOT given must stay invisible
+	other := "ws_other_" + s.app
+	if err := os.MkdirAll(filepath.Join(dir, other), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, other, "secret.txt"), []byte("not-for-this-task"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"profile": s.profile, "input": map[string]any{
+		"instructions": "MOUNT_PROBE docs notes/a.txt",
+		"workspaces":   []map[string]any{{"id": ws, "alias": "docs"}},
+	}})
+	req := httptest.NewRequest(http.MethodPost, "/v1/tasks?wait=60", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	_, _, _ = startWorker(t)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+	}
+	var out map[string]any
+	_ = json.Unmarshal(res.Body.Bytes(), &out)
+	result, _ := out["result"].(map[string]any)
+	text, _ := result["text"].(string)
+	if !strings.Contains(text, "MOUNT_CONTENT=mounted-marker-7") {
+		t.Fatalf("mounted file not readable: %s", text)
+	}
+	if !strings.Contains(text, "MOUNT_WRITE=err:") || strings.Contains(text, "MOUNT_WRITE=ok") {
+		t.Fatalf("mount was writable: %s", text)
+	}
+	if !strings.Contains(text, "MOUNT_LIST=docs") || strings.Contains(text, "docs,") || strings.Contains(text, other) || strings.Contains(text, "not-for-this-task") {
+		t.Fatalf("task saw more than its alias: %s", text)
+	}
+	// the read-only attempt left nothing behind in the workspace itself
+	if _, err := os.Stat(filepath.Join(dir, ws, ".gw-probe")); err == nil {
+		t.Fatal("a write reached the live workspace")
+	}
+	// the per-attempt hard-link view is removed once the task is done
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		entries, _ := os.ReadDir(filepath.Join(dir, ".views"))
+		if len(entries) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("view left behind: %v", entries)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}

@@ -26,6 +26,24 @@ if "READ_FILE" in prompt:
             prompt += " FILE_CONTENT=" + input_file.read()
     except (OSError, IndexError):
         prompt += " FILE_CONTENT=<unreadable>"
+if "MOUNT_PROBE" in prompt:
+    parts = prompt.split("MOUNT_PROBE", 1)[1].split()
+    alias, rel = parts[0], parts[1]
+    try:
+        with open(os.path.join("/mounts", alias, rel), encoding="utf-8") as mounted:
+            prompt += " MOUNT_CONTENT=" + mounted.read()
+    except OSError as exc:
+        prompt += f" MOUNT_CONTENT=err:{exc.errno}"
+    try:
+        with open(os.path.join("/mounts", alias, ".gw-probe"), "w", encoding="utf-8") as probe:
+            probe.write("x")
+        prompt += " MOUNT_WRITE=ok"
+    except OSError as exc:
+        prompt += f" MOUNT_WRITE=err:{exc.errno}"
+    try:
+        prompt += " MOUNT_LIST=" + ",".join(sorted(os.listdir("/mounts")))
+    except OSError:
+        prompt += " MOUNT_LIST=<none>"
 if "WRITE_WORKSPACE" in prompt:
     try:
         with open("/workspace/.gw-write-probe", "w", encoding="utf-8") as probe:
