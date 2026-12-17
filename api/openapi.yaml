@@ -4382,7 +4382,7 @@ paths:
       tags:
         - Public - Files
       summary: Discover document preparation adapters (interface version 1)
-      description: Lists each adapter's accepted types, outputs, availability, limits and pricing. Entries with `extension_point` are documented slots (OCR, word processing, audio, logs), not implementations.
+      description: Lists each adapter's accepted types, outputs, availability, limits and pricing. Entries with `extension_point` are documented slots, not implementations; `ocr` and `audio-transcript` become available only when the operator configures an approved endpoint, and are then `local: false` (the document leaves the gateway).
       security:
         - AppKeyAuth: []
       responses:
@@ -4398,7 +4398,7 @@ paths:
         - Public - Files
       summary: Derive a normalized text artifact from a workspace file
       description: |
-        Body `{path, adapter?}`. The artifact keeps the original, records the source digest, adapter revision and parameters, and maps text lines to pages or cells. Pages that cannot be read are listed with a reason and `complete` is false; nothing is dropped silently. A matching earlier derivation for the same bytes, adapter revision and parameters is reused (`reused: true`) within this workspace only. Runs under `GW_ADAPTER_TIMEOUT_SECONDS`; limits `GW_ADAPTER_MAX_BYTES`, `GW_DERIVED_MAX_PER_WORKSPACE`; artifacts expire after `GW_DERIVED_TTL_SECONDS` and are deleted with the workspace.
+        Body `{path, adapter?, parameters?}` (parameters are validated per adapter, 400 `invalid_parameters`, and are part of the reuse key). The artifact keeps the original, records the source digest, adapter revision and parameters, and maps text lines to pages or cells. Pages that cannot be read are listed with a reason and `complete` is false; nothing is dropped silently. A matching earlier derivation for the same bytes, adapter revision and parameters is reused (`reused: true`) within this workspace only. Runs under `GW_ADAPTER_TIMEOUT_SECONDS`; limits `GW_ADAPTER_MAX_BYTES`, `GW_DERIVED_MAX_PER_WORKSPACE`; artifacts expire after `GW_DERIVED_TTL_SECONDS` and are deleted with the workspace.
       security:
         - AppKeyAuth: []
       parameters:
