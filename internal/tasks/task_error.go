@@ -79,13 +79,26 @@ func (w *Worker) cooldownRemaining(ctx context.Context, skips []router.Skip) int
 // failQueued ends a task that can never start.
 func (w *Worker) failQueued(ctx context.Context, id, code, stage, message, recovery string) error {
 	data, _ := json.Marshal(map[string]any{"error_code": code, "stage": stage, "message": message, "retryable": false, "recovery": recovery, "request_id": id})
-	tag, err := w.db.Exec(ctx, `UPDATE tasks SET status='failed',error=$2,finished_at=now() WHERE id=$1 AND status='queued'`, id, data)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() > 0 {
-		_, _ = w.db.Exec(ctx, `INSERT INTO task_events(task_id,type,data) VALUES($1,'failed',$2)`, id, data)
+	if w.failWithEvent(ctx, id, data, `UPDATE tasks SET status='failed',error=$2,finished_at=now() WHERE id=$1 AND status='queued'`, id, data) {
 		w.notifyWebhook(ctx, id)
 	}
 	return nil
+}
+
+// failWithEvent marks a task failed and records its terminal 'failed' event in one transaction, so a
+// reader that sees status=failed also sees the event. It reports whether this call ended the task.
+func (w *Worker) failWithEvent(ctx context.Context, id string, data []byte, updateSQL string, args ...any) bool {
+	tx, err := w.db.Begin(ctx)
+	if err != nil {
+		return false
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, updateSQL, args...)
+	if err != nil || tag.RowsAffected() == 0 {
+		return false
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO task_events(task_id,type,data) VALUES($1,'failed',$2)`, id, data); err != nil {
+		return false
+	}
+	return tx.Commit(ctx) == nil
 }

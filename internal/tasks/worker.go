@@ -329,18 +329,14 @@ func (w *Worker) execute(parent context.Context, id string) error {
 	if err != nil {
 		if errors.Is(err, errSessionAccountUnavailable) {
 			data, _ := json.Marshal(map[string]any{"type": "session_account_unavailable", "error_code": "session_account_unavailable", "stage": "routing", "message": "the account pinned to this session is unavailable", "retryable": true, "request_id": id, "recovery": "Retry later, or start a new session and pass the context again."})
-			tag, _ := w.db.Exec(parent, `UPDATE tasks SET status='failed',error=$2,finished_at=now() WHERE id=$1 AND status='queued'`, id, data)
-			if tag.RowsAffected() > 0 {
-				_, _ = w.db.Exec(parent, `INSERT INTO task_events(task_id,type,data) VALUES($1,'failed',$2)`, id, data)
+			if w.failWithEvent(parent, id, data, `UPDATE tasks SET status='failed',error=$2,finished_at=now() WHERE id=$1 AND status='queued'`, id, data) {
 				w.notifyWebhook(parent, id)
 			}
 			return nil
 		}
 		if errors.Is(err, router.ErrPolicyDenied) {
 			data, _ := json.Marshal(map[string]any{"type": "routing_policy_denied", "error_code": "routing_policy_denied", "stage": "routing", "message": "the routing policy does not allow any target for this task", "retryable": false, "request_id": id, "recovery": "Use a profile whose routing mode allows this application, or ask the operator to change the policy."})
-			tag, _ := w.db.Exec(parent, `UPDATE tasks SET status='failed',error=$3,finished_at=now() WHERE id=$1 AND attempt=$2 AND status IN ('queued','running')`, id, previousAttempt, data)
-			if tag.RowsAffected() > 0 {
-				_, _ = w.db.Exec(parent, `INSERT INTO task_events(task_id,type,data) VALUES($1,'failed',$2)`, id, data)
+			if w.failWithEvent(parent, id, data, `UPDATE tasks SET status='failed',error=$3,finished_at=now() WHERE id=$1 AND attempt=$2 AND status IN ('queued','running')`, id, previousAttempt, data) {
 				w.notifyWebhook(parent, id)
 			}
 			return nil
@@ -356,9 +352,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 				detail["retry_after_seconds"], detail["retry_after_source"] = wait, "gateway_cooldown"
 			}
 			data, _ := json.Marshal(detail)
-			tag, _ := w.db.Exec(parent, `UPDATE tasks SET status='failed',error=$3,finished_at=now() WHERE id=$1 AND attempt=$2 AND status IN ('queued','running')`, id, previousAttempt, data)
-			if tag.RowsAffected() > 0 {
-				_, _ = w.db.Exec(parent, `INSERT INTO task_events(task_id,type,data) VALUES($1,'failed',$2)`, id, data)
+			if w.failWithEvent(parent, id, data, `UPDATE tasks SET status='failed',error=$3,finished_at=now() WHERE id=$1 AND attempt=$2 AND status IN ('queued','running')`, id, previousAttempt, data) {
 				w.notifyWebhook(parent, id)
 				chain, _ := json.Marshal([]attemptInfo{})
 				_, _ = w.db.Exec(parent, `INSERT INTO requests(application_id,profile,kind,task_id,started_at,duration_ms,status,error,attempts) SELECT $1,$2,'task',$3,now(),0,'failed',$4,$5 WHERE EXISTS(SELECT 1 FROM tasks WHERE id=$3 AND attempt=$6 AND status='failed') ON CONFLICT (task_id) WHERE task_id IS NOT NULL DO UPDATE SET duration_ms=EXCLUDED.duration_ms,status=EXCLUDED.status,error=EXCLUDED.error,attempts=EXCLUDED.attempts`, app, profile, id, data, chain, previousAttempt)
