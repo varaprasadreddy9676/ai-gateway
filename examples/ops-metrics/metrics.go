@@ -69,6 +69,9 @@ func Cohorts(recs []Rec, tz map[string]string, site string) (map[string]Cohort, 
 			continue
 		}
 		loc, err := time.LoadLocation(tz[r.Site])
+		if tz[r.Site] == "" {
+			err = fmt.Errorf("no time zone configured")
+		}
 		if err != nil {
 			return nil, fmt.Errorf("site %s: %w", r.Site, err)
 		}
@@ -112,8 +115,10 @@ func Cohorts(recs []Rec, tz map[string]string, site string) (map[string]Cohort, 
 	return out, nil
 }
 
-type Decomposition struct {
-	Prev, Cur         string   `json:"months"`
+	Prev     string  `json:"previous_month"`
+	Cur      string  `json:"current_month"`
+	MeanPrev float64 `json:"previous_mean_hours"`
+	MeanCur  float64 `json:"current_mean_hours"`
 	MeanPrev, MeanCur float64  `json:"overall_mean_hours"`
 	Change            float64  `json:"change_hours"`
 	Within            float64  `json:"within_site_hours"` // sum of w1*(m1-m0)
