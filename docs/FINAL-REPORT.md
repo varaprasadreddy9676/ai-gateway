@@ -21,7 +21,7 @@ No deploys were made and no credentials were committed.
 | Workspaces, append, delta sync, import by file id | #61–#63 | implemented and tested |
 | Task workspace mounts | #64 | read-only mounts, live-container tests, manifest in the task response |
 | Templates, evidence verification | #65, #67 | implemented and tested |
-| Analysis runtime, document adapters | #68, #69 | implemented; analysis image never built |
+| Analysis runtime, document adapters | #68, #69 | implemented; gateway path tested live with a fake program in a pinned local-registry image; production analysis image never built; docx, log, parameters and a remote OCR/audio hook added |
 | Performance instrumentation, benchmarks, warm capacity | #66, #46 | instrumentation, a benchmark suite and opt-in single-use warm containers (cold vs warm measured); no baseline numbers for #46 |
 | Example workloads (`examples/`) | #49–#60 | twelve deterministic examples with tests, no model calls |
 
@@ -34,7 +34,7 @@ No deploys were made and no credentials were committed.
 - **#63:** sync plans are now paged and rollback failures are reported (`rollback_incomplete`); remaining: no single-workspace-id attachment beyond mounts.
 - **#65:** no per-template limits, no template digest on attempts or artifacts, no migration helper.
 - **#66:** warm capacity is opt-in, covers plain tasks only, and was measured with the fake CLI on one host; locality placement does not apply (one Docker daemon) and mixed load against real providers was not run.
-- **#68/#69:** no OCR, docx, audio or log adapters; no live analysis container run.
+- **#68/#69:** no bundled OCR or speech engine (only an operator-configured endpoint hook, tested against a fake); the production analysis image and a real generated program were not run.
 - Also outstanding from the original assignment: console UI review, a results CSV, and a CI check once a PR exists.
 
 ## Status I would report for each issue
