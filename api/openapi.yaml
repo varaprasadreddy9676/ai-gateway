@@ -4382,7 +4382,8 @@ paths:
       tags:
         - Public - Files
       summary: Discover document preparation adapters (interface version 1)
-      description: Lists each adapter's accepted types, outputs, availability, limits and pricing. Entries with `extension_point` are documented slots, not implementations; `ocr` and `audio-transcript` become available only when the operator configures an approved endpoint, and are then `local: false` (the document leaves the gateway).
+      description: |
+        Lists each adapter's accepted types, outputs, availability, limits and pricing. Entries with `extension_point` are documented slots, not implementations; `ocr` and `audio-transcript` become available only when the operator configures an approved endpoint, and are then `local: false` (the document leaves the gateway).
       security:
         - AppKeyAuth: []
       responses:
