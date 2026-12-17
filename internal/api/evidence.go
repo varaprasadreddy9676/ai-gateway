@@ -25,6 +25,7 @@ type evAnchor struct {
 	Start   int    `json:"start,omitempty"`
 	End     int    `json:"end,omitempty"`
 	Cell    string `json:"cell,omitempty"`
+	Sheet   string `json:"sheet,omitempty"`
 	Page    int    `json:"page,omitempty"`
 	StartMS int64  `json:"start_ms,omitempty"`
 	EndMS   int64  `json:"end_ms,omitempty"`
@@ -118,10 +119,13 @@ func (s *Server) verifyOne(r *http.Request, it evItem) (string, string) {
 		if a.Page < 1 {
 			return "invalid", "anchor_out_of_bounds"
 		}
-		return "unverifiable", "no_canonical_representation: pages need a document adapter"
+		return s.verifyDerived(r, it, p, sum, "pdf-text")
 	case "line", "cell":
 	default:
 		return "invalid", "unsupported_anchor_type"
+	}
+	if a.Type == "cell" && strings.HasSuffix(strings.ToLower(p), ".xlsx") {
+		return s.verifyDerived(r, it, p, sum, "xlsx")
 	}
 	if size > evMaxFileBytes {
 		return "unverifiable", "source_too_large_to_verify"
@@ -145,7 +149,7 @@ func (s *Server) verifyOne(r *http.Request, it evItem) (string, string) {
 	}
 	if a.Type == "cell" {
 		if !strings.HasSuffix(strings.ToLower(p), ".csv") {
-			return "unverifiable", "no_canonical_representation: only .csv cells can be checked here"
+			return "unverifiable", "no_canonical_representation: only .csv and .xlsx cells can be checked"
 		}
 		col, row, ok := parseCellRef(a.Cell)
 		if !ok {
@@ -196,4 +200,47 @@ func parseCellRef(s string) (col, row int, ok bool) {
 		}
 	}
 	return col, row, row >= 1
+}
+
+// verifyDerived checks page and spreadsheet anchors against a stored derived artifact for the file's
+// current digest. Without one the anchor is unverifiable (derive the document first), never assumed good.
+func (s *Server) verifyDerived(r *http.Request, it evItem, p, sum, adapter string) (string, string) {
+	art, ok := s.derivedFor(r.Context(), it.Workspace, p, sum, adapter)
+	if !ok {
+		return "unverifiable", "not_derived: POST /v1/workspaces/{id}/derive first so the anchor has a canonical text"
+	}
+	a := it.Anchor
+	if a.Type == "page" {
+		for _, u := range art.Units {
+			if u.Page != a.Page {
+				continue
+			}
+			if u.Status == "failed" {
+				return "unverifiable", "page_unreadable"
+			}
+			if u.Status == "empty" {
+				return "unverifiable", "page_has_no_text_layer"
+			}
+			lines := strings.Split(art.Text, "\n")
+			for _, sg := range art.Map {
+				if sg.Page == a.Page {
+					if it.Excerpt != "" && !strings.Contains(strings.Join(lines[sg.StartLine-1:sg.EndLine], "\n"), it.Excerpt) {
+						return "invalid", "excerpt_mismatch"
+					}
+					return "verified", "anchor_in_bounds" + map[bool]string{true: "_and_excerpt_matches", false: ""}[it.Excerpt != ""]
+				}
+			}
+		}
+		return "invalid", "anchor_out_of_bounds"
+	}
+	ref := strings.ToUpper(a.Cell)
+	for _, c := range art.Cells {
+		if c.Ref == ref && (a.Sheet == "" || c.Sheet == a.Sheet) {
+			if it.Excerpt != "" && c.Value != it.Excerpt {
+				return "invalid", "excerpt_mismatch"
+			}
+			return "verified", "anchor_in_bounds" + map[bool]string{true: "_and_excerpt_matches", false: ""}[it.Excerpt != ""]
+		}
+	}
+	return "invalid", "anchor_out_of_bounds: no such non-empty cell"
 }
