@@ -17,7 +17,12 @@ func BuildPDF(pages []string) []byte {
 		kids[i] = fmt.Sprintf("%d 0 R", 4+i*2)
 	}
 	objs = append(objs, fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(pages)))
-	objs = append(objs, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+	widths := make([]string, 95)
+	for i := range widths {
+		widths[i] = "556"
+	}
+	widths[0] = "278"
+	objs = append(objs, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 32 /LastChar 126 /Widths ["+strings.Join(widths, " ")+"] >>")
 	for i, t := range pages {
 		stream := ""
 		if t != "" {
