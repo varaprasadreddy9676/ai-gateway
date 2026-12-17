@@ -159,7 +159,8 @@ func (s *Server) createApp(w http.ResponseWriter, r *http.Request) {
 	if in.WorkspaceRunnerGID != nil {
 		wsGID = *in.WorkspaceRunnerGID
 	}
-	a := store.Application{ID: randomID(), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces, AllowWorkspaceWrites: in.AllowWorkspaceWrites, WorkspaceAccessMode: in.WorkspaceAccessMode, WorkspaceRunnerUID: wsUID, WorkspaceRunnerGID: wsGID, MaxInflight: in.MaxInflight, Priority: in.Priority, BudgetUSD: in.BudgetUSD, BudgetAlertPct: in.BudgetAlertPct, BudgetBasis: in.BudgetBasis}
+	a := store.Application{ID: randomID(), Name: in.Name, Disabled: in.Disabled, AllowWorkspaces: in.AllowWorkspaces, AllowWorkspaceWrites: in.AllowWorkspaceWrites, WorkspaceAccessMode: in.WorkspaceAccessMode, WorkspaceRunnerUID: wsUID, WorkspaceRunnerGID: wsGID, MaxInflight: in.MaxInflight, Priority: in.Priority, BudgetUSD: in.BudgetUSD, BudgetAlertPct: in.BudgetAlertPct, BudgetBasis: in.BudgetBasis,
+		TaskRetentionHours: in.TaskRetentionHours, RequestRetentionHours: in.RequestRetentionHours, FileRetentionHours: in.FileRetentionHours}
 	if in.GroupName != "" {
 		a.GroupName = &in.GroupName
 	}

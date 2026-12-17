@@ -12,7 +12,7 @@ import (
 func TestApplicationDataPreviewAndDelete(t *testing.T) {
 	ts, admin := testServer(t)
 	status, app := requestJSON(t, http.MethodPost, ts.URL+"/admin/v1/applications", admin, map[string]any{"name": "data-delete-test"})
-	if status != http.StatusCreated {
+	if status != http.StatusCreated || app["task_retention_hours"] != float64(12) || app["request_retention_hours"] != float64(48) || app["file_retention_hours"] != float64(0) {
 		t.Fatalf("create app status=%d body=%v", status, app)
 	}
 	appID, _ := app["id"].(string)
@@ -66,7 +66,7 @@ func TestApplicationDataDeleteRefusesActiveTasks(t *testing.T) {
 
 func TestApplicationRetentionRoundTripAndValidation(t *testing.T) {
 	ts, admin := testServer(t)
-	status, app := requestJSON(t, http.MethodPost, ts.URL+"/admin/v1/applications", admin, map[string]any{"name": "retention-roundtrip"})
+	status, app := requestJSON(t, http.MethodPost, ts.URL+"/admin/v1/applications", admin, map[string]any{"name": "retention-roundtrip", "task_retention_hours": 12, "request_retention_hours": 48, "file_retention_hours": 0})
 	if status != http.StatusCreated {
 		t.Fatalf("create app status=%d body=%v", status, app)
 	}
