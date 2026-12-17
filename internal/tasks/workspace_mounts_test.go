@@ -284,3 +284,64 @@ func TestTaskResponseExposesResolvedMountManifest(t *testing.T) {
 		t.Fatalf("manifest: %v", m)
 	}
 }
+
+func appCall(t *testing.T, s seeded, method, path, body string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	return res.Code, res.Body.String()
+}
+
+// A retained revision can be pinned after the workspace has moved on; an unretained one cannot.
+func TestRetainedOlderRevisionCanBePinned(t *testing.T) {
+	s := seed(t, 30)
+	dir := t.TempDir()
+	t.Setenv("GW_WORKSPACES_DIR", dir)
+	id := "ws_ret_" + s.app
+	mkWorkspace(t, dir, id, s.app, 1, map[string]string{"doc.txt": "version-one"})
+	_, _, _ = startWorker(t)
+
+	if code, body := appCall(t, s, "POST", "/v1/workspaces/"+id+"/revisions", `{"ttl_seconds":3600}`); code != 201 || !strings.Contains(body, `"revision":1`) {
+		t.Fatalf("retain: %d %s", code, body)
+	}
+	// retaining again is idempotent
+	if code, _ := appCall(t, s, "POST", "/v1/workspaces/"+id+"/revisions", ``); code != 200 {
+		t.Fatalf("second retain: %d", code)
+	}
+	// the workspace moves on: files are replaced by rename (new inode), as the gateway does
+	tmp := filepath.Join(dir, id, ".new")
+	_ = os.WriteFile(tmp, []byte("version-two"), 0o644)
+	if err := os.Rename(tmp, filepath.Join(dir, id, "doc.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testDB.Exec(context.Background(), `UPDATE workspaces SET revision=2 WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	old := runMountTask(t, s, "MOUNT_PROBE docs doc.txt", []map[string]any{{"id": id, "alias": "docs", "revision": 1}})
+	if !strings.Contains(old, "MOUNT_CONTENT=version-one") {
+		t.Fatalf("pinned revision 1 should see the old bytes: %s", old)
+	}
+	cur := runMountTask(t, s, "MOUNT_PROBE docs doc.txt", []map[string]any{{"id": id, "alias": "docs"}})
+	if !strings.Contains(cur, "MOUNT_CONTENT=version-two") {
+		t.Fatalf("current revision should see new bytes: %s", cur)
+	}
+	body, _ := json.Marshal(map[string]any{"profile": s.profile, "input": map[string]any{"instructions": "x", "workspaces": []map[string]any{{"id": id, "alias": "docs", "revision": 7}}}})
+	if code, resp := appCall(t, s, "POST", "/v1/tasks", string(body)); code != 409 || !strings.Contains(resp, "revision_unavailable") {
+		t.Fatalf("unretained revision: %d %s", code, resp)
+	}
+	// releasing it makes the old revision unavailable again
+	if code, _ := appCall(t, s, "DELETE", "/v1/workspaces/"+id+"/revisions/1", ""); code != 204 {
+		t.Fatalf("release: %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".retained", id, "1")); err == nil {
+		t.Fatal("retained tree not removed")
+	}
+	body, _ = json.Marshal(map[string]any{"profile": s.profile, "input": map[string]any{"instructions": "x", "workspaces": []map[string]any{{"id": id, "alias": "docs", "revision": 1}}}})
+	if code, _ := appCall(t, s, "POST", "/v1/tasks", string(body)); code != 409 {
+		t.Fatalf("released revision should be unavailable: %d", code)
+	}
+}

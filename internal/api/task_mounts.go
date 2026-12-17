@@ -70,9 +70,17 @@ func (s *Server) resolveTaskMounts(w http.ResponseWriter, r *http.Request, in []
 			fail(w, r, 404, "workspace_not_found", "a requested workspace does not exist or is not available to this application; nothing was queued", map[string]any{"index": i, "workspace": m.ID})
 			return nil, false
 		}
+		pinned := rev
 		if m.Revision != nil && *m.Revision != rev {
-			fail(w, r, 409, "revision_unavailable", "only the current revision of a workspace is retained", map[string]any{"index": i, "workspace": m.ID, "requested_revision": *m.Revision, "current_revision": rev})
-			return nil, false
+			// an older revision is available only if the caller retained it
+			var rf int64
+			var rb int64
+			var rd string
+			if err := s.Store.DB.QueryRow(r.Context(), `SELECT file_count,bytes,manifest_digest FROM workspace_revisions WHERE workspace_id=$1 AND revision=$2 AND expires_at>now()`, m.ID, *m.Revision).Scan(&rf, &rb, &rd); err != nil {
+				fail(w, r, 409, "revision_unavailable", "that revision is not retained; POST /v1/workspaces/{id}/revisions retains the current one", map[string]any{"index": i, "workspace": m.ID, "requested_revision": *m.Revision, "current_revision": rev})
+				return nil, false
+			}
+			pinned, count, size, digest = *m.Revision, rf, rb, rd
 		}
 		totalBytes += size
 		totalFiles += count
@@ -84,7 +92,7 @@ func (s *Server) resolveTaskMounts(w http.ResponseWriter, r *http.Request, in []
 			h := sha256.Sum256(nil)
 			digest = hex.EncodeToString(h[:])
 		}
-		out = append(out, map[string]any{"id": m.ID, "alias": m.Alias, "revision": rev, "mode": "read", "manifest_digest": digest, "mount_path": "/mounts/" + m.Alias, "files": count, "bytes": size})
+		out = append(out, map[string]any{"id": m.ID, "alias": m.Alias, "revision": pinned, "mode": "read", "manifest_digest": digest, "mount_path": "/mounts/" + m.Alias, "files": count, "bytes": size})
 	}
 	return out, true
 }

@@ -34,6 +34,18 @@ func (w *Worker) prepareMounts(ctx context.Context, app, taskID string, attempt 
 	var out []runner.Mount
 	for _, m := range mounts {
 		dst := filepath.Join(base, m.Alias)
+		// An older pinned revision is served from its retained tree; it is immutable, so no race check.
+		if src, ok, err := w.retainedSource(ctx, app, m.ID, m.Revision); err != nil {
+			cleanup()
+			return nil, func() {}, err
+		} else if ok {
+			if _, _, err := runner.LinkTree(src, dst); err != nil {
+				cleanup()
+				return nil, func() {}, ErrMountChanged
+			}
+			out = append(out, runner.Mount{Alias: m.Alias, Source: dst})
+			continue
+		}
 		linked := false
 		for try := 0; try < 3 && !linked; try++ {
 			_ = os.RemoveAll(dst)
@@ -59,6 +71,33 @@ func (w *Worker) prepareMounts(ctx context.Context, app, taskID string, attempt 
 		out = append(out, runner.Mount{Alias: m.Alias, Source: dst})
 	}
 	return out, cleanup, nil
+}
+
+// retainedSource returns the retained tree for a pinned revision when the workspace has moved past it
+// and the caller kept that revision. ok is false when the pin is the live revision (or nothing is
+// retained, in which case the live check that follows reports the change).
+func (w *Worker) retainedSource(ctx context.Context, app, id string, rev int64) (string, bool, error) {
+	var cur int64
+	err := w.db.QueryRow(ctx, `SELECT revision FROM workspaces WHERE id=$1 AND application_id=$2 AND state='active' AND (expires_at IS NULL OR expires_at>now())`, id, app).Scan(&cur)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, ErrMountChanged
+	}
+	if err != nil || cur == rev {
+		return "", false, err
+	}
+	var one int
+	err = w.db.QueryRow(ctx, `SELECT 1 FROM workspace_revisions WHERE workspace_id=$1 AND revision=$2 AND expires_at>now()`, id, rev).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	dir := filepath.Join(workspacesRoot(), ".retained", id, itoa(int(rev)))
+	if st, e := os.Stat(dir); e != nil || !st.IsDir() {
+		return "", false, ErrMountChanged
+	}
+	return dir, true, nil
 }
 
 // ErrMountChanged means a pinned workspace is unavailable or no longer at its pinned revision.
