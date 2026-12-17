@@ -92,3 +92,50 @@ func TestDocumentDerivationReuseInvalidationAndEvidence(t *testing.T) {
 		t.Errorf("%d derivations survived workspace deletion", n)
 	}
 }
+
+func TestDeriveDocxLogAndParametersAreKeyedAndValidated(t *testing.T) {
+	t.Setenv("GW_WORKSPACES_DIR", t.TempDir())
+	f := newMediaFixture(t)
+	id := newWS(t, f, `{}`)
+	base := "/v1/workspaces/" + id
+	put := func(path string, b []byte) { wsDo(t, f, f.key, "PUT", base+"/files/"+path, string(b), nil) }
+	put("memo.docx", docadapt.BuildDOCX([]string{"Fee is 100"}, [][][]string{{{"item", "fee"}, {"setup", "120"}}}, false))
+	put("run.log", []byte("start\nfail 7\n"))
+	put("book.xlsx", docadapt.BuildXLSX([]string{"A", "B"}, map[string][][]any{"A": {{"x"}}, "B": {{"y"}}}))
+	derive := func(body string) (int, string) { st, _, b := wsDo(t, f, f.key, "POST", base+"/derive", body, nil); return st, b }
+
+	st, d := derive(`{"path":"memo.docx"}`)
+	if st != 201 || !strings.Contains(d, `"complete":true`) || !strings.Contains(d, `"adapter":"docx"`) || !strings.Contains(d, `"usage"`) || !strings.Contains(d, `"local":true`) {
+		t.Fatalf("docx: %d %s", st, d)
+	}
+	if st, d := derive(`{"path":"run.log"}`); st != 201 || !strings.Contains(d, `"adapter":"log"`) {
+		t.Fatalf("log: %d %s", st, d)
+	}
+	// parameters are part of the reuse key
+	_, a := derive(`{"path":"book.xlsx","parameters":{"sheets":["A"]}}`)
+	_, a2 := derive(`{"path":"book.xlsx","parameters":{"sheets":["A"]}}`)
+	_, b := derive(`{"path":"book.xlsx","parameters":{"sheets":["B"]}}`)
+	_, all := derive(`{"path":"book.xlsx"}`)
+	if !strings.Contains(a2, `"reused":true`) || jsonField(t, a, "id") != jsonField(t, a2, "id") {
+		t.Fatalf("same parameters must reuse: %s", a2)
+	}
+	if strings.Contains(b, `"reused":true`) || jsonField(t, b, "id") == jsonField(t, a, "id") || strings.Contains(all, `"reused":true`) {
+		t.Fatalf("different parameters must derive again: %s / %s", b, all)
+	}
+	// the stored artifact records the parameters it was made with
+	_, art := wsDo2(t, f, base+"/derivations/"+jsonField(t, a, "id"))
+	if !strings.Contains(art, `"parameters":{"sheets":["A"]}`) || strings.Contains(art, `"text":"B!`) {
+		t.Fatalf("artifact: %s", art)
+	}
+	for _, bad := range []string{`{"path":"book.xlsx","parameters":{"sheet":"A"}}`, `{"path":"run.log","parameters":{"max_lines":-1}}`, `{"path":"memo.docx","parameters":{"include_tables":"yes"}}`} {
+		if st, body := derive(bad); st != 400 || !strings.Contains(body, "invalid_parameters") {
+			t.Fatalf("%s: %d %s", bad, st, body)
+		}
+	}
+}
+
+func wsDo2(t *testing.T, f *mediaFixture, path string) (int, string) {
+	t.Helper()
+	st, _, b := wsDo(t, f, f.key, "GET", path, "", nil)
+	return st, b
+}

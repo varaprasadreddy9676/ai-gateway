@@ -94,3 +94,34 @@ func BuildXLSX(names []string, sheets map[string][][]any) []byte {
 	_ = zw.Close()
 	return buf.Bytes()
 }
+
+// BuildDOCX makes a minimal word-processing file: body paragraphs, then tables (rows of cell text), and
+// optionally an embedded image part. Synthetic test fixtures only.
+func BuildDOCX(paragraphs []string, tables [][][]string, withImage bool) []byte {
+	esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	var body strings.Builder
+	for _, p := range paragraphs {
+		fmt.Fprintf(&body, `<w:p><w:r><w:t>%s</w:t></w:r></w:p>`, esc.Replace(p))
+	}
+	for _, t := range tables {
+		body.WriteString(`<w:tbl>`)
+		for _, row := range t {
+			body.WriteString(`<w:tr>`)
+			for _, c := range row {
+				fmt.Fprintf(&body, `<w:tc><w:p><w:r><w:t>%s</w:t></w:r></w:p></w:tc>`, esc.Replace(c))
+			}
+			body.WriteString(`</w:tr>`)
+		}
+		body.WriteString(`</w:tbl>`)
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, _ := zw.Create("word/document.xml")
+	_, _ = w.Write([]byte(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` + body.String() + `</w:body></w:document>`))
+	if withImage {
+		m, _ := zw.Create("word/media/image1.png")
+		_, _ = m.Write([]byte("\x89PNG-not-really"))
+	}
+	_ = zw.Close()
+	return buf.Bytes()
+}

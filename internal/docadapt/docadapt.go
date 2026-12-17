@@ -46,12 +46,14 @@ func DefaultLimits() Limits { return Limits{MaxBytes: 32 << 20, MaxPages: 500, M
 type Segment struct {
 	Page      int    `json:"page,omitempty"`
 	Sheet     string `json:"sheet,omitempty"`
+	Part      string `json:"part,omitempty"`
 	StartLine int    `json:"start_line"`
 	EndLine   int    `json:"end_line"`
 }
 type Unit struct {
 	Page   int    `json:"page,omitempty"`
 	Sheet  string `json:"sheet,omitempty"`
+	Part   string `json:"part,omitempty"`
 	Status string `json:"status"` // ok | empty | failed
 	Reason string `json:"reason,omitempty"`
 }
@@ -87,11 +89,24 @@ func Registry() []Info {
 		{Name: "pdf-text", Revision: "1", Accepts: []string{".pdf"}, Outputs: []string{"text+page-map"}, Available: true, Local: true, Limits: l, Pricing: free, Notes: "Text layer only. Pages without one are reported empty (likely scanned); there is no OCR."},
 		{Name: "csv", Revision: "1", Accepts: []string{".csv"}, Outputs: []string{"text+cell-map"}, Available: true, Local: true, Limits: l, Pricing: free},
 		{Name: "xlsx", Revision: "1", Accepts: []string{".xlsx"}, Outputs: []string{"text+cell-map"}, Available: true, Local: true, Limits: l, Pricing: free, Notes: "Cell values as stored; formulas are not evaluated, only their cached values are read."},
-		{Name: "ocr", Revision: "-", Accepts: []string{".png", ".jpg", ".pdf"}, Available: false, ExtensionPoint: true, Notes: "Extension point: plug in a local or approved remote OCR engine behind the Extract signature."},
-		{Name: "docx", Revision: "-", Accepts: []string{".docx"}, Available: false, ExtensionPoint: true},
-		{Name: "audio-transcript", Revision: "-", Accepts: []string{".wav", ".mp3"}, Available: false, ExtensionPoint: true, Notes: "Would emit timestamp-mapped text."},
-		{Name: "log", Revision: "-", Accepts: []string{".log"}, Available: false, ExtensionPoint: true},
+		{Name: "docx", Revision: "1", Accepts: []string{".docx"}, Outputs: []string{"text+part-map"}, Available: true, Local: true, Limits: l, Pricing: free, Notes: "Body paragraphs and tables (map parts \"body\", \"table:N\"). Headers, footers, comments, text boxes and embedded images are not read; an images-only document is reported images_only_requires_ocr. Legacy or password-protected files are reported failed."},
+		remoteInfo("ocr", []string{".png", ".jpg", ".jpeg", ".tif", ".pdf"}, l, "Sends the document to the operator-approved OCR endpoint (GW_ADAPTER_OCR_URL)."),
+		remoteInfo("audio-transcript", []string{".wav", ".mp3"}, l, "Sends the audio to the operator-approved transcription endpoint (GW_ADAPTER_AUDIO_URL); parts carry the time ranges the endpoint reports."),
+		{Name: "log", Revision: "1", Accepts: []string{".log"}, Outputs: []string{"text+line-map"}, Available: true, Local: true, Limits: l, Pricing: free, Notes: "Lines are numbered L<n>; chunks of 1000 lines are units. Binary content and invalid UTF-8 are reported, not hidden."},
 	}
+}
+
+// remoteInfo describes a remote adapter. It is available only when the operator configured an endpoint,
+// and it is never local: the document leaves the gateway process.
+func remoteInfo(name string, accepts []string, l map[string]any, note string) Info {
+	url := RemoteURL(name)
+	i := Info{Name: name, Revision: "1", Accepts: accepts, Outputs: []string{"text+part-map"}, Available: url != "", Local: false, Limits: l,
+		Pricing: map[string]string{"model": "operator-defined", "note": "the document is sent to the operator-configured endpoint; cost and retention are that endpoint's"}, Notes: note}
+	if url == "" {
+		i.ExtensionPoint = true
+		i.Notes = "Not configured. " + note
+	}
+	return i
 }
 
 // ForPath picks the available adapter for a file name.
@@ -121,6 +136,11 @@ func Revision(adapter string) (string, bool) {
 
 // Extract runs the named adapter. It honours ctx between units of work, so a deadline stops a long document.
 func Extract(ctx context.Context, adapter string, data []byte, lim Limits) (Artifact, error) {
+	return ExtractWith(ctx, adapter, data, lim, nil)
+}
+
+// ExtractWith is Extract with caller parameters, which must already be normalized by NormalizeParams.
+func ExtractWith(ctx context.Context, adapter string, data []byte, lim Limits, params map[string]any) (Artifact, error) {
 	if int64(len(data)) > lim.MaxBytes {
 		return Artifact{}, ErrTooLarge
 	}
@@ -128,15 +148,21 @@ func Extract(ctx context.Context, adapter string, data []byte, lim Limits) (Arti
 	if !ok {
 		return Artifact{}, ErrUnsupported
 	}
-	a := Artifact{Adapter: adapter, AdapterRevision: rev, Parameters: map[string]any{}, Representation: "text", UntrustedText: true, Map: []Segment{}, Units: []Unit{}}
+	a := Artifact{Adapter: adapter, AdapterRevision: rev, Parameters: normalizedOrEmpty(params), Representation: "text", UntrustedText: true, Map: []Segment{}, Units: []Unit{}}
 	var err error
 	switch adapter {
 	case "pdf-text":
-		err = extractPDF(ctx, data, lim, &a)
+		err = extractPDF(ctx, data, lim, params, &a)
 	case "csv":
-		err = extractCSV(data, lim, &a)
+		err = extractCSV(data, lim, params, &a)
 	case "xlsx":
-		err = extractXLSX(ctx, data, lim, &a)
+		err = extractXLSX(ctx, data, lim, params, &a)
+	case "docx":
+		err = extractDOCX(ctx, data, lim, params, &a)
+	case "log":
+		err = extractLog(ctx, data, params, &a)
+	case "ocr", "audio-transcript":
+		err = extractRemote(ctx, adapter, data, params, &a)
 	}
 	if err != nil {
 		return Artifact{}, err
@@ -156,7 +182,7 @@ type lineBuf struct {
 
 func (b *lineBuf) add(s string) int { b.lines = append(b.lines, s); return len(b.lines) }
 
-func extractPDF(ctx context.Context, data []byte, lim Limits, a *Artifact) (err error) {
+func extractPDF(ctx context.Context, data []byte, lim Limits, params map[string]any, a *Artifact) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("pdf could not be parsed")
@@ -167,11 +193,18 @@ func extractPDF(ctx context.Context, data []byte, lim Limits, a *Artifact) (err 
 		return fmt.Errorf("pdf could not be parsed")
 	}
 	n := r.NumPage()
-	if n > lim.MaxPages {
+	first, last := 1, n
+	if f := intParam(params, "first_page"); f > 0 {
+		first = f
+	}
+	if l := intParam(params, "last_page"); l > 0 && l < last {
+		last = l
+	}
+	if last-first+1 > lim.MaxPages {
 		return ErrTooLarge
 	}
 	var buf lineBuf
-	for i := 1; i <= n; i++ {
+	for i := first; i <= last; i++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -242,8 +275,11 @@ func colName(i int) string {
 	return s
 }
 
-func extractCSV(data []byte, lim Limits, a *Artifact) error {
+func extractCSV(data []byte, lim Limits, params map[string]any, a *Artifact) error {
 	cr := csv.NewReader(bytes.NewReader(data))
+	if d, ok := params["delimiter"].(string); ok {
+		cr.Comma = []rune(d)[0]
+	}
 	cr.FieldsPerRecord = -1
 	recs, err := cr.ReadAll()
 	if err != nil {
@@ -289,7 +325,7 @@ func readZipFile(f *zip.File) ([]byte, error) {
 	return b, err
 }
 
-func extractXLSX(ctx context.Context, data []byte, lim Limits, a *Artifact) error {
+func extractXLSX(ctx context.Context, data []byte, lim Limits, params map[string]any, a *Artifact) error {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return fmt.Errorf("xlsx could not be parsed")
@@ -351,8 +387,23 @@ func extractXLSX(ctx context.Context, data []byte, lim Limits, a *Artifact) erro
 			target[r.ID] = strings.TrimPrefix(r.Target, "/")
 		}
 	}
+	sheets := wb.Sheets
+	if want, ok := params["sheets"].([]string); ok {
+		sheets = sheets[:0:0]
+		for _, name := range want {
+			found := false
+			for _, sh := range wb.Sheets {
+				if sh.Name == name {
+					sheets, found = append(sheets, sh), true
+				}
+			}
+			if !found {
+				a.Units = append(a.Units, Unit{Sheet: name, Status: "failed", Reason: "sheet_not_found"})
+			}
+		}
+	}
 	var buf lineBuf
-	for _, sh := range wb.Sheets {
+	for _, sh := range sheets {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -422,4 +473,11 @@ func extractXLSX(ctx context.Context, data []byte, lim Limits, a *Artifact) erro
 	}
 	a.Text = strings.Join(buf.lines, "\n")
 	return nil
+}
+
+func normalizedOrEmpty(p map[string]any) map[string]any {
+	if p == nil {
+		return map[string]any{}
+	}
+	return p
 }

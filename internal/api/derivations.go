@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -27,8 +28,9 @@ func (s *Server) listDocumentAdapters(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deriveDocument(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var in struct {
-		Path    string `json:"path"`
-		Adapter string `json:"adapter"`
+		Path       string         `json:"path"`
+		Adapter    string         `json:"adapter"`
+		Parameters map[string]any `json:"parameters"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -56,13 +58,18 @@ func (s *Server) deriveDocument(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 404, "not_found", "no such file in this workspace", nil)
 		return
 	}
-	pd := sha256.Sum256([]byte("{}"))
+	params, perr := docadapt.NormalizeParams(adapter, in.Parameters)
+	if perr != nil {
+		fail(w, r, 400, "invalid_parameters", perr.Error(), map[string]string{"adapter": adapter})
+		return
+	}
+	pd := sha256.Sum256(docadapt.ParamsDigestInput(params))
 	paramsDigest := hex.EncodeToString(pd[:])
 	var did string
 	var complete bool
 	err := s.Store.DB.QueryRow(r.Context(), `SELECT id,complete FROM document_derivations WHERE workspace_id=$1 AND source_path=$2 AND source_sha256=$3 AND adapter=$4 AND adapter_revision=$5 AND params_digest=$6 AND expires_at>now()`, id, p, sum, adapter, rev, paramsDigest).Scan(&did, &complete)
 	if err == nil {
-		writeJSON(w, 200, map[string]any{"id": did, "reused": true, "adapter": adapter, "adapter_revision": rev, "source_sha256": sum, "complete": complete})
+		writeJSON(w, 200, map[string]any{"id": did, "reused": true, "adapter": adapter, "adapter_revision": rev, "parameters": params, "source_sha256": sum, "complete": complete})
 		return
 	}
 	var count int
@@ -97,9 +104,10 @@ func (s *Server) deriveDocument(w http.ResponseWriter, r *http.Request) {
 		a   docadapt.Artifact
 		err error
 	}
+	began := time.Now()
 	ch := make(chan outcome, 1)
 	go func() {
-		a, e := docadapt.Extract(ctx, adapter, data, lim)
+		a, e := docadapt.ExtractWith(ctx, adapter, data, lim, params)
 		ch <- outcome{a, e}
 	}()
 	var art docadapt.Artifact
@@ -130,7 +138,16 @@ func (s *Server) deriveDocument(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r)
 		return
 	}
-	writeJSON(w, 201, map[string]any{"id": did, "reused": false, "adapter": adapter, "adapter_revision": rev, "source_sha256": sum, "complete": art.Complete, "units": art.Units})
+	local := true
+	for _, i := range docadapt.Registry() {
+		if i.Name == adapter {
+			local = i.Local
+		}
+	}
+	// usage record: what was processed, where, and for how long (no document content)
+	usage := map[string]any{"bytes_in": len(data), "duration_ms": time.Since(began).Milliseconds(), "local": local, "units": len(art.Units), "pricing": "see GET /v1/document-adapters"}
+	slog.Info("document derived", "workspace", id, "adapter", adapter, "adapter_revision", rev, "bytes", len(data), "duration_ms", time.Since(began).Milliseconds(), "local", local, "complete", art.Complete)
+	writeJSON(w, 201, map[string]any{"id": did, "reused": false, "adapter": adapter, "adapter_revision": rev, "parameters": params, "source_sha256": sum, "complete": art.Complete, "units": art.Units, "usage": usage})
 }
 
 func (s *Server) getDerivation(w http.ResponseWriter, r *http.Request) {
