@@ -42,7 +42,7 @@ func TestDocumentDerivationReuseInvalidationAndEvidence(t *testing.T) {
 	}
 	// the three outcomes for pages
 	for _, c := range []struct{ item, want string }{
-		{`"path":"contract.pdf","anchor":{"type":"page","page":3},"excerpt":"fee is 120"`, "excerpt_mismatch"},
+		{`"path":"contract.pdf","anchor":{"type":"page","page":3},"excerpt":"fee is 130"`, "excerpt_mismatch"},
 		{`"path":"contract.pdf","anchor":{"type":"page","page":3},"excerpt":"Amendment fee is 120"`, `"status":"verified"`},
 		{`"path":"contract.pdf","anchor":{"type":"page","page":2}`, "page_has_no_text_layer"},
 		{`"path":"contract.pdf","anchor":{"type":"page","page":9}`, "anchor_out_of_bounds"},

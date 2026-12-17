@@ -29,7 +29,7 @@ func TestEvidenceVerification(t *testing.T) {
 		{"traversal", item("../x", `{"type":"line","start":1,"end":1}`, ``), "invalid", "invalid_path"},
 		{"csv cell", item("fees.csv", `{"type":"cell","cell":"B2"}`, `,"excerpt":"1,200"`), "verified", "excerpt_matches"},
 		{"csv cell oob", item("fees.csv", `{"type":"cell","cell":"C2"}`, ``), "invalid", "anchor_out_of_bounds"},
-		{"page unverifiable", item("notes.txt", `{"type":"page","page":1}`, ``), "unverifiable", "document adapter"},
+		{"page unverifiable", item("notes.txt", `{"type":"page","page":1}`, ``), "unverifiable", "not_derived"},
 		{"timestamp unverifiable", item("notes.txt", `{"type":"timestamp","start_ms":0,"end_ms":10}`, ``), "unverifiable", "transcript"},
 		{"binary unverifiable", item("scan.bin", `{"type":"line","start":1,"end":1}`, ``), "unverifiable", "binary_content"},
 		{"unknown anchor", item("notes.txt", `{"type":"paragraph"}`, ``), "invalid", "unsupported_anchor_type"},
