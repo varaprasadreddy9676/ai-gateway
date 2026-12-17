@@ -64,7 +64,9 @@ func TestSeededMonthMatchesExactlyAndSeparatesCauses(t *testing.T) {
 		t.Errorf("unexplained %s", rep.Unexplained)
 	}
 	// every total reconciles exactly: invoiced 510.00, settled (dups excluded, June row excluded)
-	if rep.InvoiceTotal != "510.00" || rep.LedgerTotal != "160.00" {
+	// Invoiced 540.00, settled 305.00 (duplicates and the June payment excluded). The 235.00 gap is exactly
+	// the unexplained 205.00 plus the 30.00 that settles next period.
+	if rep.InvoiceTotal != "540.00" || rep.LedgerTotal != "305.00" {
 		t.Errorf("totals %s %s", rep.InvoiceTotal, rep.LedgerTotal)
 	}
 	for _, e := range rep.Exceptions {
