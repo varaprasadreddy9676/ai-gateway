@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ type fakeModelBackend struct {
 	gotOptions                 modelgw.ChatOptions
 	gotMessages                []modelgw.Message
 	chatFn                     func([]modelgw.Message) (modelgw.Completion, error)
+	mu                         sync.Mutex // guards the recorded call fields: handlers call the fake concurrently
 }
 
 type openAIMockBackend struct{ base string }
@@ -112,9 +114,11 @@ func (f *fakeModelBackend) Sync(context.Context, modelgw.Account) error { return
 func (f *fakeModelBackend) Delete(context.Context, string) error        { return nil }
 func (f *fakeModelBackend) Health(context.Context) error                { return nil }
 func (f *fakeModelBackend) Chat(_ context.Context, id, m string, messages []modelgw.Message, opts modelgw.ChatOptions) (modelgw.Completion, error) {
+	f.mu.Lock()
 	f.calledAccount, f.calledModel = id, m
 	f.gotOptions, f.gotMessages = opts, messages
 	f.chatCalls++
+	f.mu.Unlock()
 	if f.chatFn != nil {
 		return f.chatFn(messages)
 	}
@@ -127,8 +131,10 @@ func (f *fakeModelBackend) Chat(_ context.Context, id, m string, messages []mode
 	return f.chat, f.chatErr
 }
 func (f *fakeModelBackend) ChatStream(_ context.Context, id, m string, messages []modelgw.Message, opts modelgw.ChatOptions, emit func(modelgw.StreamDelta) error) (modelgw.Completion, bool, error) {
+	f.mu.Lock()
 	f.calledAccount, f.calledModel = id, m
 	f.gotOptions, f.gotMessages = opts, messages
+	f.mu.Unlock()
 	if f.stream != nil {
 		return f.stream(emit)
 	}
