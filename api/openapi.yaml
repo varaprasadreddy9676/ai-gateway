@@ -4107,6 +4107,24 @@ paths:
                 type: object
         '409':
           $ref: '#/components/responses/ErrorResponse'
+  /v1/evidence/verify:
+    post:
+      tags:
+        - Public - Models
+      summary: Mechanically verify cited sources and anchors
+      description: |
+        Body `{evidence:[{workspace_id,path,revision?,digest?,anchor:{type,...},excerpt?}], task_id?}` (1-200 items). Anchor types: `line` (start,end), `cell` (A1 reference, `.csv` only), `page` and `timestamp` (accepted but reported `unverifiable`: no canonical representation without an adapter). Each result is `verified`, `invalid` or `unverifiable` with a reason (`source_not_in_scope`, `revision_changed`, `digest_mismatch`, `anchor_out_of_bounds`, `excerpt_mismatch`, ...). Excerpts are checked but never echoed. The response lists `mounted` (from `task_id`), `model_cited` and `observed_reads` separately; `observed_reads` is always empty and `instrumentation.observed_reads` is false because the gateway does not observe which files an agent read. Whether a claim follows from an excerpt is not judged.
+      security:
+        - AppKeyAuth: []
+      responses:
+        '200':
+          description: Verification results.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
   /v1/snapshots:
     post:
       tags:

@@ -157,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 		r.Use(correlation)
 		r.Get("/correlations/{id}", s.getCorrelation)
 		r.Delete("/cache", s.purgeCache)
+		r.Post("/evidence/verify", s.verifyEvidence)
 		r.Post("/workspaces", s.idempotent("/v1/workspaces", s.createWorkspace))
 		r.Get("/workspaces", s.listWorkspaces)
 		r.Get("/workspaces/{id}", s.getWorkspace)
