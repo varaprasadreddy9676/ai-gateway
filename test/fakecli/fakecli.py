@@ -59,6 +59,41 @@ if "MARKER_PROBE" in prompt:
             open(p, "w").write("x")
         except OSError:
             pass
+if "ANALYZE" in prompt:
+    # Stands in for an analysis program: exact decimal arithmetic over a read-only CSV mount, outputs and
+    # the script written under /out so the reproducibility manifest can record them.
+    import csv, json
+    from decimal import Decimal
+    parts = prompt.split("ANALYZE", 1)[1].split()
+    alias, rel = parts[0], parts[1]
+    with open(os.path.join("/mounts", alias, rel), encoding="utf-8", newline="") as src:
+        rows = list(csv.DictReader(src))
+    total = sum((Decimal(r["amount"]) for r in rows), Decimal("0"))
+    seen, exceptions = set(), []
+    for r in rows:
+        if Decimal(r["amount"]) < 0 or r["id"] in seen:
+            exceptions.append(r)
+        seen.add(r["id"])
+    os.makedirs("/out", exist_ok=True)
+    with open("/out/analysis.py", "w", encoding="utf-8") as script:
+        script.write("# reconcile v1: sum amounts exactly (Decimal), list negative or duplicate ids\n")
+    with open("/out/totals.json", "w", encoding="utf-8") as out:
+        out.write(json.dumps({"rows": len(rows), "total": str(total)}, sort_keys=True))
+    with open("/out/exceptions.csv", "w", encoding="utf-8", newline="") as out:
+        w = csv.writer(out, lineterminator="\n")
+        w.writerow(["id", "amount"])
+        for e in exceptions:
+            w.writerow([e["id"], e["amount"]])
+    prompt += " ANALYZED_TOTAL=" + str(total) + " EXCEPTIONS=" + str(len(exceptions))
+if "HOG_MEMORY" in prompt:
+    hog = []
+    while True:
+        hog.append(b"x" * (32 << 20))
+if "FILL_OUT" in prompt:
+    os.makedirs("/out", exist_ok=True)
+    for i in range(5):
+        with open("/out/f%d.bin" % i, "wb") as out:
+            out.write(b"x" * 1024)
 if "WRITE_WORKSPACE" in prompt:
     try:
         with open("/workspace/.gw-write-probe", "w", encoding="utf-8") as probe:

@@ -242,3 +242,26 @@ func TestAnalysisRuntimeDiscoveryAndTaskGuards(t *testing.T) {
 		t.Fatalf("writable analysis: %d %s", status, b)
 	}
 }
+
+// A text-only profile never launches generated code, even when the runtime is configured and the
+// caller explicitly permits code execution.
+func TestAnalysisNeedsAnAgentProfile(t *testing.T) {
+	t.Setenv("GW_ANALYSIS_IMAGE", "gw/analysis@sha256:"+strings.Repeat("e", 64))
+	f := newMediaFixture(t)
+	textOnly, agent := "textonly-"+randomID(), "agent-"+randomID()
+	for id, kind := range map[string]string{textOnly: "model", agent: "agent"} {
+		if _, err := apiTestStore.DB.Exec(context.Background(), `INSERT INTO profiles(id,name,kind) VALUES($1,$1,$2)`, id, kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := func(p string) string {
+		return `{"profile":"` + p + `","input":{"instructions":"go","analysis":{"allow_code_execution":true}}}`
+	}
+	if status, _, b := wsDo(t, f, f.key, "POST", "/v1/tasks", body(textOnly), nil); status != 422 || !strings.Contains(b, "profile_cannot_execute_code") {
+		t.Fatalf("text-only profile: %d %s", status, b)
+	}
+	// an agent profile passes this gate (the test server has no queue, so it stops later)
+	if _, _, b := wsDo(t, f, f.key, "POST", "/v1/tasks", body(agent), nil); strings.Contains(b, "profile_cannot_execute_code") {
+		t.Fatalf("agent profile was refused: %s", b)
+	}
+}

@@ -298,6 +298,14 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_profile", "unknown profile", nil)
 		return
 	}
+	if analysisRef != nil {
+		// Generated programs run only for an agent profile; a text-only (model) profile never launches code.
+		var kind string
+		if e := s.Store.DB.QueryRow(r.Context(), "SELECT kind FROM profiles WHERE id=$1", profileID).Scan(&kind); e != nil || kind != "agent" {
+			fail(w, r, 422, "profile_cannot_execute_code", "input.analysis needs an agent profile; this profile is text-only and cannot launch code", map[string]string{"profile": in.Profile})
+			return
+		}
+	}
 	reqCaps := taskCapabilityRequirements(len(in.OutputSchema) > 0 && string(in.OutputSchema) != "null", hasImage, in.SessionID != "", in.Input.WorkspaceWrite)
 	if comp, compErr := profiles.CheckCompatibility(r.Context(), s.Store, in.Profile, reqCaps); compErr == nil && comp.ProfileExists && comp.TotalTargets > 0 && len(comp.Required) > 0 && comp.CompatibleTargets == 0 {
 		fail(w, r, http.StatusUnprocessableEntity, "incompatible_profile", "no target in profile satisfies required capabilities", map[string]any{
