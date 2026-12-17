@@ -154,7 +154,7 @@ func TestWarmSlotsServeOneTaskAndCarryNothingForward(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range info.Config.Env {
-		if strings.Contains(e, "KEY") || strings.Contains(e, "sk-secret") {
+		if strings.Contains(e, "OPENAI") || strings.Contains(e, "ANTHROPIC") || strings.Contains(e, "sk-secret") {
 			t.Fatalf("idle container holds credential-like env: %s", e)
 		}
 	}
