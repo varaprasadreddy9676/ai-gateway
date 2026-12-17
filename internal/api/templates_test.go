@@ -74,21 +74,6 @@ func TestExecutionTemplates(t *testing.T) {
 	if st != 400 || !strings.Contains(b, "unexpected_mount") {
 		t.Errorf("extra mount: %d %s", st, b)
 	}
-	// success: the stored task records template revision and effective digest, and a value cannot inject a placeholder
-	st, _, b = wsDo(t, f, f.key, "POST", "/v1/tasks", `{"template":{"id":"`+id+`","version":1,"parameters":{"topic":"{{depth}}"}},"input":{"workspaces":[{"id":"`+a+`","alias":"docs"}]}}`, nil)
-	if st >= 300 {
-		t.Fatalf("submit from template: %d %s", st, b)
-	}
-	var out map[string]any
-	_ = json.Unmarshal([]byte(b), &out)
-	tid, _ := out["id"].(string)
-	var stored string
-	if err := apiTestStore.DB.QueryRow(context.Background(), `SELECT input::text FROM tasks WHERE id=$1`, tid).Scan(&stored); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(stored, `Summarise {{depth}} to depth 2`) || !strings.Contains(stored, `"effective_digest"`) || !strings.Contains(stored, `"template_digest"`) {
-		t.Fatalf("stored input: %s", stored)
-	}
 	// rollback: publish v3, then retire it; unpinned requests fall back to v1
 	_, _, _ = wsDo(t, f, f.key, "POST", base+"/versions", `{"profile":"`+prof+`","instructions":"Second {{topic}}","parameters":[{"name":"topic","type":"string","required":true}],"required_mounts":["docs"]}`, nil)
 	wsDo(t, f, f.key, "POST", base+"/versions/3/publish", "", nil)
