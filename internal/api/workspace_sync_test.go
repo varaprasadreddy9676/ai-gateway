@@ -99,3 +99,85 @@ func TestWorkspaceDeltaSync(t *testing.T) {
 		t.Fatalf("quota: %d", status)
 	}
 }
+
+func TestSyncPlanPagination(t *testing.T) {
+	t.Setenv("GW_WORKSPACES_DIR", t.TempDir())
+	f := newMediaFixture(t)
+	id := newWS(t, f, `{"quota_bytes":100000}`)
+	base := "/v1/workspaces/" + id
+	files := map[string]string{}
+	for i := 0; i < 7; i++ {
+		files[fmt.Sprintf("f%02d.txt", i)] = fmt.Sprintf("content-%d", i)
+	}
+	seen := map[string]bool{}
+	after := ""
+	for page := 0; page < 10; page++ {
+		url := base + "/sync/plan?limit=3"
+		if after != "" {
+			url += "&after=" + after
+		}
+		_, _, body := wsDo(t, f, f.key, "POST", url, man(files, ""), nil)
+		var p struct {
+			Missing   []string       `json:"missing"`
+			Counts    map[string]int `json:"counts"`
+			Truncated bool           `json:"truncated"`
+			NextAfter string         `json:"next_after"`
+		}
+		if err := json.Unmarshal([]byte(body), &p); err != nil || p.Counts["missing"] != 7 {
+			t.Fatalf("page %d: %s", page, body)
+		}
+		if len(p.Missing) > 3 {
+			t.Fatalf("page larger than limit: %s", body)
+		}
+		for _, m := range p.Missing {
+			if seen[m] {
+				t.Fatalf("path repeated across pages: %s", m)
+			}
+			seen[m] = true
+		}
+		if !p.Truncated {
+			break
+		}
+		after = p.NextAfter
+	}
+	if len(seen) != 7 {
+		t.Fatalf("paging lost entries: %v", seen)
+	}
+}
+
+func TestSyncCommitRollsBackWhenTheDatabaseStepFails(t *testing.T) {
+	t.Setenv("GW_WORKSPACES_DIR", t.TempDir())
+	f := newMediaFixture(t)
+	id := newWS(t, f, `{"quota_bytes":100000}`)
+	base := "/v1/workspaces/" + id
+	v1 := map[string]string{"a.txt": "one", "b.txt": "two"}
+	for _, c := range v1 {
+		wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+hsum(c), c, nil)
+	}
+	if st, _, b := wsDo(t, f, f.key, "POST", base+"/sync/commit", man(v1, ""), nil); st != 200 {
+		t.Fatalf("seed commit: %d %s", st, b)
+	}
+	v2 := map[string]string{"a.txt": "ONE-CHANGED", "c.txt": "new"}
+	for _, c := range v2 {
+		wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+hsum(c), c, nil)
+	}
+	syncFaultAfterSwap = func() error { return fmt.Errorf("injected") }
+	st, _, body := wsDo(t, f, f.key, "POST", base+"/sync/commit", man(v2, `,"mirror":true`), nil)
+	syncFaultAfterSwap = nil
+	if st != 500 {
+		t.Fatalf("expected failure, got %d %s", st, body)
+	}
+	// previous content is restored: a.txt and b.txt as before, c.txt absent
+	for p, want := range map[string]string{"a.txt": "one", "b.txt": "two"} {
+		if _, _, got := wsDo(t, f, f.key, "GET", base+"/files/"+p, "", nil); got != want {
+			t.Fatalf("%s = %q, want %q", p, got, want)
+		}
+	}
+	if st, _, _ := wsDo(t, f, f.key, "GET", base+"/files/c.txt", "", nil); st != 404 {
+		t.Fatalf("c.txt leaked: %d", st)
+	}
+	// the same commit then succeeds
+	if st, _, b := wsDo(t, f, f.key, "POST", base+"/sync/commit", man(v2, `,"mirror":true`), nil); st != 200 {
+		t.Fatalf("retry: %d %s", st, b)
+	}
+}

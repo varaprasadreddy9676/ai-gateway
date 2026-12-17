@@ -4,11 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +35,49 @@ type syncRequest struct {
 	Files        []syncEntry `json:"files"`
 	Mirror       bool        `json:"mirror"`
 	DryRun       bool        `json:"dry_run"`
+}
+
+// syncFaultAfterSwap is a test hook: it simulates a database failure after files were swapped in.
+var syncFaultAfterSwap func() error
+
+// syncPage pages the plan by path: ?limit (default 5000, max 20000) and ?after (a path). The paths of
+// all lists are merged and sorted, so one cursor walks every list consistently. Paging only shapes what
+// is *reported*; a commit still acts on the whole manifest it was sent.
+func syncPage(r *http.Request, lists ...[]string) (map[string]bool, string) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 20000 {
+		limit = 5000
+	}
+	after := r.URL.Query().Get("after")
+	var all []string
+	for _, l := range lists {
+		for _, p := range l {
+			if p > after {
+				all = append(all, p)
+			}
+		}
+	}
+	sort.Strings(all)
+	next := ""
+	if len(all) > limit {
+		all = all[:limit]
+		next = all[limit-1]
+	}
+	keep := make(map[string]bool, len(all))
+	for _, p := range all {
+		keep[p] = true
+	}
+	return keep, next
+}
+
+func filterPaths(l []string, keep map[string]bool) []string {
+	var out []string
+	for _, p := range l {
+		if keep[p] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func syncMaxEntries() int { return int(envInt64Value("GW_SYNC_MAX_ENTRIES", 10000)) }
@@ -145,14 +190,21 @@ func (s *Server) syncHandle(w http.ResponseWriter, r *http.Request, planOnly boo
 		}
 		return l
 	}
-	plan := map[string]any{"base_revision": ws.Revision, "missing": nz(missing), "changed": nz(changed), "unchanged": nz(unchanged), "removal_candidates": nz(removals), "need_upload": nz(needUpload), "already_staged": nz(staged), "mirror": in.Mirror}
+	keep, nextAfter := syncPage(r, missing, changed, unchanged, removals, needUpload, staged)
+	pg := func(l []string) []string { return nz(filterPaths(l, keep)) }
+	plan := map[string]any{"base_revision": ws.Revision, "missing": pg(missing), "changed": pg(changed), "unchanged": pg(unchanged), "removal_candidates": pg(removals), "need_upload": pg(needUpload), "already_staged": pg(staged), "mirror": in.Mirror,
+		"counts": map[string]int{"missing": len(missing), "changed": len(changed), "unchanged": len(unchanged), "removal_candidates": len(removals), "need_upload": len(needUpload), "already_staged": len(staged)}}
+	if nextAfter != "" {
+		plan["truncated"] = true
+		plan["next_after"] = nextAfter
+	}
 	if planOnly || in.DryRun {
 		plan["dry_run"] = !planOnly
 		writeJSON(w, 200, plan)
 		return
 	}
 	if len(needUpload) > 0 {
-		fail(w, r, 409, "bytes_not_staged", "some changed content has not been staged; PUT it to sync/stage/{sha256} and retry (staged bytes are kept, so the commit resumes)", map[string]any{"need_upload": needUpload})
+		fail(w, r, 409, "bytes_not_staged", "some changed content has not been staged; PUT it to sync/stage/{sha256} and retry (staged bytes are kept, so the commit resumes)", map[string]any{"need_upload": pg(needUpload), "need_upload_total": len(needUpload), "next_after": nextAfter})
 		return
 	}
 	// quota
@@ -175,15 +227,28 @@ func (s *Server) syncHandle(w http.ResponseWriter, r *http.Request, planOnly boo
 	// copy every new content to a final temp name first: a failure here changes nothing
 	type step struct{ path, tmp, backup string }
 	var steps []step
+	var rollbackFailed []string
 	undo := func() {
 		for i := len(steps) - 1; i >= 0; i-- {
 			st := steps[i]
 			if st.backup != "" {
 				_ = root.Remove(st.path)
-				_ = root.Rename(st.backup, st.path)
+				if err := root.Rename(st.backup, st.path); err != nil {
+					rollbackFailed = append(rollbackFailed, st.path)
+				}
 			}
 			_ = root.Remove(st.tmp)
 		}
+	}
+	// failRollback reports an internal error, but says so loudly when the restore itself failed:
+	// the previous bytes are then preserved under .staging and the paths are named.
+	failRollback := func() {
+		if len(rollbackFailed) > 0 {
+			slog.Error("workspace sync rollback incomplete", "workspace", id, "paths", rollbackFailed)
+			fail(w, r, 500, "rollback_incomplete", "the sync failed and some files could not be restored; previous bytes are kept under .staging, re-run the sync to repair", map[string]any{"paths": rollbackFailed})
+			return
+		}
+		internalError(w, r)
 	}
 	_ = root.MkdirAll(".staging", 0o700)
 	var transferred, reused int64
@@ -255,17 +320,26 @@ func (s *Server) syncHandle(w http.ResponseWriter, r *http.Request, planOnly boo
 	rollbackAll := func() {
 		for _, rb := range removed {
 			parts := strings.SplitN(rb, "\x00", 2)
-			_ = root.Rename(parts[1], parts[0])
+			if err := root.Rename(parts[1], parts[0]); err != nil {
+				rollbackFailed = append(rollbackFailed, parts[0])
+			}
 		}
 		undo()
 	}
 	newRev := ws.Revision + 1
+	if syncFaultAfterSwap != nil {
+		if err := syncFaultAfterSwap(); err != nil {
+			rollbackAll()
+			failRollback()
+			return
+		}
+	}
 	for _, p := range append(append([]string{}, missing...), changed...) {
 		e := want[p]
 		if _, err := tx.Exec(r.Context(), `INSERT INTO workspace_files(workspace_id,path,size,sha256,revision) VALUES($1,$2,$3,$4,$5)
 			ON CONFLICT (workspace_id,path) DO UPDATE SET size=EXCLUDED.size,sha256=EXCLUDED.sha256,revision=EXCLUDED.revision,updated_at=now()`, id, p, e.Size, e.SHA256, newRev); err != nil {
 			rollbackAll()
-			internalError(w, r)
+			failRollback()
 			return
 		}
 	}
@@ -276,12 +350,12 @@ func (s *Server) syncHandle(w http.ResponseWriter, r *http.Request, planOnly boo
 	}
 	if _, err := tx.Exec(r.Context(), `UPDATE workspaces SET revision=$2,used_bytes=(SELECT COALESCE(SUM(size),0) FROM workspace_files WHERE workspace_id=$1),file_count=(SELECT COUNT(*) FROM workspace_files WHERE workspace_id=$1),updated_at=now() WHERE id=$1`, id, newRev); err != nil {
 		rollbackAll()
-		internalError(w, r)
+		failRollback()
 		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		rollbackAll()
-		internalError(w, r)
+		failRollback()
 		return
 	}
 	for _, st := range steps {
