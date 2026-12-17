@@ -210,7 +210,11 @@ type taskInput struct {
 		Digest string `json:"digest"`
 		Tenant string `json:"tenant"`
 	} `json:"snapshot"`
-	WorkspaceWrite  bool `json:"workspace_write"`
+	WorkspaceWrite bool `json:"workspace_write"`
+	Analysis       *struct {
+		Image string `json:"image"`
+		Seed  *int64 `json:"seed"`
+	} `json:"analysis"`
 	WorkspaceMounts []struct {
 		ID       string `json:"id"`
 		Alias    string `json:"alias"`
