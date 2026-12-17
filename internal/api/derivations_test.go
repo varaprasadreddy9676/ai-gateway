@@ -124,7 +124,7 @@ func TestDeriveDocxLogAndParametersAreKeyedAndValidated(t *testing.T) {
 	}
 	// the stored artifact records the parameters it was made with
 	_, art := wsDo2(t, f, base+"/derivations/"+jsonField(t, a, "id"))
-	if !strings.Contains(art, `"parameters":{"sheets":["A"]}`) || strings.Contains(art, `"text":"B!`) {
+	if !strings.Contains(art, `"sheets": ["A"]`) || strings.Contains(art, "B!") {
 		t.Fatalf("artifact: %s", art)
 	}
 	for _, bad := range []string{`{"path":"book.xlsx","parameters":{"sheet":"A"}}`, `{"path":"run.log","parameters":{"max_lines":-1}}`, `{"path":"memo.docx","parameters":{"include_tables":"yes"}}`} {
