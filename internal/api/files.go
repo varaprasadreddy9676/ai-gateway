@@ -221,6 +221,17 @@ func (s *Server) TaskArtifacts(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 404, "not_found", "task not found", nil)
 		return
 	}
+	var tpl struct {
+		ID, Digest, Effective *string
+		Version               *int
+	}
+	_ = s.Store.DB.QueryRow(r.Context(), `SELECT input->'template'->>'id', (input->'template'->>'version')::int, input->'template'->>'template_digest', input->'template'->>'effective_digest' FROM tasks WHERE id=$1`, chi.URLParam(r, "id")).Scan(&tpl.ID, &tpl.Version, &tpl.Digest, &tpl.Effective)
+	if tpl.ID != nil && tpl.Version != nil && tpl.Digest != nil && tpl.Effective != nil {
+		w.Header().Set("X-Template-Id", *tpl.ID)
+		w.Header().Set("X-Template-Version", strconv.Itoa(*tpl.Version))
+		w.Header().Set("X-Template-Digest", *tpl.Digest)
+		w.Header().Set("X-Template-Effective-Digest", *tpl.Effective)
+	}
 	out, err := fs.ListArtifacts(r.Context(), appID(r), chi.URLParam(r, "id"))
 	if err != nil {
 		internalError(w, r)

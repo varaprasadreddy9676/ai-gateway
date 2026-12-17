@@ -57,6 +57,7 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var templateRef map[string]any
+	var tplLim tplLimits
 	if in.Template != nil {
 		if in.Profile != "" || in.Input.Instructions != "" || (len(in.OutputSchema) > 0 && string(in.OutputSchema) != "null") {
 			fail(w, r, 400, "template_override", "profile, input.instructions and output_schema come from the template and cannot be overridden", nil)
@@ -82,6 +83,19 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, 400, "unexpected_mount", "mounts not named by the template are not allowed", nil)
 			return
 		}
+		if tv.Limits.MaxRunsPerHour > 0 {
+			var n int
+			if err := s.Store.DB.QueryRow(r.Context(), `SELECT count(*) FROM tasks WHERE application_id=$1 AND input->'template'->>'id'=$2 AND created_at > now() - interval '1 hour'`, appID(r), tv.Template).Scan(&n); err != nil {
+				internalError(w, r)
+				return
+			}
+			if n >= tv.Limits.MaxRunsPerHour {
+				w.Header().Set("Retry-After", "3600")
+				fail(w, r, http.StatusTooManyRequests, "template_rate_limited", "this template reached its hourly run limit", map[string]any{"limit": "max_runs_per_hour", "value": tv.Limits.MaxRunsPerHour})
+				return
+			}
+		}
+		tplLim = tv.Limits
 		in.Profile, in.Input.Instructions, in.OutputSchema = tv.Profile, text, tv.OutputSchema
 		templateRef = map[string]any{"id": tv.Template, "version": tv.Version, "template_digest": tv.Digest, "effective_digest": digest}
 	}
@@ -127,6 +141,18 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 		var ok bool
 		if workspaceMounts, ok = s.resolveTaskMounts(w, r, in.Input.Workspaces); !ok {
 			return
+		}
+		if tplLim.MaxMountBytes > 0 {
+			var total int64
+			for _, m := range workspaceMounts {
+				if b, ok := m["bytes"].(int64); ok {
+					total += b
+				}
+			}
+			if total > tplLim.MaxMountBytes {
+				tooLarge(w, r, "template_mounts_too_large", "the mounted workspaces exceed this template's byte limit", "max_mount_bytes", tplLim.MaxMountBytes)
+				return
+			}
 		}
 	}
 	if status, typ, message := s.validateWorkspaceRequest(r, appID(r), workspaceRequest{

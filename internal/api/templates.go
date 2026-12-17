@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -38,17 +39,25 @@ type tplVersion struct {
 	OutputSchema   json.RawMessage `json:"output_schema,omitempty"`
 	RequiredMounts []string        `json:"required_mounts"`
 	Digest         string          `json:"digest"`
+	Limits         tplLimits       `json:"limits"`
+}
+
+// tplLimits bound how a template may be used. Zero means unlimited (the gateway-wide limits still apply).
+type tplLimits struct {
+	MaxRunsPerHour int   `json:"max_runs_per_hour,omitempty"`
+	MaxMountBytes  int64 `json:"max_mount_bytes,omitempty"`
 }
 
 var tplPlaceholder = regexp.MustCompile(`\{\{([a-z][a-z0-9_]{0,31})\}\}`)
 
-const tplCols = `template_id,version,status,profile,instructions,parameters,output_schema,required_mounts,digest`
+const tplCols = `template_id,version,status,profile,instructions,parameters,output_schema,required_mounts,digest,limits`
 
 func scanTpl(row pgx.Row) (tplVersion, error) {
 	var v tplVersion
-	var params, schema []byte
-	err := row.Scan(&v.Template, &v.Version, &v.Status, &v.Profile, &v.Instructions, &params, &schema, &v.RequiredMounts, &v.Digest)
+	var params, schema, limits []byte
+	err := row.Scan(&v.Template, &v.Version, &v.Status, &v.Profile, &v.Instructions, &params, &schema, &v.RequiredMounts, &v.Digest, &limits)
 	if err == nil {
+		_ = json.Unmarshal(limits, &v.Limits)
 		_ = json.Unmarshal(params, &v.Parameters)
 		if len(schema) > 0 && string(schema) != "null" {
 			v.OutputSchema = schema
@@ -58,7 +67,7 @@ func scanTpl(row pgx.Row) (tplVersion, error) {
 }
 
 func tplDigest(v tplVersion) string {
-	b, _ := json.Marshal(map[string]any{"profile": v.Profile, "instructions": v.Instructions, "parameters": v.Parameters, "output_schema": v.OutputSchema, "required_mounts": v.RequiredMounts})
+	b, _ := json.Marshal(map[string]any{"profile": v.Profile, "instructions": v.Instructions, "parameters": v.Parameters, "output_schema": v.OutputSchema, "required_mounts": v.RequiredMounts, "limits": v.Limits})
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }
@@ -88,6 +97,9 @@ func validateTemplate(v tplVersion) []string {
 		if !declared[m[1]] {
 			problems = append(problems, "instructions use undeclared parameter {{"+m[1]+"}}")
 		}
+	}
+	if v.Limits.MaxRunsPerHour < 0 || v.Limits.MaxMountBytes < 0 {
+		problems = append(problems, "limits cannot be negative")
 	}
 	for _, a := range v.RequiredMounts {
 		if !mountAliasRe.MatchString(a) || reservedMountAliases[a] {
@@ -149,14 +161,15 @@ func (s *Server) insertTemplateVersion(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 	v.Digest = tplDigest(v)
+	limitsJSON, _ := json.Marshal(v.Limits)
 	params, _ := json.Marshal(v.Parameters)
 	var schema any
 	if len(v.OutputSchema) > 0 {
 		schema = []byte(v.OutputSchema)
 	}
-	row := s.Store.DB.QueryRow(r.Context(), `INSERT INTO execution_template_versions(template_id,version,profile,instructions,parameters,output_schema,required_mounts,digest)
-		VALUES($1,(SELECT COALESCE(MAX(version),0)+1 FROM execution_template_versions WHERE template_id=$1),$2,$3,$4,$5,$6,$7) RETURNING `+tplCols,
-		id, v.Profile, v.Instructions, params, schema, v.RequiredMounts, v.Digest)
+	row := s.Store.DB.QueryRow(r.Context(), `INSERT INTO execution_template_versions(template_id,version,profile,instructions,parameters,output_schema,required_mounts,digest,limits)
+		VALUES($1,(SELECT COALESCE(MAX(version),0)+1 FROM execution_template_versions WHERE template_id=$1),$2,$3,$4,$5,$6,$7,$8) RETURNING `+tplCols,
+		id, v.Profile, v.Instructions, params, schema, v.RequiredMounts, v.Digest, limitsJSON)
 	out, err := scanTpl(row)
 	if err != nil {
 		internalError(w, r)
@@ -258,7 +271,7 @@ type templateUse struct {
 
 // resolveTemplate turns a template reference into the effective instructions, profile and schema.
 func (s *Server) resolveTemplate(w http.ResponseWriter, r *http.Request, use templateUse) (tplVersion, string, bool) {
-	q := `SELECT v.template_id,v.version,v.status,v.profile,v.instructions,v.parameters,v.output_schema,v.required_mounts,v.digest FROM execution_template_versions v JOIN execution_templates t ON t.id=v.template_id WHERE t.application_id=$1 AND (t.id=$2 OR t.name=$2) AND v.status='published'`
+	q := `SELECT v.template_id,v.version,v.status,v.profile,v.instructions,v.parameters,v.output_schema,v.required_mounts,v.digest,v.limits FROM execution_template_versions v JOIN execution_templates t ON t.id=v.template_id WHERE t.application_id=$1 AND (t.id=$2 OR t.name=$2) AND v.status='published'`
 	args := []any{appID(r), use.ID}
 	if use.Version != nil {
 		q += ` AND v.version=$3`
@@ -331,3 +344,87 @@ func renderParam(p tplParam, val any) (string, bool) {
 }
 
 var _ = fmt.Sprint
+
+// diffTemplateVersions is the migration helper: it compares two versions and says whether a caller written
+// against the first still works against the second, so clients can move up deliberately.
+func (s *Server) diffTemplateVersions(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if !s.ownsTemplate(r, id) {
+		fail(w, r, 404, "not_found", "template not found", nil)
+		return
+	}
+	from, e1 := strconv.Atoi(r.URL.Query().Get("from"))
+	to, e2 := strconv.Atoi(r.URL.Query().Get("to"))
+	if e1 != nil || e2 != nil {
+		fail(w, r, 400, "invalid_request", "from and to must be version numbers", nil)
+		return
+	}
+	load := func(n int) (tplVersion, bool) {
+		v, err := scanTpl(s.Store.DB.QueryRow(r.Context(), `SELECT `+tplCols+` FROM execution_template_versions WHERE template_id=$1 AND version=$2`, id, n))
+		return v, err == nil
+	}
+	a, ok1 := load(from)
+	b, ok2 := load(to)
+	if !ok1 || !ok2 {
+		fail(w, r, 404, "not_found", "template version not found", nil)
+		return
+	}
+	breaking, changes := []string{}, []string{}
+	old := map[string]tplParam{}
+	for _, p := range a.Parameters {
+		old[p.Name] = p
+	}
+	seen := map[string]bool{}
+	for _, p := range b.Parameters {
+		seen[p.Name] = true
+		o, had := old[p.Name]
+		switch {
+		case !had && p.Required:
+			breaking = append(breaking, "new required parameter "+p.Name)
+		case !had:
+			changes = append(changes, "new optional parameter "+p.Name)
+		case o.Type != p.Type:
+			breaking = append(breaking, "parameter "+p.Name+" changed type from "+o.Type+" to "+p.Type)
+		case !o.Required && p.Required:
+			breaking = append(breaking, "parameter "+p.Name+" became required")
+		case p.MaxLength != 0 && (o.MaxLength == 0 || p.MaxLength < o.MaxLength):
+			breaking = append(breaking, "parameter "+p.Name+" has a smaller max_length")
+		}
+	}
+	for name := range old {
+		if !seen[name] {
+			breaking = append(breaking, "parameter "+name+" was removed; callers that send it will get unknown_parameter")
+		}
+	}
+	oldMounts := map[string]bool{}
+	for _, m := range a.RequiredMounts {
+		oldMounts[m] = true
+	}
+	newMounts := map[string]bool{}
+	for _, m := range b.RequiredMounts {
+		newMounts[m] = true
+		if !oldMounts[m] {
+			breaking = append(breaking, "new required mount "+m)
+		}
+	}
+	for m := range oldMounts {
+		if !newMounts[m] {
+			breaking = append(breaking, "mount "+m+" is no longer accepted (unexpected_mount)")
+		}
+	}
+	if a.Profile != b.Profile {
+		changes = append(changes, "profile changed from "+a.Profile+" to "+b.Profile)
+	}
+	if a.Instructions != b.Instructions {
+		changes = append(changes, "instructions changed")
+	}
+	if string(a.OutputSchema) != string(b.OutputSchema) {
+		changes = append(changes, "output schema changed; consumers of the result must be checked")
+	}
+	if a.Limits != b.Limits {
+		changes = append(changes, "limits changed")
+	}
+	sort.Strings(breaking)
+	sort.Strings(changes)
+	writeJSON(w, 200, map[string]any{"template_id": id, "from": from, "to": to, "from_digest": a.Digest, "to_digest": b.Digest, "identical": a.Digest == b.Digest, "backward_compatible": len(breaking) == 0, "breaking": breaking, "changes": changes})
+}

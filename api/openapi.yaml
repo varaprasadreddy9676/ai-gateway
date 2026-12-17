@@ -4173,6 +4173,40 @@ paths:
             application/json:
               schema:
                 type: object
+  /v1/templates/{id}/diff:
+    get:
+      tags:
+        - Public - Tasks
+      summary: Compare two template versions for migration
+      description: |
+        Query `from` and `to` are version numbers. Returns `backward_compatible`, the `breaking` changes (new required parameter or mount, removed parameter or mount, changed type, now-required parameter, smaller max_length) and other `changes` (instructions, profile, output schema, limits), plus both digests. A caller written for `from` works against `to` only when `breaking` is empty.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: integer
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Comparison.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
   /v1/templates/{id}/versions:
     post:
       tags:

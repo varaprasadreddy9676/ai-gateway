@@ -161,6 +161,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/templates", s.listTemplates)
 		r.Get("/templates/{id}", s.getTemplate)
 		r.Post("/templates/{id}/versions", s.addTemplateVersion)
+		r.Get("/templates/{id}/diff", s.diffTemplateVersions)
 		r.Post("/templates/{id}/versions/{version}/validate", s.templateVersionAction("validate"))
 		r.Post("/templates/{id}/versions/{version}/publish", s.templateVersionAction("publish"))
 		r.Post("/templates/{id}/versions/{version}/retire", s.templateVersionAction("retire"))

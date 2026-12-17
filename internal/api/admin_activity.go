@@ -230,7 +230,12 @@ func (s *Server) adminTaskDetails(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(trace.Result, &resultValue)
 		resultValue = redactValue(resultValue)
 	}
-	writeJSON(w, 200, map[string]any{"task": task.AdminTask, "request": request, "timeline": timeline, "events": events, "result": resultValue, "response": response, "result_summary": map[string]any{"input_tokens": result.InputTokens, "output_tokens": result.OutputTokens, "artifact_count": len(artifacts), "text_bytes": len(result.Text)}, "artifacts": artifacts, "attempts": attemptTrace})
+	var tplRef any
+	var tplRaw []byte
+	if s.Store.DB.QueryRow(r.Context(), `SELECT input->'template' FROM tasks WHERE id=$1`, id).Scan(&tplRaw) == nil && len(tplRaw) > 0 && string(tplRaw) != "null" {
+		_ = json.Unmarshal(tplRaw, &tplRef)
+	}
+	writeJSON(w, 200, map[string]any{"task": task.AdminTask, "template": tplRef, "request": request, "timeline": timeline, "events": events, "result": resultValue, "response": response, "result_summary": map[string]any{"input_tokens": result.InputTokens, "output_tokens": result.OutputTokens, "artifact_count": len(artifacts), "text_bytes": len(result.Text)}, "artifacts": artifacts, "attempts": attemptTrace})
 }
 
 func (s *Server) profileUsage(w http.ResponseWriter, r *http.Request) {
