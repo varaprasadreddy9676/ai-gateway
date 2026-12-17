@@ -49,10 +49,40 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 			} `json:"files"`
 		} `json:"input"`
 		OutputSchema json.RawMessage `json:"output_schema"`
+		Template     *templateUse    `json:"template,omitempty"`
 		SessionID    string          `json:"session_id"`
 	}
 	if !decode(w, r, &in) {
 		return
+	}
+	var templateRef map[string]any
+	if in.Template != nil {
+		if in.Profile != "" || in.Input.Instructions != "" || (len(in.OutputSchema) > 0 && string(in.OutputSchema) != "null") {
+			fail(w, r, 400, "template_override", "profile, input.instructions and output_schema come from the template and cannot be overridden", nil)
+			return
+		}
+		tv, enc, ok := s.resolveTemplate(w, r, *in.Template)
+		if !ok {
+			return
+		}
+		digest, text, _ := strings.Cut(enc, "\x00")
+		provided := map[string]bool{}
+		for _, m := range in.Input.Workspaces {
+			provided[m.Alias] = true
+		}
+		for _, a := range tv.RequiredMounts {
+			if !provided[a] {
+				fail(w, r, 400, "missing_mount", "the template requires a workspace mount with this alias", map[string]string{"alias": a})
+				return
+			}
+			delete(provided, a)
+		}
+		if len(provided) > 0 {
+			fail(w, r, 400, "unexpected_mount", "mounts not named by the template are not allowed", nil)
+			return
+		}
+		in.Profile, in.Input.Instructions, in.OutputSchema = tv.Profile, text, tv.OutputSchema
+		templateRef = map[string]any{"id": tv.Template, "version": tv.Version, "template_digest": tv.Digest, "effective_digest": digest}
 	}
 	if in.Profile == "" || strings.TrimSpace(in.Input.Instructions) == "" {
 		fail(w, r, 400, "invalid_task", "profile and input.instructions are required", nil)
@@ -357,6 +387,9 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(workspaceMounts) > 0 {
 		storedInput["workspace_mounts"] = workspaceMounts
+	}
+	if templateRef != nil {
+		storedInput["template"] = templateRef
 	}
 	if in.Input.SourceRevision != "" {
 		storedInput["source_revision"] = in.Input.SourceRevision

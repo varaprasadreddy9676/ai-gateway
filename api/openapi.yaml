@@ -4125,6 +4125,151 @@ paths:
                 type: object
         '400':
           $ref: '#/components/responses/ErrorResponse'
+  /v1/templates:
+    post:
+      tags:
+        - Public - Tasks
+      summary: Create a template with its first (draft) version
+      description: Body `{name, profile, instructions, parameters:[{name,type,required,default,max_length}], output_schema?, required_mounts:[alias]}`. Instructions may contain `{{name}}` placeholders for declared parameters.
+      security:
+        - AppKeyAuth: []
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+    get:
+      tags:
+        - Public - Tasks
+      summary: List templates and their latest published version
+      security:
+        - AppKeyAuth: []
+      responses:
+        '200':
+          description: Templates.
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/templates/{id}:
+    get:
+      tags:
+        - Public - Tasks
+      summary: Inspect a template and all of its versions
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Versions.
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/templates/{id}/versions:
+    post:
+      tags:
+        - Public - Tasks
+      summary: Add a new draft version
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/templates/{id}/versions/{version}/validate:
+    post:
+      tags:
+        - Public - Tasks
+      summary: Validate a version without publishing it
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: "`{valid, problems}`."
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/templates/{id}/versions/{version}/publish:
+    post:
+      tags:
+        - Public - Tasks
+      summary: Publish a draft version (immutable afterwards)
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Published.
+          content:
+            application/json:
+              schema:
+                type: object
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+  /v1/templates/{id}/versions/{version}/retire:
+    post:
+      tags:
+        - Public - Tasks
+      summary: Retire a version; unpinned requests fall back to the previous published one
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Retired.
+          content:
+            application/json:
+              schema:
+                type: object
   /v1/snapshots:
     post:
       tags:
