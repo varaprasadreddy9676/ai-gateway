@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	dockertypes "github.com/docker/docker/api/types"
 	containertypes "github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/client"
@@ -86,6 +87,9 @@ type Runner struct {
 	Image  string
 	// Instance labels every task container (gw.instance) so cleanup only touches this gateway's containers.
 	Instance string
+
+	warmOnce sync.Once
+	warmPool *warmPool
 }
 
 func NewFromEnv() (*Runner, error) {
@@ -131,8 +135,30 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	if req.MaxArtifactBytes <= 0 {
 		req.MaxArtifactBytes = int64(envInt("GW_TASK_ARTIFACT_MAX_BYTES", 100<<20))
 	}
-	base, err := os.MkdirTemp(env("GW_RUNNER_TMP_DIR", os.TempDir()), "gw-task-")
-	if err != nil {
+	// Warm capacity: an eligible task takes an idle, single-use container if one is ready (never waits),
+	// and a replacement is prepared afterwards. Any miss, error or ineligibility is the ordinary cold path.
+	var slot *warmSlot
+	warmMiss := false
+	if pool := r.warm(); pool != nil && warmEligible(req) {
+		homeDir, homeEnv := engineHome(req.Engine)
+		wspec := warmSpec{Image: imageFor(r.Image, req), Network: req.Network, Memory: req.Memory, NanoCPUs: req.NanoCPUs, StateVolume: req.StateVolume, ConfigDir: homeDir, HomeEnv: homeEnv, CLIDir: warmCLIDir()}
+		defer pool.refill(wspec)
+		if slot = pool.acquire(ctx, wspec); slot != nil {
+			// Whatever happens next, this container serves exactly this task and is then destroyed.
+			defer func() {
+				rmCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				_ = r.Docker.ContainerRemove(rmCtx, slot.id, containertypes.RemoveOptions{Force: true})
+			}()
+		} else {
+			warmMiss = true
+		}
+	}
+	var base string
+	var err error
+	if slot != nil {
+		base = slot.dir
+	} else if base, err = os.MkdirTemp(env("GW_RUNNER_TMP_DIR", os.TempDir()), "gw-task-"); err != nil {
 		return result, err
 	}
 	defer func() {
@@ -349,43 +375,74 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	}
 	startupBegan := time.Now()
 	coldReason := ""
-	if perf.Enabled() {
-		if pulled, pullErr := ensureImage(runCtx, r.Docker, containerConfig.Image); pullErr != nil {
-			return result, fmt.Errorf("runner image %q is not available and could not be pulled: %w", containerConfig.Image, pullErr)
-		} else if pulled {
-			coldReason = "image_pull"
+	var created containertypes.CreateResponse
+	var attach dockertypes.HijackedResponse
+	var execID string
+	if slot != nil {
+		// Warm: the container already runs and holds nothing of any task. Only now does the task's
+		// command, environment and credential enter it, through exec.
+		created.ID = slot.id
+		ex, execErr := r.Docker.ContainerExecCreate(runCtx, slot.id, containertypes.ExecOptions{Cmd: args, Env: env, User: "1000:1000", WorkingDir: "/workspace", AttachStdin: usesStdin(req), AttachStdout: true, AttachStderr: true})
+		if execErr != nil {
+			if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+				return result, ErrTimeout
+			}
+			return result, fmt.Errorf("create exec in warm container: %w", execErr)
 		}
-	}
-	created, err := r.Docker.ContainerCreate(runCtx, containerConfig, hostConfig, nil, nil, "")
-	if err != nil {
-		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			return result, ErrTimeout
+		execID = ex.ID
+		attach, err = r.Docker.ContainerExecAttach(runCtx, execID, containertypes.ExecAttachOptions{})
+		if err != nil {
+			if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+				return result, ErrTimeout
+			}
+			return result, fmt.Errorf("start exec in warm container: %w", err)
 		}
-		return result, fmt.Errorf("create runner container: %w", err)
-	}
-	defer func() {
-		rmCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = r.Docker.ContainerRemove(rmCtx, created.ID, containertypes.RemoveOptions{Force: true, RemoveVolumes: false})
-	}()
-	attach, err := r.Docker.ContainerAttach(runCtx, created.ID, containertypes.AttachOptions{Stream: true, Stdout: true, Stderr: true, Stdin: usesStdin(req) || req.Interactive})
-	if err != nil {
-		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			return result, ErrTimeout
+		defer attach.Close()
+	} else {
+		if perf.Enabled() {
+			if pulled, pullErr := ensureImage(runCtx, r.Docker, containerConfig.Image); pullErr != nil {
+				return result, fmt.Errorf("runner image %q is not available and could not be pulled: %w", containerConfig.Image, pullErr)
+			} else if pulled {
+				coldReason = "image_pull"
+			}
 		}
-		return result, fmt.Errorf("attach runner container: %w", err)
-	}
-	defer attach.Close()
-	if err = r.Docker.ContainerStart(runCtx, created.ID, containertypes.StartOptions{}); err != nil {
-		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			return result, ErrTimeout
+		if coldReason == "" && warmMiss {
+			coldReason = "warm_miss"
 		}
-		return result, fmt.Errorf("start runner container: %w", err)
+		created, err = r.Docker.ContainerCreate(runCtx, containerConfig, hostConfig, nil, nil, "")
+		if err != nil {
+			if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+				return result, ErrTimeout
+			}
+			return result, fmt.Errorf("create runner container: %w", err)
+		}
+		defer func() {
+			rmCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = r.Docker.ContainerRemove(rmCtx, created.ID, containertypes.RemoveOptions{Force: true, RemoveVolumes: false})
+		}()
+		attach, err = r.Docker.ContainerAttach(runCtx, created.ID, containertypes.AttachOptions{Stream: true, Stdout: true, Stderr: true, Stdin: usesStdin(req) || req.Interactive})
+		if err != nil {
+			if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+				return result, ErrTimeout
+			}
+			return result, fmt.Errorf("attach runner container: %w", err)
+		}
+		defer attach.Close()
+		if err = r.Docker.ContainerStart(runCtx, created.ID, containertypes.StartOptions{}); err != nil {
+			if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+				return result, ErrTimeout
+			}
+			return result, fmt.Errorf("start runner container: %w", err)
+		}
 	}
 	{
 		start := perf.Startup{Duration: time.Since(startupBegan), ColdReason: coldReason}
+		if slot != nil {
+			start.Warm = true
+		}
 		perf.ObserveStartup(start)
-		emit(engines.Event{Type: "runner_started", Data: map[string]any{"startup_ms": start.Duration.Milliseconds(), "cold_reason": coldReason, "warm_capacity": false}})
+		emit(engines.Event{Type: "runner_started", Data: map[string]any{"startup_ms": start.Duration.Milliseconds(), "cold_reason": coldReason, "warm_capacity": slot != nil}})
 	}
 	if usesStdin(req) {
 		instructions := req.Instructions
@@ -417,7 +474,13 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	stderr := &tailBuffer{limit: req.MaxStderrBytes}
 	copyDone := make(chan error, 1)
 	go func() { _, e := stdcopy.StdCopy(stdout, stderr, attach.Reader); copyDone <- e }()
-	waitCh, errCh := r.Docker.ContainerWait(runCtx, created.ID, containertypes.WaitConditionNotRunning)
+	var waitCh <-chan containertypes.WaitResponse
+	var errCh <-chan error
+	if slot != nil {
+		waitCh, errCh = r.waitExec(runCtx, execID)
+	} else {
+		waitCh, errCh = r.Docker.ContainerWait(runCtx, created.ID, containertypes.WaitConditionNotRunning)
+	}
 	var waitErr error
 	var exitCode int64
 	select {

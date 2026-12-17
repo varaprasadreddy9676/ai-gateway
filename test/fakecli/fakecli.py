@@ -44,6 +44,21 @@ if "MOUNT_PROBE" in prompt:
         prompt += " MOUNT_LIST=" + ",".join(sorted(os.listdir("/mounts")))
     except OSError:
         prompt += " MOUNT_LIST=<none>"
+if "MARKER_PROBE" in prompt:
+    # Reports what an earlier execution left behind, then leaves its own marks. Used to prove that a
+    # warm container never carries state from one task to the next.
+    seen = []
+    for label, p in (("tmp", "/tmp/.gw-marker"), ("out", "/out/.gw-marker"), ("workspace", "/workspace/.gw-marker")):
+        seen.append(label + ":" + ("1" if os.path.exists(p) else "0"))
+    seen.append("env:" + ("1" if os.environ.get("GW_MARKER_ENV") else "0"))
+    seen.append("key:" + os.environ.get("OPENAI_API_KEY", os.environ.get("ANTHROPIC_API_KEY", "none")))
+    seen.append("procs:" + str(len([d for d in os.listdir("/proc") if d.isdigit()])))
+    prompt += " MARKER_BEFORE=" + ",".join(seen)
+    for p in ("/tmp/.gw-marker", "/out/.gw-marker"):
+        try:
+            open(p, "w").write("x")
+        except OSError:
+            pass
 if "WRITE_WORKSPACE" in prompt:
     try:
         with open("/workspace/.gw-write-probe", "w", encoding="utf-8") as probe:

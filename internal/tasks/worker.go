@@ -888,6 +888,10 @@ func RemoveOrphans(ctx context.Context, db *pgxpool.Pool, r *runner.Runner) erro
 	if r.Instance == "" {
 		return errors.New("runner instance ID is not set")
 	}
+	// warm containers left by a worker that died are not task containers; remove the ones no pool can own
+	if err := r.SweepWarm(ctx); err != nil {
+		slog.Warn("warm sweep", "error", err)
+	}
 	containers, err := r.Docker.ContainerList(ctx, containertypes.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", "gw.task"), filters.Arg("label", "gw.instance="+r.Instance))})
 	if err != nil {
 		return err

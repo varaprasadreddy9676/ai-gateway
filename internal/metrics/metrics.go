@@ -39,6 +39,10 @@ type Collector struct {
 	webhookTotal *prometheus.CounterVec
 	queueWait    prometheus.Histogram
 	startupDur   *prometheus.HistogramVec
+	warmEvents   *prometheus.CounterVec
+	warmIdleSecs prometheus.Counter
+	warmIdle     prometheus.Gauge
+	warmReserved prometheus.Gauge
 
 	mu      sync.Mutex
 	seenApp map[string]struct{}
@@ -86,13 +90,17 @@ func New(db *pgxpool.Pool) *Collector {
 		webhookTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: ns, Name: "webhook_deliveries_total", Help: "Webhook delivery outcomes.",
 		}, []string{"event", "status"}),
-		queueWait:  prometheus.NewHistogram(prometheus.HistogramOpts{Namespace: ns, Name: "task_queue_wait_seconds", Help: "Seconds between task creation and the start of execution."}),
-		startupDur: prometheus.NewHistogramVec(prometheus.HistogramOpts{Namespace: ns, Name: "runner_startup_seconds", Help: "Container create-to-start seconds.", Buckets: []float64{0.1, 0.25, 0.5, 1, 2, 5, 15, 60}}, []string{"cold_reason"}),
+		queueWait:    prometheus.NewHistogram(prometheus.HistogramOpts{Namespace: ns, Name: "task_queue_wait_seconds", Help: "Seconds between task creation and the start of execution."}),
+		startupDur:   prometheus.NewHistogramVec(prometheus.HistogramOpts{Namespace: ns, Name: "runner_startup_seconds", Help: "Container create-to-start seconds.", Buckets: []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 15, 60}}, []string{"cold_reason"}),
+		warmEvents:   prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: ns, Name: "warm_events_total", Help: "Warm capacity events: hit, miss, created, create_failed, discarded_*."}, []string{"event"}),
+		warmIdleSecs: prometheus.NewCounter(prometheus.CounterOpts{Namespace: ns, Name: "warm_idle_seconds_total", Help: "Seconds warm slots spent idle (the idle cost, in container-seconds)."}),
+		warmIdle:     prometheus.NewGauge(prometheus.GaugeOpts{Namespace: ns, Name: "warm_idle_containers", Help: "Idle warm slots now."}),
+		warmReserved: prometheus.NewGauge(prometheus.GaugeOpts{Namespace: ns, Name: "warm_idle_reserved_memory_bytes", Help: "Upper bound of memory idle warm slots may use (their memory limits)."}),
 	}
 
 	reg.MustRegister(
 		c.httpRequests, c.httpDuration, c.tasksTotal, c.taskDuration,
-		c.providerErrs, c.tokensTotal, c.costUSDTotal, c.webhookTotal, c.queueWait, c.startupDur,
+		c.providerErrs, c.tokensTotal, c.costUSDTotal, c.webhookTotal, c.queueWait, c.startupDur, c.warmEvents, c.warmIdleSecs, c.warmIdle, c.warmReserved,
 	)
 	if db != nil {
 		reg.MustRegister(&sqlGaugeCollector{ns: ns, db: db})
@@ -381,4 +389,21 @@ func (c *Collector) ObserveStartup(d time.Duration, coldReason string) {
 		coldReason = "none"
 	}
 	c.startupDur.WithLabelValues(coldReason).Observe(d.Seconds())
+}
+
+// ObserveWarmEvent and ObserveWarmIdle record warm-capacity behaviour; event names are fixed strings.
+func (c *Collector) ObserveWarmEvent(event string) {
+	if c != nil {
+		c.warmEvents.WithLabelValues(event).Inc()
+	}
+}
+func (c *Collector) ObserveWarmIdle(idle int, reservedBytes int64, idleSeconds float64) {
+	if c == nil {
+		return
+	}
+	c.warmIdle.Set(float64(idle))
+	c.warmReserved.Set(float64(reservedBytes))
+	if idleSeconds > 0 {
+		c.warmIdleSecs.Add(idleSeconds)
+	}
 }

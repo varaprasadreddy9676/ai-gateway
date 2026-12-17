@@ -174,6 +174,10 @@ func main() {
 			workerMetrics := metrics.New(s.DB)
 			perf.QueueWaitObserver = workerMetrics.ObserveQueueWait
 			perf.StartupObserver = func(st perf.Startup) { workerMetrics.ObserveStartup(st.Duration, st.ColdReason) }
+			perf.WarmEventObserver = workerMetrics.ObserveWarmEvent
+			perf.WarmIdleObserver = workerMetrics.ObserveWarmIdle
+			perf.WarmEventObserver = workerMetrics.ObserveWarmEvent
+			perf.WarmIdleObserver = workerMetrics.ObserveWarmIdle
 			if _, err := workerMetrics.Serve(ctx, addr); err != nil {
 				slog.Warn("worker metrics listener failed", "error", err)
 			}
@@ -223,6 +227,7 @@ func main() {
 				if err := client.Stop(stopCtx); err != nil {
 					slog.Warn("worker stop", "error", err)
 				}
+				runnerClient.CloseWarm()
 			}()
 		}
 
