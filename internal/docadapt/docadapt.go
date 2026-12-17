@@ -213,17 +213,20 @@ func pdfPage(r *pdf.Reader, i int) (text string, err error) {
 		return items[x].X < items[y].X
 	})
 	var sb strings.Builder
-	lastY, first := 0.0, true
+	var prev pdf.Text
+	first := true
 	for _, t := range items {
 		if !first {
-			if d := lastY - t.Y; d > 1 || d < -1 {
+			if d := prev.Y - t.Y; d > 1 || d < -1 {
 				sb.WriteByte('\n')
-			} else {
-				sb.WriteByte(' ')
+			} else if gap := t.X - (prev.X + prev.W); gap > 0.2*t.FontSize || t.S == " " || prev.S == " " {
+				if t.S != " " && prev.S != " " {
+					sb.WriteByte(' ')
+				}
 			}
 		}
 		first = false
-		lastY = t.Y
+		prev = t
 		sb.WriteString(t.S)
 	}
 	return sb.String(), nil
