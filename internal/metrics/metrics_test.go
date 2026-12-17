@@ -72,3 +72,18 @@ func TestListenAddressDefaults(t *testing.T) {
 		t.Fatalf("empty listen should disable, got %q", got)
 	}
 }
+
+func TestSchedulingLatencyMetrics(t *testing.T) {
+	c := New(nil)
+	c.ObserveQueueWait(2 * time.Second)
+	c.ObserveStartup(time.Second, "")
+	c.ObserveStartup(3*time.Second, "image_pull")
+	rr := httptest.NewRecorder()
+	c.Handler().ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+	body := rr.Body.String()
+	for _, want := range []string{"gw_task_queue_wait_seconds_count 1", `gw_runner_startup_seconds_count{cold_reason="none"} 1`, `gw_runner_startup_seconds_count{cold_reason="image_pull"} 1`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/docker/docker/errdefs"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/analysis"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/perf"
 	"log/slog"
 	"os"
 	"strconv"
@@ -254,6 +255,12 @@ func (w *Worker) execute(parent context.Context, id string) error {
 				return qErr
 			}
 			return w.failQueued(parent, id, "snapshot_unavailable", "input_preparation", "the snapshot was revoked, expired or changed before the task started", "Create a new snapshot and submit a new task.")
+		}
+	}
+	if previousAttempt == 0 {
+		var waited time.Duration
+		if w.db.QueryRow(parent, `SELECT now()-created_at FROM tasks WHERE id=$1`, id).Scan(&waited) == nil {
+			perf.ObserveQueueWait(waited)
 		}
 	}
 	var analysisInfo *runner.AnalysisInfo

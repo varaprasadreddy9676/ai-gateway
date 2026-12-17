@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/perf"
 	"log/slog"
 	"net"
 	"net/http"
@@ -158,6 +159,23 @@ func main() {
 		}
 		if err = runnerClient.EnsureAgentNetwork(ctx, agentNetwork()); err != nil {
 			fatal("agent network: ", err)
+		}
+		if perf.Enabled() {
+			go func() {
+				pullCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+				defer cancel()
+				for ref, perr := range runnerClient.PrePull(pullCtx, runnerClient.Image, strings.TrimSpace(os.Getenv("GW_ANALYSIS_IMAGE"))) {
+					slog.Warn("image pre-pull failed; tasks will try to pull on demand", "image", ref, "error", perr)
+				}
+			}()
+		}
+		if addr := strings.TrimSpace(os.Getenv("GW_WORKER_METRICS_LISTEN")); addr != "" {
+			workerMetrics := metrics.New(s.DB)
+			perf.QueueWaitObserver = workerMetrics.ObserveQueueWait
+			perf.StartupObserver = func(st perf.Startup) { workerMetrics.ObserveStartup(st.Duration, st.ColdReason) }
+			if _, err := workerMetrics.Serve(ctx, addr); err != nil {
+				slog.Warn("worker metrics listener failed", "error", err)
+			}
 		}
 		sessionService := sessions.New(s.DB, runnerClient.Docker)
 		worker := tasks.NewWorker(s.DB, runnerClient)

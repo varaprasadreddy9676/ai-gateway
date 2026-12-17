@@ -37,6 +37,8 @@ type Collector struct {
 	tokensTotal  *prometheus.CounterVec
 	costUSDTotal *prometheus.CounterVec
 	webhookTotal *prometheus.CounterVec
+	queueWait    prometheus.Histogram
+	startupDur   *prometheus.HistogramVec
 
 	mu      sync.Mutex
 	seenApp map[string]struct{}
@@ -84,11 +86,13 @@ func New(db *pgxpool.Pool) *Collector {
 		webhookTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: ns, Name: "webhook_deliveries_total", Help: "Webhook delivery outcomes.",
 		}, []string{"event", "status"}),
+		queueWait:  prometheus.NewHistogram(prometheus.HistogramOpts{Namespace: ns, Name: "task_queue_wait_seconds", Help: "Seconds between task creation and the start of execution."}),
+		startupDur: prometheus.NewHistogramVec(prometheus.HistogramOpts{Namespace: ns, Name: "runner_startup_seconds", Help: "Container create-to-start seconds.", Buckets: []float64{0.1, 0.25, 0.5, 1, 2, 5, 15, 60}}, []string{"cold_reason"}),
 	}
 
 	reg.MustRegister(
 		c.httpRequests, c.httpDuration, c.tasksTotal, c.taskDuration,
-		c.providerErrs, c.tokensTotal, c.costUSDTotal, c.webhookTotal,
+		c.providerErrs, c.tokensTotal, c.costUSDTotal, c.webhookTotal, c.queueWait, c.startupDur,
 	)
 	if db != nil {
 		reg.MustRegister(&sqlGaugeCollector{ns: ns, db: db})
@@ -360,4 +364,21 @@ func (g *sqlGaugeCollector) Collect(ch chan<- prometheus.Metric) {
 			ch <- prometheus.MustNewConstMetric(g.desc("worker_leader", "1 for the active maintenance leader.", "role"), prometheus.GaugeValue, 0, "maintenance")
 		}
 	}
+}
+
+// ObserveQueueWait and ObserveStartup record scheduling latency. cold_reason is "none" for a start that
+// needed no image pull, otherwise a fixed reason string (never a user-supplied value).
+func (c *Collector) ObserveQueueWait(d time.Duration) {
+	if c != nil {
+		c.queueWait.Observe(d.Seconds())
+	}
+}
+func (c *Collector) ObserveStartup(d time.Duration, coldReason string) {
+	if c == nil {
+		return
+	}
+	if coldReason == "" {
+		coldReason = "none"
+	}
+	c.startupDur.WithLabelValues(coldReason).Observe(d.Seconds())
 }

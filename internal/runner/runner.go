@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/varaprasadreddy9676/ai-gateway/internal/analysis"
+	"github.com/varaprasadreddy9676/ai-gateway/internal/perf"
 	"io"
 	"os"
 	"path"
@@ -346,6 +347,15 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 		hostConfig.Tmpfs["/scratch"] = "rw,nosuid,nodev,noexec,size=268435456,uid=1000,gid=1000,mode=0700"
 		emit(engines.Event{Type: "workspace_prepared", Data: map[string]any{"mode": req.WorkspaceMode, "source_revision": req.SourceRevision, "source_read_only": true, "engine": req.Engine}})
 	}
+	startupBegan := time.Now()
+	coldReason := ""
+	if perf.Enabled() {
+		if pulled, pullErr := ensureImage(runCtx, r.Docker, containerConfig.Image); pullErr != nil {
+			return result, fmt.Errorf("runner image %q is not available and could not be pulled: %w", containerConfig.Image, pullErr)
+		} else if pulled {
+			coldReason = "image_pull"
+		}
+	}
 	created, err := r.Docker.ContainerCreate(runCtx, containerConfig, hostConfig, nil, nil, "")
 	if err != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
@@ -371,6 +381,11 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 			return result, ErrTimeout
 		}
 		return result, fmt.Errorf("start runner container: %w", err)
+	}
+	{
+		start := perf.Startup{Duration: time.Since(startupBegan), ColdReason: coldReason}
+		perf.ObserveStartup(start)
+		emit(engines.Event{Type: "runner_started", Data: map[string]any{"startup_ms": start.Duration.Milliseconds(), "cold_reason": coldReason, "warm_capacity": false}})
 	}
 	if usesStdin(req) {
 		instructions := req.Instructions
