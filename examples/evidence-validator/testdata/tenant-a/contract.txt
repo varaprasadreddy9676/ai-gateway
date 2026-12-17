@@ -1,0 +1,4 @@
+Fee schedule
+Setup fee is 100 USD
+Amendment: setup fee is 120 USD from 2026-03-01
+Payment due in 30 days
