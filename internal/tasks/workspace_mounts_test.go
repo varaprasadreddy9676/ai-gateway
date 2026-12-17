@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -49,5 +50,34 @@ func TestChangedWorkspaceRevisionStopsQueuedTask(t *testing.T) {
 	}
 	if cs := taskContainers(t, dockerClient, id); len(cs) != 0 {
 		t.Fatalf("a runner started for a changed workspace: %d containers", len(cs))
+	}
+}
+
+// If the pinned analysis runtime stops being configured between submission and dispatch, the task must
+// stop before any runner starts rather than silently run on a different image.
+func TestAnalysisRuntimeRemovedBeforeDispatchStopsTask(t *testing.T) {
+	s := seed(t, 5)
+	t.Setenv("GW_ANALYSIS_IMAGE", "gw/analysis@sha256:"+strings.Repeat("d", 64))
+	body, _ := json.Marshal(map[string]any{"profile": s.profile, "input": map[string]any{"instructions": "crunch", "analysis": map[string]any{"allow_code_execution": true, "seed": 7}}})
+	req := httptest.NewRequest(http.MethodPost, "/v1/tasks", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	if res.Code >= 300 {
+		t.Fatalf("submit: %d %s", res.Code, res.Body.String())
+	}
+	var out map[string]any
+	_ = json.Unmarshal(res.Body.Bytes(), &out)
+	id := taskID(t, out)
+	t.Setenv("GW_ANALYSIS_IMAGE", "")
+	_, _, _ = startWorker(t)
+	waitStatus(t, id, "failed", 30*time.Second)
+	var code string
+	_ = testDB.QueryRow(context.Background(), `SELECT coalesce(error->>'error_code','') FROM tasks WHERE id=$1`, id).Scan(&code)
+	if code != "analysis_runtime_unavailable" {
+		t.Fatalf("error code = %q", code)
+	}
+	if cs := taskContainers(t, dockerClient, id); len(cs) != 0 {
+		t.Fatalf("a runner started: %d", len(cs))
 	}
 }
