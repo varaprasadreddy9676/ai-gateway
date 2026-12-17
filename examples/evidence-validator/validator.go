@@ -16,9 +16,9 @@ import (
 )
 
 type Source struct {
-	ID        string    `json:"id"`     // opaque to the model; the path never appears in claims
-	Path      string    `json:"path"`   // relative to the fixture root
-	Scope     string    `json:"scope"`  // tenant that authorized it
+	ID        string    `json:"id"`    // opaque to the model; the path never appears in claims
+	Path      string    `json:"path"`  // relative to the fixture root
+	Scope     string    `json:"scope"` // tenant that authorized it
 	Revision  int       `json:"revision"`
 	Digest    string    `json:"digest"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -54,12 +54,12 @@ func digest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(
 func Build(root, scope string, paths []string, expires time.Time) (Manifest, error) {
 	m := Manifest{Scope: scope}
 	sort.Strings(paths)
-	for i, p := range paths {
+	for _, p := range paths {
 		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))
 		if err != nil {
 			return m, err
 		}
-		m.Sources = append(m.Sources, Source{ID: "src_" + digest([]byte(scope + "/" + p))[:10], Path: p, Scope: scope, Revision: 1 + 0*i, Digest: digest(b), ExpiresAt: expires})
+		m.Sources = append(m.Sources, Source{ID: "src_" + digest([]byte(scope + "/" + p))[:10], Path: p, Scope: scope, Revision: 1, Digest: digest(b), ExpiresAt: expires})
 	}
 	return m, nil
 }
