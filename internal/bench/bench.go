@@ -262,7 +262,7 @@ func (c *Client) Chat(ctx context.Context, key, profile string, i int) Sample {
 }
 
 func ChatBody(profile string, i int, stream bool) string {
-	return fmt.Sprintf(`{"profile":%q,"stream":%t,"messages":[{"role":"user","content":"bench question %d"}]}`, profile, stream, i)
+	return fmt.Sprintf(`{"model":%q,"stream":%t,"messages":[{"role":"user","content":"bench question %d"}]}`, profile, stream, i)
 }
 
 // Stream posts a streaming chat request and records time to the first data event. If disconnectAfterFirst is set the client hangs up after it.
@@ -306,7 +306,7 @@ func EmbedBody(items int, i int) string {
 	for j := 0; j < items; j++ {
 		in = append(in, fmt.Sprintf("%q", fmt.Sprintf("bench text %d-%d", i, j)))
 	}
-	return `{"profile":"%s","input":[` + strings.Join(in, ",") + `]}`
+	return `{"model":"%s","input":[` + strings.Join(in, ",") + `]}`
 }
 
 func (c *Client) Embed(ctx context.Context, key, profile string, items, i int) Sample {

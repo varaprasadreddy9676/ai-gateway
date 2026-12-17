@@ -48,7 +48,7 @@ func tinyWAV() []byte {
 func (c *Client) Transcribe(ctx context.Context, key, profile string) Sample {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
-	_ = mw.WriteField("profile", profile)
+	_ = mw.WriteField("model", profile)
 	h := textproto.MIMEHeader{}
 	h.Set("Content-Disposition", `form-data; name="file"; filename="silence.wav"`)
 	h.Set("Content-Type", "audio/wav")
