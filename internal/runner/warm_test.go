@@ -126,9 +126,9 @@ func (f *warmFixture) run(ctx context.Context, prompt string, mutate func(*Reque
 	}
 	var out runOut
 	res, err := f.r.Run(ctx, req, func(e engines.Event) {
-		if e.Type == "runner_started" {
-			out.warm, _ = e.Data["warm_capacity"].(bool)
-			out.reason, _ = e.Data["cold_reason"].(string)
+		if d, ok := e.Data.(map[string]any); ok && e.Type == "runner_started" {
+			out.warm, _ = d["warm_capacity"].(bool)
+			out.reason, _ = d["cold_reason"].(string)
 		}
 	})
 	out.text = res.Text
@@ -323,8 +323,6 @@ func TestSweepWarmRemovesOnlyLongOrphanedContainers(t *testing.T) {
 		}
 		return c.ID
 	}
-	fresh := mk(strings.TrimSpace(time.Now().Format("20060102")))
-	_ = fresh
 	// created=1 is decades old: swept. A current timestamp is kept (a live pool may own it).
 	old := mk("1")
 	now := mk(itoa64(time.Now().Unix()))
