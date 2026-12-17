@@ -87,3 +87,7 @@ Not implemented yet (issues #61–#64 stay open): attaching a workspace to a tas
 ## Importing an uploaded file
 
 `POST /v1/workspaces/{id}/import` with `{file_id, path, expected_revision?}` copies a file you uploaded through `/v1/files` into the workspace. It uses the same atomic write as `PUT`, so the workspace quota, `GW_FILE_MAX_BYTES` and the revision check apply. A file id that is deleted, expired or belongs to another application returns `404 file_not_found`. The result is an ordinary workspace file; later changes to the upload do not affect it.
+
+### Mount verification
+
+`internal/tasks/workspace_mounts_test.go` runs real runner containers (the deterministic fake CLI, no credentials) and checks that a mounted workspace is readable at `/mounts/<alias>`, cannot be written, that the task sees only the aliases it was given, that two jobs sharing one manual see only their own private workspace, that a failed mount preparation leaves no runner and no `.views` directory behind, and that a revision change before dispatch stops the task. Writable mounts are not supported: a task cannot change a workspace, and results leave through `/out` artifacts.
