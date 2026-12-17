@@ -9,11 +9,11 @@ import (
 	"testing"
 )
 
-func sum(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+func hsum(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 func man(files map[string]string, extra string) string {
 	var parts []string
 	for p, c := range files {
-		parts = append(parts, fmt.Sprintf(`{"path":%q,"size":%d,"sha256":%q}`, p, len(c), sum(c)))
+		parts = append(parts, fmt.Sprintf(`{"path":%q,"size":%d,"sha256":%q}`, p, len(c), hsum(c)))
 	}
 	return `{"files":[` + strings.Join(parts, ",") + `]` + extra + `}`
 }
@@ -38,16 +38,16 @@ func TestWorkspaceDeltaSync(t *testing.T) {
 		t.Fatalf("unstaged commit: %d %s", status, body)
 	}
 	// wrong bytes for a digest are rejected
-	if status, _, _ := wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+sum("alpha"), "tampered", nil); status != 422 {
+	if status, _, _ := wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+hsum("alpha"), "tampered", nil); status != 422 {
 		t.Fatalf("digest mismatch: %d", status)
 	}
-	wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+sum("alpha"), "alpha", nil)
+	wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+hsum("alpha"), "alpha", nil)
 	// resume: the plan now reports alpha as staged, only beta needs upload
 	_, _, plan = wsDo(t, f, f.key, "POST", base+"/sync/plan", man(v1, ""), nil)
 	if !strings.Contains(plan, `"already_staged":["a.txt","c.txt"]`) || !strings.Contains(plan, `"need_upload":["d/b.txt"]`) {
 		t.Fatalf("resume plan: %s", plan)
 	}
-	wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+sum("beta"), "beta", nil)
+	wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+hsum("beta"), "beta", nil)
 	// dry run commits nothing
 	_, _, dry := wsDo(t, f, f.key, "POST", base+"/sync/commit", man(v1, `,"dry_run":true`), nil)
 	if !strings.Contains(dry, `"dry_run":true`) {
@@ -65,7 +65,7 @@ func TestWorkspaceDeltaSync(t *testing.T) {
 	}
 	// second round: one changed, one unchanged, new file reusing existing content (no upload), extra file stays without mirror
 	v2 := map[string]string{"a.txt": "alpha2", "d/b.txt": "beta", "copy.txt": "beta"}
-	wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+sum("alpha2"), "alpha2", nil)
+	wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+hsum("alpha2"), "alpha2", nil)
 	status, _, res = wsDo(t, f, f.key, "POST", base+"/sync/commit", man(v2, ""), nil)
 	if status != 200 || !strings.Contains(res, `"bytes_reused":4`) || !strings.Contains(res, `"unchanged":["d/b.txt"]`) || !strings.Contains(res, `"removed":0`) {
 		t.Fatalf("round 2: %d %s", status, res)
@@ -90,11 +90,11 @@ func TestWorkspaceDeltaSync(t *testing.T) {
 		t.Fatalf("accounting: %s", ws)
 	}
 	// invalid manifest and quota
-	if status, _, _ := wsDo(t, f, f.key, "POST", base+"/sync/plan", `{"files":[{"path":"../x","size":1,"sha256":"`+sum("x")+`"}]}`, nil); status != 400 {
+	if status, _, _ := wsDo(t, f, f.key, "POST", base+"/sync/plan", `{"files":[{"path":"../x","size":1,"sha256":"`+hsum("x")+`"}]}`, nil); status != 400 {
 		t.Fatal(status)
 	}
 	big := strings.Repeat("z", 2000)
-	wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+sum(big), big, nil)
+	wsDo(t, f, f.key, "PUT", base+"/sync/stage/"+hsum(big), big, nil)
 	if status, _, _ := wsDo(t, f, f.key, "POST", base+"/sync/commit", man(map[string]string{"big": big}, ""), nil); status != 413 {
 		t.Fatalf("quota: %d", status)
 	}
