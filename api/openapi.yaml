@@ -4107,6 +4107,79 @@ paths:
                 type: object
         '409':
           $ref: '#/components/responses/ErrorResponse'
+  /v1/workspaces/{id}/revisions:
+    post:
+      tags:
+        - Public - Models
+      summary: Retain the current workspace revision so it can be pinned later
+      description: |
+        Body `{ttl_seconds?}` (default 7 days, ceiling GW_WORKSPACE_RETAIN_MAX_SECONDS). Keeps an immutable hard-link copy of the current revision. Idempotent for a revision already retained (200). At most GW_WORKSPACE_MAX_RETAINED (5) retained revisions per workspace, else 409 `retention_limit`. A task may then pin it with `input.workspaces[].revision`; an unretained older revision is 409 `revision_unavailable`. Retained bytes share storage with live files until those are replaced and are not counted in the workspace quota.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Already retained.
+          content:
+            application/json:
+              schema:
+                type: object
+        '201':
+          description: Retained.
+          content:
+            application/json:
+              schema:
+                type: object
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+    get:
+      tags:
+        - Public - Models
+      summary: List retained revisions
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Current revision and the retained ones.
+          content:
+            application/json:
+              schema:
+                type: object
+  /v1/workspaces/{id}/revisions/{rev}:
+    delete:
+      tags:
+        - Public - Models
+      summary: Release a retained revision
+      description: A task already dispatched keeps its own view; a task still queued against it ends as `workspace_unavailable`.
+      security:
+        - AppKeyAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: rev
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Released.
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
   /v1/evidence/verify:
     post:
       tags:

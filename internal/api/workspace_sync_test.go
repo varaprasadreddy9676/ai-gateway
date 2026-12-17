@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -179,5 +181,53 @@ func TestSyncCommitRollsBackWhenTheDatabaseStepFails(t *testing.T) {
 	// the same commit then succeeds
 	if st, _, b := wsDo(t, f, f.key, "POST", base+"/sync/commit", man(v2, `,"mirror":true`), nil); st != 200 {
 		t.Fatalf("retry: %d %s", st, b)
+	}
+}
+
+func TestRetainedRevisionsLifecycleLimitsAndScoping(t *testing.T) {
+	t.Setenv("GW_WORKSPACES_DIR", t.TempDir())
+	t.Setenv("GW_WORKSPACE_MAX_RETAINED", "2")
+	f := newMediaFixture(t)
+	id := newWS(t, f, `{}`)
+	base := "/v1/workspaces/" + id
+	put := func(p, c string) { wsDo(t, f, f.key, "PUT", base+"/files/"+p, c, nil) }
+	put("a.txt", "r1")
+	if st, _, b := wsDo(t, f, f.key, "POST", base+"/revisions", `{"ttl_seconds":-5}`, nil); st != 400 {
+		t.Fatalf("negative ttl: %d %s", st, b)
+	}
+	st, _, b := wsDo(t, f, f.key, "POST", base+"/revisions", "", nil)
+	if st != 201 || !strings.Contains(b, `"revision":1`) {
+		t.Fatalf("retain: %d %s", st, b)
+	}
+	if st, _, _ := wsDo(t, f, f.key, "POST", base+"/revisions", "", nil); st != 200 {
+		t.Fatalf("idempotent: %d", st)
+	}
+	put("a.txt", "r2")
+	if st, _, _ := wsDo(t, f, f.key, "POST", base+"/revisions", "", nil); st != 201 {
+		t.Fatal("second revision")
+	}
+	put("a.txt", "r3")
+	if st, _, b := wsDo(t, f, f.key, "POST", base+"/revisions", "", nil); st != 409 || !strings.Contains(b, "retention_limit") {
+		t.Fatalf("limit: %d %s", st, b)
+	}
+	_, _, list := wsDo(t, f, f.key, "GET", base+"/revisions", "", nil)
+	if !strings.Contains(list, `"current_revision":3`) || strings.Count(list, `"manifest_digest"`) != 2 {
+		t.Fatalf("list: %s", list)
+	}
+	// the retained bytes survive later writes
+	root := os.Getenv("GW_WORKSPACES_DIR")
+	if got, _ := os.ReadFile(filepath.Join(root, ".retained", id, "1", "a.txt")); string(got) != "r1" {
+		t.Fatalf("retained bytes changed: %q", got)
+	}
+	if st, _, _ := wsDo(t, f, f.key, "DELETE", base+"/revisions/9", "", nil); st != 404 {
+		t.Fatal("release unknown")
+	}
+	if st, _, _ := wsDo(t, f, f.key, "DELETE", base+"/revisions/1", "", nil); st != 204 {
+		t.Fatal("release")
+	}
+	// deleting the workspace removes whatever is still retained
+	wsDo(t, f, f.key, "DELETE", base, "", nil)
+	if _, err := os.Stat(filepath.Join(root, ".retained", id)); err == nil {
+		t.Fatal("retained trees left behind after workspace delete")
 	}
 }
