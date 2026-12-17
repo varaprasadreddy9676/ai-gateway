@@ -39,6 +39,7 @@ type Request struct {
 	Workspace                  string
 	WorkspaceMode              string
 	SourceRevision             string
+	Mounts                     []Mount
 	WorkspaceWritable          bool
 	WorkspaceCopy              bool
 	Policy                     engines.Policy
@@ -316,6 +317,9 @@ func (r *Runner) Run(ctx context.Context, req Request, emit EventFunc) (result R
 	workspaceReadOnly := req.Workspace == "" || !(req.WorkspaceWritable || req.WorkspaceCopy)
 	mounts := []mount.Mount{
 		{Type: mount.TypeBind, Source: workspaceMountSource, Target: "/workspace", ReadOnly: workspaceReadOnly},
+	}
+	for _, m := range req.Mounts {
+		mounts = append(mounts, mount.Mount{Type: mount.TypeBind, Source: m.Source, Target: "/mounts/" + m.Alias, ReadOnly: true})
 	}
 	if req.Workspace != "" {
 		mounts = append(mounts, mount.Mount{Type: mount.TypeBind, Source: filesDir, Target: "/inputs", ReadOnly: true})

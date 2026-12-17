@@ -35,13 +35,14 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 			WorkspaceMode  string `json:"workspace_mode,omitempty"`
 			SourceRevision string `json:"source_revision,omitempty"`
 			// WorkspaceRevision is accepted as an alias and folded into SourceRevision.
-			WorkspaceRevision string   `json:"workspace_revision,omitempty"`
-			WorkspaceWrite    bool     `json:"workspace_write"`
-			WorkspaceCopy     bool     `json:"workspace_copy"`
-			FileIDs           []string `json:"file_ids"`
-			SnapshotID        string   `json:"snapshot_id,omitempty"`
-			SnapshotDigest    string   `json:"snapshot_digest,omitempty"`
-			Tenant            string   `json:"tenant,omitempty"`
+			WorkspaceRevision string      `json:"workspace_revision,omitempty"`
+			WorkspaceWrite    bool        `json:"workspace_write"`
+			WorkspaceCopy     bool        `json:"workspace_copy"`
+			FileIDs           []string    `json:"file_ids"`
+			SnapshotID        string      `json:"snapshot_id,omitempty"`
+			Workspaces        []taskMount `json:"workspaces,omitempty"`
+			SnapshotDigest    string      `json:"snapshot_digest,omitempty"`
+			Tenant            string      `json:"tenant,omitempty"`
 			Files             []struct {
 				Name string `json:"name"`
 				Text string `json:"text"`
@@ -78,6 +79,17 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Input.WorkspaceMode == "direct_write" {
 		in.Input.WorkspaceWrite = true
+	}
+	var workspaceMounts []map[string]any
+	if len(in.Input.Workspaces) > 0 {
+		if in.Input.Workspace != "" || in.SessionID != "" || in.Input.WorkspaceWrite || in.Input.WorkspaceCopy || in.Input.WorkspaceMode != "" || in.Input.SourceRevision != "" {
+			fail(w, r, 400, "invalid_task", "workspaces cannot be combined with workspace, workspace_mode, source_revision, session_id or the legacy write/copy flags", nil)
+			return
+		}
+		var ok bool
+		if workspaceMounts, ok = s.resolveTaskMounts(w, r, in.Input.Workspaces); !ok {
+			return
+		}
 	}
 	if status, typ, message := s.validateWorkspaceRequest(r, appID(r), workspaceRequest{
 		Workspace: in.Input.Workspace,
@@ -342,6 +354,9 @@ func (s *Server) submitTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if snapshotRef != nil {
 		storedInput["snapshot"] = snapshotRef
+	}
+	if len(workspaceMounts) > 0 {
+		storedInput["workspace_mounts"] = workspaceMounts
 	}
 	if in.Input.SourceRevision != "" {
 		storedInput["source_revision"] = in.Input.SourceRevision

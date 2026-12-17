@@ -91,7 +91,7 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 		expires = time.Now().Add(time.Duration(in.ExpiresIn) * time.Second)
 	}
 	id := "ws_" + randomID()
-	if err := os.MkdirAll(filepath.Join(workspacesDir(), id), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(workspacesDir(), id), 0o755); err != nil {
 		internalError(w, r)
 		return
 	}
@@ -364,7 +364,7 @@ func (s *Server) workspaceMutate(w http.ResponseWriter, r *http.Request, m mutat
 	// Stage the payload outside the lock, bounded, hashing as it streams.
 	_ = root.MkdirAll(".staging", 0o700)
 	tmpName := ".staging/" + randomID()
-	tmp, err := root.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	tmp, err := root.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		internalError(w, r)
 		return
@@ -439,13 +439,13 @@ func (s *Server) workspaceMutate(w http.ResponseWriter, r *http.Request, m mutat
 	}
 	// Build the final bytes next to the target, then rename into place (atomic replace).
 	if dir := path.Dir(p); dir != "." {
-		if err := root.MkdirAll(dir, 0o700); err != nil {
+		if err := root.MkdirAll(dir, 0o755); err != nil {
 			fail(w, r, 400, "invalid_path", "a parent of this path is a file", map[string]string{"field": "path"})
 			return
 		}
 	}
 	finalName := ".staging/" + randomID() + ".final"
-	final, err := root.OpenFile(finalName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	final, err := root.OpenFile(finalName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		internalError(w, r)
 		return

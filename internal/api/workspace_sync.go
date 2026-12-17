@@ -200,7 +200,7 @@ func (s *Server) syncHandle(w http.ResponseWriter, r *http.Request, planOnly boo
 		in, err := root.Open(src)
 		if err == nil {
 			var out *os.File
-			out, err = root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			out, err = root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 			if err == nil {
 				h := sha256.New()
 				_, err = io.Copy(io.MultiWriter(out, h), in)
@@ -222,7 +222,7 @@ func (s *Server) syncHandle(w http.ResponseWriter, r *http.Request, planOnly boo
 	for i := range steps {
 		st := &steps[i]
 		if d := filepath.ToSlash(filepath.Dir(st.path)); d != "." {
-			if err := root.MkdirAll(d, 0o700); err != nil {
+			if err := root.MkdirAll(d, 0o755); err != nil {
 				undo()
 				fail(w, r, 400, "invalid_path", "a parent of a manifest path is a file", map[string]string{"path": st.path})
 				return
@@ -326,7 +326,7 @@ func (s *Server) syncStage(w http.ResponseWriter, r *http.Request) {
 	_ = root.MkdirAll(".staging", 0o700)
 	max := envInt64Value("GW_FILE_MAX_BYTES", 100<<20)
 	tmp := ".staging/" + randomID() + ".part"
-	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		internalError(w, r)
 		return

@@ -185,3 +185,38 @@ func TestWorkspaceAppendIsIdempotentAndInsertsNoDelimiter(t *testing.T) {
 	}
 	_ = fmt.Sprint
 }
+
+func TestTaskWorkspaceMountsValidation(t *testing.T) {
+	t.Setenv("GW_WORKSPACES_DIR", t.TempDir())
+	f := newMediaFixture(t)
+	a, b := newWS(t, f, `{}`), newWS(t, f, `{}`)
+	wsDo(t, f, f.key, "PUT", "/v1/workspaces/"+a+"/files/x.txt", "hello", nil)
+	submit := func(key, workspaces string, extra string) (int, string) {
+		status, _, body := wsDo(t, f, key, "POST", "/v1/tasks", `{"profile":"p","input":{"instructions":"go",`+extra+`"workspaces":`+workspaces+`}}`, nil)
+		return status, body
+	}
+	cases := []struct{ name, ws, extra, want string }{
+		{"duplicate alias", `[{"id":"` + a + `","alias":"docs"},{"id":"` + b + `","alias":"docs"}]`, "", "mount_alias_collision"},
+		{"reserved alias", `[{"id":"` + a + `","alias":"out"}]`, "", "mount_alias_reserved"},
+		{"bad alias", `[{"id":"` + a + `","alias":"../x"}]`, "", "invalid_mount"},
+		{"write mode", `[{"id":"` + a + `","alias":"docs","mode":"write"}]`, "", "unsupported_mount_mode"},
+		{"stale revision", `[{"id":"` + a + `","alias":"docs","revision":99}]`, "", "revision_unavailable"},
+		{"missing workspace", `[{"id":"` + a + `","alias":"docs"},{"id":"ws_nope","alias":"more"}]`, "", "workspace_not_found"},
+		{"legacy combination", `[{"id":"` + a + `","alias":"docs"}]`, `"workspace":"/tmp/x",`, "invalid_task"},
+	}
+	for _, c := range cases {
+		if status, body := submit(f.key, c.ws, c.extra); status < 400 || !strings.Contains(body, c.want) {
+			t.Errorf("%s: %d %s (want %s)", c.name, status, body, c.want)
+		}
+	}
+	other, otherKey := "ws-mnt-"+randomID(), "gwk_"+strings.Repeat("6", 32)
+	_, _ = apiTestStore.DB.Exec(context.Background(), `INSERT INTO applications(id,name) VALUES($1,$1)`, other)
+	insertKey(t, other, otherKey)
+	if status, body := submit(otherKey, `[{"id":"`+a+`","alias":"docs"}]`, ""); status != 404 || !strings.Contains(body, "workspace_not_found") {
+		t.Errorf("another application's workspace: %d %s", status, body)
+	}
+	t.Setenv("GW_TASK_MAX_MOUNTS", "1")
+	if status, body := submit(f.key, `[{"id":"`+a+`","alias":"one"},{"id":"`+b+`","alias":"two"}]`, ""); status != 413 || !strings.Contains(body, "too_many_mounts") {
+		t.Errorf("mount count: %d %s", status, body)
+	}
+}

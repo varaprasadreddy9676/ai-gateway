@@ -209,7 +209,13 @@ type taskInput struct {
 		Digest string `json:"digest"`
 		Tenant string `json:"tenant"`
 	} `json:"snapshot"`
-	WorkspaceWrite bool `json:"workspace_write"`
+	WorkspaceWrite  bool `json:"workspace_write"`
+	WorkspaceMounts []struct {
+		ID       string `json:"id"`
+		Alias    string `json:"alias"`
+		Revision int64  `json:"revision"`
+		Digest   string `json:"manifest_digest"`
+	} `json:"workspace_mounts"`
 }
 type attemptInfo struct {
 	AccountID string `json:"account_id"`
@@ -244,6 +250,18 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			}
 			return w.failQueued(parent, id, "snapshot_unavailable", "input_preparation", "the snapshot was revoked, expired or changed before the task started", "Create a new snapshot and submit a new task.")
 		}
+	}
+	var taskMounts []runner.Mount
+	if len(input.WorkspaceMounts) > 0 {
+		var cleanupMounts func()
+		taskMounts, cleanupMounts, err = w.prepareMounts(parent, app, id, previousAttempt+1, input.WorkspaceMounts)
+		if errors.Is(err, ErrMountChanged) {
+			return w.failQueued(parent, id, "workspace_unavailable", "input_preparation", "a pinned workspace was deleted, expired or changed before the task started", "Submit a new task against the current workspace revisions.")
+		}
+		if err != nil {
+			return err
+		}
+		defer cleanupMounts()
 	}
 	if len(fileIDs) > 0 {
 		var fs *filedata.Store
@@ -435,7 +453,7 @@ func (w *Worker) execute(parent context.Context, id string) error {
 			inputCh = make(chan string, 16)
 			go w.pumpTaskInputs(ctx, id, attempt, inputCh)
 		}
-		req := runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Custom: custom, APIKey: apiKey, APIKeyEnv: apiKeyEnv, Interactive: interactive, Input: inputCh, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceMode: input.WorkspaceMode, SourceRevision: input.SourceRevision, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
+		req := runner.Request{TaskID: id, Attempt: attempt, Engine: engine, Model: model, Policy: policy, Custom: custom, APIKey: apiKey, APIKeyEnv: apiKeyEnv, Interactive: interactive, Input: inputCh, Effort: candidate.Effort, Speed: candidate.Speed, Instructions: input.Instructions, Workspace: workspace, WorkspaceMode: input.WorkspaceMode, SourceRevision: input.SourceRevision, Mounts: taskMounts, WorkspaceWritable: workspaceWritable, WorkspaceCopy: workspaceCopy, Files: input.Files, OutputSchema: schema, StateVolume: volume, ConfigDir: engineConfigDir(engine), Timeout: time.Duration(timeout) * time.Second, Memory: memory, NanoCPUs: cpus, Network: network, FakeCLIAuthFailureDisabled: fakeAuthDisabled, SaveArtifacts: func(dir string, count int, bytes int64) error {
 			fs, storeErr := w.fileStore()
 			if storeErr != nil {
 				return storeErr
