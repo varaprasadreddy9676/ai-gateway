@@ -233,10 +233,20 @@ func TestLiveAnalysisTimeoutCancellationAndResourceExhaustion(t *testing.T) {
 		if cs := taskContainers(t, r.Docker, id); len(cs) != 0 {
 			t.Fatalf("containers remain: %+v", cs)
 		}
-		entries, _ := os.ReadDir(filepath.Join(dir, ".views"))
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), id+"-") {
-				t.Fatalf("mount view left behind: %s", e.Name())
+		// the view is removed when the worker's attempt returns, a moment after the status changes
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			left := ""
+			entries, _ := os.ReadDir(filepath.Join(dir, ".views"))
+			for _, e := range entries {
+				if strings.HasPrefix(e.Name(), id+"-") {
+					left = e.Name()
+				}
+			}
+			if left == "" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("mount view left behind: %s", left)
 			}
 		}
 	}
