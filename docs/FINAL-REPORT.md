@@ -31,7 +31,7 @@ No deploys were made and no credentials were committed.
 - **#16** is the roadmap umbrella; it closes when the rest does.
 - **#64:** writable mounts and old-revision pinning are not implemented (only the current revision is kept; older ones return `revision_unavailable`).
 - **#61/#62:** the file bridge and import work, but nothing beyond the mounts array attaches a single workspace id to a task.
-- **#63:** the sync manifest is not paginated and rename rollback is best effort.
+- **#63:** sync plans are now paged and rollback failures are reported (`rollback_incomplete`); remaining: no single-workspace-id attachment beyond mounts.
 - **#65:** no per-template limits, no template digest on attempts or artifacts, no migration helper.
 - **#66:** the warm pool and locality placement are not implemented.
 - **#68/#69:** no OCR, docx, audio or log adapters; no live analysis container run.

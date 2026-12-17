@@ -4037,7 +4037,7 @@ paths:
         - Public - Models
       summary: Plan a manifest sync (missing, changed, unchanged, removal candidates)
       description: |
-        Body `{files:[{path,size,sha256}], base_revision?, mirror?}` (at most GW_SYNC_MAX_ENTRIES entries; manifest pagination is not implemented). Returns what to upload (`need_upload`), what is `already_staged` (resume) and what would be removed in mirror mode. Equal digests mean the bytes are unchanged, not that an earlier model answer is still valid.
+        Body `{files:[{path,size,sha256}], base_revision?, mirror?}` (at most GW_SYNC_MAX_ENTRIES entries). The report is paged by path with `?limit` (default 5000, max 20000) and `?after`; `counts` gives full totals and `next_after` is set when `truncated`. Paging shapes only the report: a commit acts on the whole manifest. A commit that fails after swapping files restores the previous bytes; if a restore itself fails the response is 500 `rollback_incomplete` naming the paths. Returns what to upload (`need_upload`), what is `already_staged` (resume) and what would be removed in mirror mode. Equal digests mean the bytes are unchanged, not that an earlier model answer is still valid.
       security:
         - AppKeyAuth: []
       parameters:
