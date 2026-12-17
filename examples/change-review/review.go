@@ -77,20 +77,19 @@ func funcBody(src, sym string) (start int, lines []string, ok bool) {
 	return 0, nil, false
 }
 
-func changedLines(old, new string) map[int]bool {
-	oldSet := map[string]int{}
-	for _, l := range strings.Split(old, "\n") {
-		oldSet[l]++
-	}
-	out := map[int]bool{}
-	for i, l := range strings.Split(new, "\n") {
-		if oldSet[l] > 0 {
-			oldSet[l]--
-			continue
+// firstDivergence returns the 1-based line in new where it first differs from old (a deletion shows up
+// as the line that now sits where removed lines used to be), or 0 when the files are identical.
+func firstDivergence(old, new string) int {
+	o, n := strings.Split(old, "\n"), strings.Split(new, "\n")
+	for i := 0; i < len(n); i++ {
+		if i >= len(o) || o[i] != n[i] {
+			return i + 1
 		}
-		out[i+1] = true
 	}
-	return out
+	if len(o) > len(n) {
+		return len(n)
+	}
+	return 0
 }
 
 // Review checks every decision against the changed files. project is the unchanged remainder of the repository.
@@ -109,17 +108,9 @@ func Review(changes []Change, project []File, decisions []Decision, resolved map
 			if d.Invariant.MatchString(strings.Join(body, "\n")) {
 				continue // the invariant still holds
 			}
-			// anchor on the first changed line inside the function
-			diff := changedLines(c.Old, c.New)
-			line := start
-			for i := range body {
-				if diff[start+i] {
-					line = start + i
-					break
-				}
-			}
-			if !diff[line] {
-				continue // the function did not change, so this diff did not break the decision
+			line := firstDivergence(c.Old, c.New)
+			if line < start || line >= start+len(body) {
+				continue // the change is outside this function, so this diff did not break the decision
 			}
 			f := Finding{Severity: "high", Path: c.Path, Line: line, Decision: d.ID, Callers: []string{}, Claim: fmt.Sprintf("%s no longer satisfies decision %s: %s", d.Symbol, d.ID, d.Statement)}
 			callRe := regexp.MustCompile(`\b` + regexp.QuoteMeta(d.Symbol) + `\(`)
