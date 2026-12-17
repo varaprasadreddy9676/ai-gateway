@@ -127,6 +127,7 @@ reserved for generic capabilities, security, reliability and new engines/provide
 | [Document adapters](docs/DOCUMENT-ADAPTERS.md) | PDF text and spreadsheet preparation with source lineage |
 | [Analysis runtime](docs/ANALYSIS-RUNTIME.md) | Opt-in pinned data-analysis image and reproducibility manifest |
 | [Performance](docs/PERFORMANCE.md) | Pre-pull, startup and queue-wait metrics, why there is no warm pool |
+| [Benchmarks](docs/BENCHMARKS.md) | Reproducible load and latency report, thresholds, what is and is not measured |
 | [Evidence](docs/EVIDENCE.md) | Source and anchor verification, mounted vs observed vs cited |
 | [Deployment modes](docs/DEPLOYMENT-MODES.md) | Zero-credential quickstart, `gw doctor`, CLI-only, model-only, mixed, offline, production |
 | [Adapters](docs/ADAPTERS.md) | Provider adapter contract, extension checklist |
