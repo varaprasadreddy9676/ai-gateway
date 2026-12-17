@@ -1,0 +1,23 @@
+{
+  "id": "form-1",
+  "version": 3,
+  "price": 1.50,
+  "sections": [
+    {
+      "id": "sec-contact",
+      "title": "Contact",
+      "fields": [
+        {"id": "f-name", "type": "text", "label": "Name", "required": true},
+        {"id": "f-email", "type": "email", "label": "Email", "required": true}
+      ]
+    },
+    {
+      "id": "sec-billing",
+      "title": "Billing",
+      "fields": [
+        {"id": "f-plan", "type": "choice", "label": "Plan", "options": ["basic", "pro"]},
+        {"id": "f-vat", "type": "text", "label": "VAT id", "visible_if": {"ref": "f-plan"}}
+      ]
+    }
+  ]
+}
