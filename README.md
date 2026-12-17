@@ -123,6 +123,7 @@ reserved for generic capabilities, security, reliability and new engines/provide
 | [Contributing](CONTRIBUTING.md) | Setup, required checks, where changes go |
 | [Security policy](SECURITY.md) | Private vulnerability reporting, supported versions |
 | [Trust boundaries](docs/TRUST-BOUNDARIES.md) | API-only vs CLI workloads, provider accounts, retention, external processing |
+| [Templates](docs/TEMPLATES.md) | Versioned execution templates, parameters, rollback |
 | [Evidence](docs/EVIDENCE.md) | Source and anchor verification, mounted vs observed vs cited |
 | [Deployment modes](docs/DEPLOYMENT-MODES.md) | Zero-credential quickstart, `gw doctor`, CLI-only, model-only, mixed, offline, production |
 | [Adapters](docs/ADAPTERS.md) | Provider adapter contract, extension checklist |
