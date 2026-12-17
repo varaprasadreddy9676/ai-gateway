@@ -29,7 +29,7 @@ No deploys were made and no credentials were committed.
 
 - **#48 and the #47 comparisons.** They need matched live model runs (cost per accepted result, p95 latency, citation precision, reviewer time). I did not run any, so no comparative result exists and none is claimed. The examples supply only the deterministic checking half.
 - **#16** is the roadmap umbrella; it closes when the rest does.
-- **#64:** writable mounts and old-revision pinning are not implemented (only the current revision is kept; older ones return `revision_unavailable`).
+- **#64:** writable mounts are not implemented. Older revisions can be pinned only if explicitly retained (`POST /v1/workspaces/{id}/revisions`); there is no automatic history.
 - **#61/#62:** the file bridge and import work, but nothing beyond the mounts array attaches a single workspace id to a task.
 - **#63:** sync plans are now paged and rollback failures are reported (`rollback_incomplete`); remaining: no single-workspace-id attachment beyond mounts.
 - **#65:** no per-template limits, no template digest on attempts or artifacts, no migration helper.
