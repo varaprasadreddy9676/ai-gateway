@@ -13,4 +13,4 @@ Lets a caller check what an agent cited, mechanically. The gateway verifies **so
 
 The response keeps three sets apart: `mounted` (from the task's pinned `workspace_mounts` when `task_id` is given), `model_cited` (what the request cited) and `observed_reads`. **`observed_reads` is always empty and `instrumentation.observed_reads` is false**: the gateway does not instrument which files an agent opened, so absence from that list proves nothing. Excerpt text is compared but never stored or echoed.
 
-Not implemented: artifact lineage fields, page/sheet verification (needs the document adapters of #69), timestamp verification (needs a transcript), observed-read instrumentation, and verification against snapshot files rather than workspaces.
+Page (PDF) and xlsx cell anchors are verified against a derived artifact when one exists ([DOCUMENT-ADAPTERS.md](DOCUMENT-ADAPTERS.md)). Not implemented: artifact lineage fields, timestamp verification (needs a transcript), observed-read instrumentation, and verification against snapshot files rather than workspaces.
