@@ -251,3 +251,36 @@ func TestFailedMountPreparationLeavesNoPartialEnvironment(t *testing.T) {
 		t.Fatalf("partial mount environment left behind: %v", entries)
 	}
 }
+
+// The resolved manifest (pinned revision, digest, mode, mount path) is part of the task a client reads back.
+func TestTaskResponseExposesResolvedMountManifest(t *testing.T) {
+	s := seed(t, 5)
+	dir := t.TempDir()
+	t.Setenv("GW_WORKSPACES_DIR", dir)
+	ws := "ws_m_" + s.app
+	mkWorkspace(t, dir, ws, s.app, 4, map[string]string{"a.txt": "a"})
+	body, _ := json.Marshal(map[string]any{"profile": s.profile, "input": map[string]any{"instructions": "x", "workspaces": []map[string]any{{"id": ws, "alias": "docs"}}}})
+	req := httptest.NewRequest(http.MethodPost, "/v1/tasks", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+s.key)
+	res := httptest.NewRecorder()
+	appServer.ServeHTTP(res, req)
+	var out map[string]any
+	_ = json.Unmarshal(res.Body.Bytes(), &out)
+	id := taskID(t, out)
+	get := httptest.NewRequest(http.MethodGet, "/v1/tasks/"+id, nil)
+	get.Header.Set("Authorization", "Bearer "+s.key)
+	gr := httptest.NewRecorder()
+	appServer.ServeHTTP(gr, get)
+	var task struct {
+		Input struct {
+			Mounts []map[string]any `json:"workspace_mounts"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(gr.Body.Bytes(), &task); err != nil || len(task.Input.Mounts) != 1 {
+		t.Fatalf("manifest missing: %s", gr.Body.String())
+	}
+	m := task.Input.Mounts[0]
+	if m["id"] != ws || m["alias"] != "docs" || m["revision"].(float64) != 4 || m["mode"] != "read" || m["mount_path"] != "/mounts/docs" || m["manifest_digest"] == nil {
+		t.Fatalf("manifest: %v", m)
+	}
+}
