@@ -112,6 +112,8 @@ func (s *Server) Handler() http.Handler {
 			r.With(requireTier(tierAppOwnerOperate)).Put("/applications/{id}/accounts", s.allowAccounts)
 			r.With(requireTier(tierAppRead)).Get("/applications/{id}/workspace-access", s.getWorkspaceAccess)
 			r.With(requireTier(tierAdmin)).Post("/applications/{id}/workspace-access/apply", s.applyWorkspaceAccess)
+			r.With(requireTier(tierAdmin)).Get("/applications/{id}/data", s.getAppData)
+			r.With(requireTier(tierAdmin)).Delete("/applications/{id}/data", s.deleteAppData)
 
 			r.With(requireTier(tierOperate)).Post("/profiles", s.createProfile)
 			r.With(requireTier(tierRead)).Get("/profiles", s.listProfiles)

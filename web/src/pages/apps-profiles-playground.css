@@ -322,6 +322,26 @@
   min-width: 0;
 }
 
+.g-data-counts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.45rem 1rem;
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--g-border, #333);
+  border-radius: 0.65rem;
+}
+
+.g-data-counts dt {
+  color: var(--g-muted, #999);
+}
+
+.g-data-counts dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .g-danger-card {
   border-color: var(--danger-border);
 }

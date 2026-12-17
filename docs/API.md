@@ -354,6 +354,10 @@ Local `ollama` and `openai_compatible` accounts require `config.base_url` (valid
 
 Application payloads accept and return `allow_workspaces` (`boolean`, default `false`), `allow_workspace_writes` (`boolean`, default `false`, requires `allow_workspaces`), `max_inflight` (`integer >= 0`, default `0`), `priority` (`integer 1-4`, default `2`), `budget_usd` (`number >= 0`, default `0` = no budget) and `budget_alert_pct` (`integer 1-100`, default `80`) on create (`POST /admin/v1/applications`) and update (`PUT /admin/v1/applications/{id}`). Omitted fields keep their stored values on update. Application details include `budget_spent_usd` for the current UTC month and `budget_remaining_usd` when a budget is set.
 
+Admin-only retention fields are `task_retention_hours`, `request_retention_hours` and `file_retention_hours` (integer 0–87600 or `null`; `null` inherits the gateway default, `0` keeps forever). They apply to existing and new data on the worker's next cleanup pass; file reads also honor an override immediately. See [OPERATIONS.md](OPERATIONS.md#data-retention).
+
+`GET /admin/v1/applications/{id}/data` returns per-table counts and active task count. `DELETE /admin/v1/applications/{id}/data` takes `{"confirm":"<exact application name>"}`, refuses queued/running tasks with `409 application_busy`, and deletes tasks (events/inputs cascade), requests, files, webhook deliveries and queues session volumes for cleanup. App settings, keys and audit history remain; the delete is audited as `application.data.delete`.
+
 - `max_inflight` caps queued plus running tasks for this application. `0` inherits `GW_APP_MAX_INFLIGHT`, and `0` there means unlimited.
 - `priority` is the queue priority: `1` is fetched before `2`, `2` before `3`, and `4` last. Use `3` or `4` for batch clients.
 - On update, omitted `max_inflight` and `priority` keep their stored values.

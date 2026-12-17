@@ -246,7 +246,7 @@ func main() {
 // cleanupHistory prunes tasks and usage rows older than GW_TASK_RETENTION and
 // GW_REQUEST_RETENTION. A zero duration disables that side.
 func cleanupHistory(ctx context.Context, w *tasks.Worker) {
-	deletedTasks, deletedRequests, err := w.CleanupHistory(ctx, tasks.RetentionFromEnv(), time.Now())
+	deletedTasks, deletedRequests, err := w.CleanupHistoryForApps(ctx, tasks.RetentionFromEnv(), time.Now())
 	if err != nil {
 		slog.Warn("history cleanup", "error", err)
 		return

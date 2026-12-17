@@ -342,19 +342,23 @@ func AccountSnapshot(a store.Account) json.RawMessage {
 
 func ApplicationSnapshot(a store.Application) json.RawMessage {
 	return marshalSnap(map[string]any{
-		"id":                     a.ID,
-		"name":                   a.Name,
-		"group_name":             a.GroupName,
-		"disabled":               a.Disabled,
-		"allow_workspaces":       a.AllowWorkspaces,
-		"allow_workspace_writes": a.AllowWorkspaceWrites,
-		"workspace_access_mode":  a.WorkspaceAccessMode,
-		"workspace_runner_uid":   a.WorkspaceRunnerUID,
-		"workspace_runner_gid":   a.WorkspaceRunnerGID,
-		"max_inflight":           a.MaxInflight,
-		"priority":               a.Priority,
-		"budget_usd":             a.BudgetUSD,
-		"budget_alert_pct":       a.BudgetAlertPct,
+		"id":                      a.ID,
+		"name":                    a.Name,
+		"group_name":              a.GroupName,
+		"disabled":                a.Disabled,
+		"allow_workspaces":        a.AllowWorkspaces,
+		"allow_workspace_writes":  a.AllowWorkspaceWrites,
+		"workspace_access_mode":   a.WorkspaceAccessMode,
+		"workspace_runner_uid":    a.WorkspaceRunnerUID,
+		"workspace_runner_gid":    a.WorkspaceRunnerGID,
+		"max_inflight":            a.MaxInflight,
+		"priority":                a.Priority,
+		"budget_usd":              a.BudgetUSD,
+		"budget_alert_pct":        a.BudgetAlertPct,
+		"budget_basis":            a.BudgetBasis,
+		"task_retention_hours":    a.TaskRetentionHours,
+		"request_retention_hours": a.RequestRetentionHours,
+		"file_retention_hours":    a.FileRetentionHours,
 	})
 }
 

@@ -78,8 +78,8 @@ func (srv *Server) loadAccountSnapshot(ctx context.Context, id string) (store.Ac
 func (srv *Server) loadApplicationSnapshot(ctx context.Context, id string) (store.Application, json.RawMessage) {
 	var a store.Application
 	err := srv.Store.Conn(ctx).QueryRow(ctx,
-		`SELECT id, name, group_name, disabled, allow_workspaces, allow_workspace_writes, workspace_access_mode, workspace_runner_uid, workspace_runner_gid, max_inflight, priority, budget_usd, budget_alert_pct, budget_basis FROM applications WHERE id=$1`, id).
-		Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.AllowWorkspaceWrites, &a.WorkspaceAccessMode, &a.WorkspaceRunnerUID, &a.WorkspaceRunnerGID, &a.MaxInflight, &a.Priority, &a.BudgetUSD, &a.BudgetAlertPct, &a.BudgetBasis)
+		`SELECT id, name, group_name, disabled, allow_workspaces, allow_workspace_writes, workspace_access_mode, workspace_runner_uid, workspace_runner_gid, max_inflight, priority, budget_usd, budget_alert_pct, budget_basis, task_retention_hours, request_retention_hours, file_retention_hours FROM applications WHERE id=$1`, id).
+		Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.AllowWorkspaceWrites, &a.WorkspaceAccessMode, &a.WorkspaceRunnerUID, &a.WorkspaceRunnerGID, &a.MaxInflight, &a.Priority, &a.BudgetUSD, &a.BudgetAlertPct, &a.BudgetBasis, &a.TaskRetentionHours, &a.RequestRetentionHours, &a.FileRetentionHours)
 	if err != nil {
 		return store.Application{}, nil
 	}

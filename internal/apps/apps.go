@@ -23,6 +23,7 @@ var (
 	ErrWorkspaceWrites = fmt.Errorf("%w: allow_workspace_writes requires allow_workspaces", ErrInvalid)
 	ErrWorkspaceAccess = fmt.Errorf("%w: workspace_access_mode must be none, acl_read, or acl_write", ErrInvalid)
 	ErrRunnerID        = fmt.Errorf("%w: workspace runner UID/GID must be non-negative", ErrInvalid)
+	ErrRetention       = fmt.Errorf("%w: retention hours must be 0 (keep forever) or between 1 and 87600", ErrInvalid)
 	ErrRateLimit       = fmt.Errorf("%w: rate_limit_per_minute must be between 0 and 1000000", ErrInvalid)
 )
 
@@ -84,6 +85,11 @@ func normalize(a *store.Application) error {
 	}
 	if a.WorkspaceRunnerUID < 0 || a.WorkspaceRunnerGID < 0 {
 		return ErrRunnerID
+	}
+	for _, h := range []*int{a.TaskRetentionHours, a.RequestRetentionHours, a.FileRetentionHours} {
+		if h != nil && (*h < 0 || *h > 87600) {
+			return ErrRetention
+		}
 	}
 	if a.WorkspaceRunnerUID == 0 && a.WorkspaceRunnerGID == 0 && a.WorkspaceAccessMode == "none" {
 		// Preserve 1000/1000 default unless explicitly configured.

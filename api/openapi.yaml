@@ -1155,6 +1155,27 @@ components:
           type: string
           enum: [reported_only, include_estimated]
           default: reported_only
+        task_retention_hours:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+          maximum: 87600
+          description: "Hours; null inherits GW_TASK_RETENTION, 0 keeps tasks forever. Admin only."
+        request_retention_hours:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+          maximum: 87600
+          description: "Hours; null inherits GW_REQUEST_RETENTION, 0 keeps requests forever. Admin only."
+        file_retention_hours:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+          maximum: 87600
+          description: "Hours; null inherits GW_FILE_RETENTION, 0 keeps files forever. Admin only."
 
     Application:
       type: object
@@ -1199,10 +1220,62 @@ components:
           type: integer
         budget_basis:
           type: string
+        task_retention_hours:
+          type:
+            - integer
+            - "null"
+        request_retention_hours:
+          type:
+            - integer
+            - "null"
+        file_retention_hours:
+          type:
+            - integer
+            - "null"
         webhook_url:
           type: string
         webhook_secret_set:
           type: boolean
+
+    ApplicationDataCounts:
+      type: object
+      additionalProperties: false
+      required: [tasks, task_events, task_inputs, requests, files, webhook_deliveries, sessions]
+      properties:
+        tasks: { type: integer }
+        task_events: { type: integer }
+        task_inputs: { type: integer }
+        requests: { type: integer }
+        files: { type: integer }
+        webhook_deliveries: { type: integer }
+        sessions: { type: integer }
+
+    ApplicationDataSummary:
+      type: object
+      additionalProperties: false
+      required: [application_id, name, active_tasks, counts, scope]
+      properties:
+        application_id: { type: string }
+        name: { type: string }
+        active_tasks: { type: integer }
+        counts: { $ref: '#/components/schemas/ApplicationDataCounts' }
+        scope: { type: string }
+
+    ApplicationDataDeleteRequest:
+      type: object
+      additionalProperties: false
+      required: [confirm]
+      properties:
+        confirm: { type: string, description: "Must equal the application name." }
+
+    ApplicationDataDeleteResponse:
+      type: object
+      additionalProperties: false
+      required: [application_id, deleted, message]
+      properties:
+        application_id: { type: string }
+        deleted: { $ref: '#/components/schemas/ApplicationDataCounts' }
+        message: { type: string }
 
     CreatedAppKey:
       type: object
@@ -5161,6 +5234,49 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         "403":
           $ref: '#/components/responses/ErrorResponse'
+
+  /admin/v1/applications/{id}/data:
+    get:
+      tags: [Admin - Applications & Keys]
+      summary: Preview application data counts before deletion
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      responses:
+        '200':
+          description: Application data summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApplicationDataSummary' }
+        '401': { $ref: '#/components/responses/ErrorResponse' }
+        '403': { $ref: '#/components/responses/ErrorResponse' }
+        '404': { $ref: '#/components/responses/ErrorResponse' }
+        '500': { $ref: '#/components/responses/ErrorResponse' }
+    delete:
+      tags: [Admin - Applications & Keys]
+      summary: Delete an application's history, files and session state
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplicationDataDeleteRequest' }
+      responses:
+        '200':
+          description: Data deleted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApplicationDataDeleteResponse' }
+        '400': { $ref: '#/components/responses/ErrorResponse' }
+        '401': { $ref: '#/components/responses/ErrorResponse' }
+        '403': { $ref: '#/components/responses/ErrorResponse' }
+        '404': { $ref: '#/components/responses/ErrorResponse' }
+        '409': { $ref: '#/components/responses/ErrorResponse' }
+        '500': { $ref: '#/components/responses/ErrorResponse' }
 
   /admin/v1/applications/{id}/webhook:
     put:

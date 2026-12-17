@@ -119,31 +119,37 @@ func applicationErrorMessage(err error, fallback string) string {
 		return "workspace_access_mode must be none, acl_read, or acl_write"
 	case errors.Is(err, apps.ErrRunnerID):
 		return "workspace_runner_uid and workspace_runner_gid must be non-negative"
+	case errors.Is(err, apps.ErrRetention):
+		return "retention hours must be 0 (keep forever) or between 1 and 87600"
 	}
 	return fallback
 }
 
 func (s *Server) createApp(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name                 string  `json:"name"`
-		GroupName            string  `json:"group_name"`
-		Disabled             bool    `json:"disabled"`
-		AllowWorkspaces      bool    `json:"allow_workspaces"`
-		AllowWorkspaceWrites bool    `json:"allow_workspace_writes"`
-		MaxInflight          int     `json:"max_inflight"`
-		Priority             int     `json:"priority"`
-		BudgetUSD            float64 `json:"budget_usd"`
-		BudgetAlertPct       int     `json:"budget_alert_pct"`
-		BudgetBasis          string  `json:"budget_basis"`
-		WorkspaceAccessMode  string  `json:"workspace_access_mode"`
-		WorkspaceRunnerUID   *int    `json:"workspace_runner_uid"`
-		WorkspaceRunnerGID   *int    `json:"workspace_runner_gid"`
+		Name                  string  `json:"name"`
+		GroupName             string  `json:"group_name"`
+		Disabled              bool    `json:"disabled"`
+		AllowWorkspaces       bool    `json:"allow_workspaces"`
+		AllowWorkspaceWrites  bool    `json:"allow_workspace_writes"`
+		MaxInflight           int     `json:"max_inflight"`
+		Priority              int     `json:"priority"`
+		BudgetUSD             float64 `json:"budget_usd"`
+		BudgetAlertPct        int     `json:"budget_alert_pct"`
+		BudgetBasis           string  `json:"budget_basis"`
+		WorkspaceAccessMode   string  `json:"workspace_access_mode"`
+		WorkspaceRunnerUID    *int    `json:"workspace_runner_uid"`
+		WorkspaceRunnerGID    *int    `json:"workspace_runner_gid"`
+		TaskRetentionHours    *int    `json:"task_retention_hours"`
+		RequestRetentionHours *int    `json:"request_retention_hours"`
+		FileRetentionHours    *int    `json:"file_retention_hours"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	if !isAdminRole(r) && (in.BudgetUSD != 0 || in.BudgetAlertPct != 0 || in.BudgetBasis != "") {
-		fail(w, r, 403, "forbidden", "admin role required to configure budgets", nil)
+	if !isAdminRole(r) && (in.BudgetUSD != 0 || in.BudgetAlertPct != 0 || in.BudgetBasis != "" ||
+		in.TaskRetentionHours != nil || in.RequestRetentionHours != nil || in.FileRetentionHours != nil) {
+		fail(w, r, 403, "forbidden", "admin role required to configure budgets or retention", nil)
 		return
 	}
 	wsUID, wsGID := 1000, 1000

@@ -180,9 +180,22 @@ never holds one long transaction.
 | `GW_SESSION_RETENTION` | `168h` (7 days) | Deletes idle session volumes (unchanged). |
 | `GW_FILE_RETENTION` | `168h` (7 days) | Deletes expired uploaded-file blobs (unchanged). |
 
-Set either duration to `0` to disable that cleanup; an unparseable value keeps the default.
+Each application can override the task, request and file windows with
+`task_retention_hours`, `request_retention_hours` and `file_retention_hours` (0 keeps forever; null
+inherits the global value). The same cleanup applies those overrides to existing rows. Applications
+with an explicit value use it instead of `GW_TASK_RETENTION`, `GW_REQUEST_RETENTION` or
+`GW_FILE_RETENTION`; the global values remain the fallback and the defaults for rows without an
+application. Changing an override takes effect on the next cleanup pass.
+Set a global duration to `0` to disable that cleanup; an unparseable value keeps the default.
 Pruning a task keeps its usage row: `requests.task_id` is set to `NULL` (migration 017), so
 cost and token totals survive task retention.
+
+An admin can also preview and delete one application's history/files now with
+`GET /admin/v1/applications/{id}/data` and `DELETE /admin/v1/applications/{id}/data` (body:
+`{"confirm":"<exact application name>"}`). The delete removes tasks, task events/inputs, requests,
+files, webhook deliveries and marks session volumes for worker cleanup. Application settings, keys
+and audit history are retained, and the action is audited. Active queued/running tasks block the
+delete with 409; drain them first.
 
 Retention is a deployment policy, not a backup strategy. Take PostgreSQL and
 `GW_FILES_DIR` backups before shortening a window; a short window cannot be undone.

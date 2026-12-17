@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { useAuth } from '../../app/AuthContext'
 import type { Api, Application } from '../../api'
 import { WorkspaceAccessCard } from './WorkspaceAccessCard'
+import { AppDataCard } from './AppDataCard'
 import {
   Button,
   Card,
@@ -42,7 +43,12 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
   const [budget, setBudget] = useState(String(app.budget_usd ?? 0))
   const [budgetAlert, setBudgetAlert] = useState(String(app.budget_alert_pct ?? 80))
   const [budgetBasis, setBudgetBasis] = useState(app.budget_basis || 'reported_only')
+  const [taskRetention, setTaskRetention] = useState(app.task_retention_hours == null ? '' : String(app.task_retention_hours))
+  const [requestRetention, setRequestRetention] = useState(app.request_retention_hours == null ? '' : String(app.request_retention_hours))
+  const [fileRetention, setFileRetention] = useState(app.file_retention_hours == null ? '' : String(app.file_retention_hours))
   const [error, setError] = useState<unknown>(null)
+  const retentionValue = (raw: string): number | null => raw.trim() === '' ? null : Number(raw)
+  const retentionValid = (raw: string): boolean => raw.trim() === '' || (Number.isInteger(Number(raw)) && Number(raw) >= 0 && Number(raw) <= 87600)
   const [webhookUrl, setWebhookUrl] = useState(app.webhook_url ?? '')
   const [webhookSecret, setWebhookSecret] = useState('')
   const [webhookError, setWebhookError] = useState<unknown>(null)
@@ -55,7 +61,10 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
     setBudget(String(app.budget_usd ?? 0))
     setBudgetAlert(String(app.budget_alert_pct ?? 80))
     setBudgetBasis(app.budget_basis || 'reported_only')
-  }, [app.id, app.name, app.group_name, app.max_inflight, app.priority, app.budget_usd, app.budget_alert_pct, app.budget_basis])
+    setTaskRetention(app.task_retention_hours == null ? '' : String(app.task_retention_hours))
+    setRequestRetention(app.request_retention_hours == null ? '' : String(app.request_retention_hours))
+    setFileRetention(app.file_retention_hours == null ? '' : String(app.file_retention_hours))
+  }, [app.id, app.name, app.group_name, app.max_inflight, app.priority, app.budget_usd, app.budget_alert_pct, app.budget_basis, app.task_retention_hours, app.request_retention_hours, app.file_retention_hours])
 
   useEffect(() => {
     setWebhookUrl(app.webhook_url ?? '')
@@ -74,6 +83,14 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
   const alertValue = Number(budgetAlert)
   const alertValid =
     budgetAlert.trim() !== '' && Number.isInteger(alertValue) && alertValue >= 1 && alertValue <= 100
+  const taskRetentionValue = retentionValue(taskRetention)
+  const requestRetentionValue = retentionValue(requestRetention)
+  const fileRetentionValue = retentionValue(fileRetention)
+  const retentionDirty =
+    taskRetentionValue !== (app.task_retention_hours ?? null) ||
+    requestRetentionValue !== (app.request_retention_hours ?? null) ||
+    fileRetentionValue !== (app.file_retention_hours ?? null)
+  const retentionFieldsValid = retentionValid(taskRetention) && retentionValid(requestRetention) && retentionValid(fileRetention)
   const isDirty =
     trimmedName !== app.name ||
     trimmedGroup !== (app.group_name ?? '') ||
@@ -81,8 +98,9 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
     Number(priority) !== storedPriority ||
     budgetValue !== (app.budget_usd ?? 0) ||
     alertValue !== (app.budget_alert_pct ?? 80) ||
-    budgetBasis !== (app.budget_basis || 'reported_only')
-  const canSave = trimmedName.length > 0 && inflightValid && budgetValid && alertValid && isDirty
+    budgetBasis !== (app.budget_basis || 'reported_only') ||
+    retentionDirty
+  const canSave = trimmedName.length > 0 && inflightValid && budgetValid && alertValid && retentionFieldsValid && isDirty
 
   const updateMutation = useMutation({
     mutationFn: (payload: {
@@ -94,6 +112,9 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
       budget_usd?: number
       budget_alert_pct?: number
       budget_basis?: string
+      task_retention_hours?: number | null
+      request_retention_hours?: number | null
+      file_retention_hours?: number | null
     }) =>
       api.request<Application>(`/admin/v1/applications/${encodeURIComponent(app.id)}`, {
         method: 'PUT',
@@ -141,7 +162,10 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
       disabled: app.disabled,
       max_inflight: inflight,
       priority: Number(priority),
-      ...(canManageBudgets ? { budget_usd: budgetValue, budget_alert_pct: alertValue, budget_basis: budgetBasis } : {}),
+      ...(canManageBudgets ? {
+        budget_usd: budgetValue, budget_alert_pct: alertValue, budget_basis: budgetBasis,
+        task_retention_hours: taskRetentionValue, request_retention_hours: requestRetentionValue, file_retention_hours: fileRetentionValue,
+      } : {}),
     })
   }
 
@@ -326,6 +350,65 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
               ]}
             />
           </Field>
+          <div className="g-form-row">
+            <Field
+              label="Task retention (hours)"
+              htmlFor="settings-task-retention"
+              hint={!canManageBudgets ? 'Admin role required' : 'Empty inherits the gateway setting · 0 keeps tasks forever'}
+              error={retentionValid(taskRetention) ? undefined : 'Between 0 and 87600 hours'}
+            >
+              <TextInput
+                id="settings-task-retention"
+                type="number"
+                min={0}
+                max={87600}
+                step={1}
+                value={taskRetention}
+                placeholder="Inherit global"
+                disabled={!canManageBudgets}
+                invalid={!retentionValid(taskRetention)}
+                onChange={(e) => setTaskRetention(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Request retention (hours)"
+              htmlFor="settings-request-retention"
+              hint={!canManageBudgets ? 'Admin role required' : 'Empty inherits the gateway setting · 0 keeps requests forever'}
+              error={retentionValid(requestRetention) ? undefined : 'Between 0 and 87600 hours'}
+            >
+              <TextInput
+                id="settings-request-retention"
+                type="number"
+                min={0}
+                max={87600}
+                step={1}
+                value={requestRetention}
+                placeholder="Inherit global"
+                disabled={!canManageBudgets}
+                invalid={!retentionValid(requestRetention)}
+                onChange={(e) => setRequestRetention(e.target.value)}
+              />
+            </Field>
+            <Field
+              label="File retention (hours)"
+              htmlFor="settings-file-retention"
+              hint={!canManageBudgets ? 'Admin role required' : 'Empty inherits the gateway setting · 0 keeps files forever'}
+              error={retentionValid(fileRetention) ? undefined : 'Between 0 and 87600 hours'}
+            >
+              <TextInput
+                id="settings-file-retention"
+                type="number"
+                min={0}
+                max={87600}
+                step={1}
+                value={fileRetention}
+                placeholder="Inherit global"
+                disabled={!canManageBudgets}
+                invalid={!retentionValid(fileRetention)}
+                onChange={(e) => setFileRetention(e.target.value)}
+              />
+            </Field>
+          </div>
           <div>
             <Button
               type="submit"
@@ -423,6 +506,8 @@ export function AppSettingsTab({ app, api, budgetSpentUsd }: AppSettingsTabProps
       </Card>
 
       <WorkspaceAccessCard app={app} api={api} />
+
+      <AppDataCard app={app} api={api} />
 
       <Card
         title="App status"

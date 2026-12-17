@@ -22,7 +22,7 @@ func (s *Store) UpdateApplication(ctx context.Context, a Application) (bool, err
 	if wsMode == "" {
 		wsMode = "none"
 	}
-	tag, err := s.Conn(ctx).Exec(ctx, `UPDATE applications SET name=$2,group_name=NULLIF($3,''),disabled=$4,allow_workspaces=$5,allow_workspace_writes=$6,max_inflight=$7,priority=$8,budget_usd=$9,budget_alert_pct=$10,budget_basis=$11,workspace_access_mode=$12,workspace_runner_uid=$13,workspace_runner_gid=$14 WHERE id=$1`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.AllowWorkspaceWrites, a.MaxInflight, a.Priority, a.BudgetUSD, a.BudgetAlertPct, basis, wsMode, a.WorkspaceRunnerUID, a.WorkspaceRunnerGID)
+	tag, err := s.Conn(ctx).Exec(ctx, `UPDATE applications SET name=$2,group_name=NULLIF($3,''),disabled=$4,allow_workspaces=$5,allow_workspace_writes=$6,max_inflight=$7,priority=$8,budget_usd=$9,budget_alert_pct=$10,budget_basis=$11,workspace_access_mode=$12,workspace_runner_uid=$13,workspace_runner_gid=$14,task_retention_hours=$15,request_retention_hours=$16,file_retention_hours=$17 WHERE id=$1`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.AllowWorkspaceWrites, a.MaxInflight, a.Priority, a.BudgetUSD, a.BudgetAlertPct, basis, wsMode, a.WorkspaceRunnerUID, a.WorkspaceRunnerGID, a.TaskRetentionHours, a.RequestRetentionHours, a.FileRetentionHours)
 	return tag.RowsAffected() > 0, err
 }
 func (s *Store) DeleteApplication(ctx context.Context, id string) (bool, error) {

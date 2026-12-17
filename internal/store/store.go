@@ -139,6 +139,10 @@ type Application struct {
 	BudgetUSD      float64 `json:"budget_usd"`
 	BudgetAlertPct int     `json:"budget_alert_pct"`
 	BudgetBasis    string  `json:"budget_basis"`
+	// Per-app retention overrides in hours. NULL inherits the gateway setting; 0 keeps forever.
+	TaskRetentionHours    *int `json:"task_retention_hours"`
+	RequestRetentionHours *int `json:"request_retention_hours"`
+	FileRetentionHours    *int `json:"file_retention_hours"`
 }
 type Target struct {
 	Engine           string  `json:"engine"`
@@ -258,7 +262,7 @@ func (s *Store) CreateAccount(ctx context.Context, a Account) error {
 	return err
 }
 func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,allow_workspace_writes,max_inflight,priority,webhook_url,webhook_secret_enc IS NOT NULL,budget_usd,budget_alert_pct,budget_basis,workspace_access_mode,workspace_runner_uid,workspace_runner_gid FROM applications ORDER BY name`)
+	rows, err := s.DB.Query(ctx, `SELECT id,name,group_name,disabled,allow_workspaces,allow_workspace_writes,max_inflight,priority,webhook_url,webhook_secret_enc IS NOT NULL,budget_usd,budget_alert_pct,budget_basis,workspace_access_mode,workspace_runner_uid,workspace_runner_gid,task_retention_hours,request_retention_hours,file_retention_hours FROM applications ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +270,7 @@ func (s *Store) ListApplications(ctx context.Context) ([]Application, error) {
 	out := []Application{}
 	for rows.Next() {
 		var a Application
-		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.AllowWorkspaceWrites, &a.MaxInflight, &a.Priority, &a.WebhookURL, &a.WebhookSecretSet, &a.BudgetUSD, &a.BudgetAlertPct, &a.BudgetBasis, &a.WorkspaceAccessMode, &a.WorkspaceRunnerUID, &a.WorkspaceRunnerGID); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.GroupName, &a.Disabled, &a.AllowWorkspaces, &a.AllowWorkspaceWrites, &a.MaxInflight, &a.Priority, &a.WebhookURL, &a.WebhookSecretSet, &a.BudgetUSD, &a.BudgetAlertPct, &a.BudgetBasis, &a.WorkspaceAccessMode, &a.WorkspaceRunnerUID, &a.WorkspaceRunnerGID, &a.TaskRetentionHours, &a.RequestRetentionHours, &a.FileRetentionHours); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -282,7 +286,7 @@ func (s *Store) CreateApplication(ctx context.Context, a Application) error {
 	if wsMode == "" {
 		wsMode = "none"
 	}
-	_, err := s.Conn(ctx).Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled,allow_workspaces,allow_workspace_writes,max_inflight,priority,budget_usd,budget_alert_pct,budget_basis,workspace_access_mode,workspace_runner_uid,workspace_runner_gid) VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.AllowWorkspaceWrites, a.MaxInflight, a.Priority, a.BudgetUSD, a.BudgetAlertPct, basis, wsMode, a.WorkspaceRunnerUID, a.WorkspaceRunnerGID)
+	_, err := s.Conn(ctx).Exec(ctx, `INSERT INTO applications(id,name,group_name,disabled,allow_workspaces,allow_workspace_writes,max_inflight,priority,budget_usd,budget_alert_pct,budget_basis,workspace_access_mode,workspace_runner_uid,workspace_runner_gid,task_retention_hours,request_retention_hours,file_retention_hours) VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`, a.ID, a.Name, value(a.GroupName), a.Disabled, a.AllowWorkspaces, a.AllowWorkspaceWrites, a.MaxInflight, a.Priority, a.BudgetUSD, a.BudgetAlertPct, basis, wsMode, a.WorkspaceRunnerUID, a.WorkspaceRunnerGID, a.TaskRetentionHours, a.RequestRetentionHours, a.FileRetentionHours)
 	return err
 }
 func (s *Store) ApplicationExists(ctx context.Context, id string) (bool, error) {

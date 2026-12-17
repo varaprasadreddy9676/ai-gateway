@@ -3028,6 +3028,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/applications/{id}/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview application data counts before deletion */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Application ID. */
+                    id: components["parameters"]["ApplicationID"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Application data summary. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApplicationDataSummary"];
+                    };
+                };
+                401: components["responses"]["ErrorResponse"];
+                403: components["responses"]["ErrorResponse"];
+                404: components["responses"]["ErrorResponse"];
+                500: components["responses"]["ErrorResponse"];
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Delete an application's history, files and session state */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Application ID. */
+                    id: components["parameters"]["ApplicationID"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ApplicationDataDeleteRequest"];
+                };
+            };
+            responses: {
+                /** @description Data deleted. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApplicationDataDeleteResponse"];
+                    };
+                };
+                400: components["responses"]["ErrorResponse"];
+                401: components["responses"]["ErrorResponse"];
+                403: components["responses"]["ErrorResponse"];
+                404: components["responses"]["ErrorResponse"];
+                409: components["responses"]["ErrorResponse"];
+                500: components["responses"]["ErrorResponse"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/applications/{id}/webhook": {
         parameters: {
             query?: never;
@@ -4389,6 +4465,12 @@ export interface components {
              * @enum {string}
              */
             budget_basis: "reported_only" | "include_estimated";
+            /** @description Hours; null inherits GW_TASK_RETENTION, 0 keeps tasks forever. Admin only. */
+            task_retention_hours?: number | null;
+            /** @description Hours; null inherits GW_REQUEST_RETENTION, 0 keeps requests forever. Admin only. */
+            request_retention_hours?: number | null;
+            /** @description Hours; null inherits GW_FILE_RETENTION, 0 keeps files forever. Admin only. */
+            file_retention_hours?: number | null;
         };
         Application: {
             id: string;
@@ -4406,8 +4488,36 @@ export interface components {
             budget_usd?: number | null;
             budget_alert_pct?: number;
             budget_basis?: string;
+            task_retention_hours?: number | null;
+            request_retention_hours?: number | null;
+            file_retention_hours?: number | null;
             webhook_url?: string;
             webhook_secret_set?: boolean;
+        };
+        ApplicationDataCounts: {
+            tasks: number;
+            task_events: number;
+            task_inputs: number;
+            requests: number;
+            files: number;
+            webhook_deliveries: number;
+            sessions: number;
+        };
+        ApplicationDataSummary: {
+            application_id: string;
+            name: string;
+            active_tasks: number;
+            counts: components["schemas"]["ApplicationDataCounts"];
+            scope: string;
+        };
+        ApplicationDataDeleteRequest: {
+            /** @description Must equal the application name. */
+            confirm: string;
+        };
+        ApplicationDataDeleteResponse: {
+            application_id: string;
+            deleted: components["schemas"]["ApplicationDataCounts"];
+            message: string;
         };
         CreatedAppKey: {
             id: string;

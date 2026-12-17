@@ -52,6 +52,34 @@ func (s *Server) getApplicationAccounts(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string][]string{"account_ids": ids})
 }
 
+// nullableInt distinguishes an omitted field from an explicit JSON null. Retention
+// overrides use null to inherit the global default, so update requests must be able to clear them.
+type nullableInt struct {
+	Set   bool
+	Value *int
+}
+
+func (n *nullableInt) UnmarshalJSON(data []byte) error {
+	n.Set = true
+	if string(data) == "null" {
+		n.Value = nil
+		return nil
+	}
+	var v int
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	n.Value = &v
+	return nil
+}
+
+func sameIntPtr(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
 type accountRequest struct {
 	Name           string         `json:"name"`
 	Engine         string         `json:"engine"`
@@ -167,19 +195,22 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name                 string   `json:"name"`
-		GroupName            string   `json:"group_name"`
-		Disabled             bool     `json:"disabled"`
-		AllowWorkspaces      *bool    `json:"allow_workspaces"`
-		AllowWorkspaceWrites *bool    `json:"allow_workspace_writes"`
-		MaxInflight          *int     `json:"max_inflight"`
-		Priority             *int     `json:"priority"`
-		BudgetUSD            *float64 `json:"budget_usd"`
-		BudgetAlertPct       *int     `json:"budget_alert_pct"`
-		BudgetBasis          *string  `json:"budget_basis"`
-		WorkspaceAccessMode  *string  `json:"workspace_access_mode"`
-		WorkspaceRunnerUID   *int     `json:"workspace_runner_uid"`
-		WorkspaceRunnerGID   *int     `json:"workspace_runner_gid"`
+		Name                  string      `json:"name"`
+		GroupName             string      `json:"group_name"`
+		Disabled              bool        `json:"disabled"`
+		AllowWorkspaces       *bool       `json:"allow_workspaces"`
+		AllowWorkspaceWrites  *bool       `json:"allow_workspace_writes"`
+		MaxInflight           *int        `json:"max_inflight"`
+		Priority              *int        `json:"priority"`
+		BudgetUSD             *float64    `json:"budget_usd"`
+		BudgetAlertPct        *int        `json:"budget_alert_pct"`
+		BudgetBasis           *string     `json:"budget_basis"`
+		WorkspaceAccessMode   *string     `json:"workspace_access_mode"`
+		WorkspaceRunnerUID    *int        `json:"workspace_runner_uid"`
+		WorkspaceRunnerGID    *int        `json:"workspace_runner_gid"`
+		TaskRetentionHours    nullableInt `json:"task_retention_hours"`
+		RequestRetentionHours nullableInt `json:"request_retention_hours"`
+		FileRetentionHours    nullableInt `json:"file_retention_hours"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -192,8 +223,9 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 	var budget float64
 	var budgetBasis, wsMode string
 	var allowWorkspaces, allowWorkspaceWrites bool
-	if err := s.Store.DB.QueryRow(r.Context(), `SELECT max_inflight, priority, allow_workspaces, allow_workspace_writes, budget_usd, budget_alert_pct, budget_basis, workspace_access_mode, workspace_runner_uid, workspace_runner_gid FROM applications WHERE id=$1`, a.ID).
-		Scan(&maxInflight, &priority, &allowWorkspaces, &allowWorkspaceWrites, &budget, &alertPct, &budgetBasis, &wsMode, &wsUID, &wsGID); err != nil {
+	var taskRetention, requestRetention, fileRetention *int
+	if err := s.Store.DB.QueryRow(r.Context(), `SELECT max_inflight, priority, allow_workspaces, allow_workspace_writes, budget_usd, budget_alert_pct, budget_basis, workspace_access_mode, workspace_runner_uid, workspace_runner_gid, task_retention_hours, request_retention_hours, file_retention_hours FROM applications WHERE id=$1`, a.ID).
+		Scan(&maxInflight, &priority, &allowWorkspaces, &allowWorkspaceWrites, &budget, &alertPct, &budgetBasis, &wsMode, &wsUID, &wsGID, &taskRetention, &requestRetention, &fileRetention); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			fail(w, r, 404, "not_found", "application not found", nil)
 			return
@@ -204,6 +236,12 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 	if !isAdminRole(r) {
 		if (in.BudgetUSD != nil && *in.BudgetUSD != budget) || (in.BudgetAlertPct != nil && *in.BudgetAlertPct != alertPct) || (in.BudgetBasis != nil && *in.BudgetBasis != budgetBasis) {
 			fail(w, r, 403, "forbidden", "admin role required to modify budgets", nil)
+			return
+		}
+		if (in.TaskRetentionHours.Set && !sameIntPtr(in.TaskRetentionHours.Value, taskRetention)) ||
+			(in.RequestRetentionHours.Set && !sameIntPtr(in.RequestRetentionHours.Value, requestRetention)) ||
+			(in.FileRetentionHours.Set && !sameIntPtr(in.FileRetentionHours.Value, fileRetention)) {
+			fail(w, r, 403, "forbidden", "admin role required to modify retention", nil)
 			return
 		}
 	}
@@ -258,6 +296,21 @@ func (s *Server) updateApp(w http.ResponseWriter, r *http.Request) {
 		a.WorkspaceRunnerGID = wsGID
 	} else {
 		a.WorkspaceRunnerGID = *in.WorkspaceRunnerGID
+	}
+	if !in.TaskRetentionHours.Set {
+		a.TaskRetentionHours = taskRetention
+	} else {
+		a.TaskRetentionHours = in.TaskRetentionHours.Value
+	}
+	if !in.RequestRetentionHours.Set {
+		a.RequestRetentionHours = requestRetention
+	} else {
+		a.RequestRetentionHours = in.RequestRetentionHours.Value
+	}
+	if !in.FileRetentionHours.Set {
+		a.FileRetentionHours = fileRetention
+	} else {
+		a.FileRetentionHours = in.FileRetentionHours.Value
 	}
 	var prevApp store.Application
 	var notFound bool

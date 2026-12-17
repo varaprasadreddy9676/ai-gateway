@@ -11,6 +11,9 @@ export type Application = {
   budget_usd?: number
   budget_alert_pct?: number
   budget_basis?: 'reported_only' | 'include_estimated' | string
+  task_retention_hours?: number | null
+  request_retention_hours?: number | null
+  file_retention_hours?: number | null
   workspace_access_mode?: 'none' | 'acl_read' | 'acl_write' | string
   workspace_runner_uid?: number
   workspace_runner_gid?: number

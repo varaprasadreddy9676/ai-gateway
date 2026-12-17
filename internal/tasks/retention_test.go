@@ -141,3 +141,45 @@ func taskExists(t *testing.T, id string) bool {
 	}
 	return ok
 }
+
+func TestCleanupHistoryForAppsHonorsPerAppOverrides(t *testing.T) {
+	requireTaskDatabase(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	prefix := fmt.Sprintf("ret-app-%d", now.UnixNano())
+	shortApp := prefix + "-short"
+	longApp := prefix + "-inherit"
+	if _, err := testDB.Exec(ctx, `INSERT INTO applications(id,name,task_retention_hours,request_retention_hours) VALUES
+		($1,'short',1,1),($2,'inherit',NULL,NULL)`, shortApp, longApp); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = testDB.Exec(context.Background(), `DELETE FROM applications WHERE id IN ($1,$2)`, shortApp, longApp)
+	})
+	if _, err := testDB.Exec(ctx, `INSERT INTO tasks(id,application_id,profile,status,input,finished_at) VALUES
+		($1,$3,'p','succeeded','{}',$2),
+		($1||'-inherit',$4,'p','succeeded','{}',$2)`, prefix, now.Add(-2*time.Hour), shortApp, longApp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testDB.Exec(ctx, `INSERT INTO requests(application_id,profile,kind,started_at,status) VALUES
+		($2,'p','task',$1,'succeeded'),($3,'p','task',$1,'succeeded')`, now.Add(-2*time.Hour), shortApp, longApp); err != nil {
+		t.Fatal(err)
+	}
+	worker := tasks.NewWorker(testDB, nil)
+	dt, dr, err := worker.CleanupHistoryForApps(ctx, tasks.Retention{Tasks: 30 * 24 * time.Hour, Requests: 90 * 24 * time.Hour}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dt < 1 || dr < 1 {
+		t.Fatalf("deleted tasks=%d requests=%d, want per-app short retention to delete", dt, dr)
+	}
+	var shortTasks, inheritedTasks int
+	if err := testDB.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM tasks WHERE id=$1),
+		(SELECT count(*) FROM tasks WHERE id=$1||'-inherit')`, prefix).Scan(&shortTasks, &inheritedTasks); err != nil {
+		t.Fatal(err)
+	}
+	if shortTasks != 0 || inheritedTasks != 1 {
+		t.Fatalf("short tasks=%d inherited tasks=%d, want 0/1", shortTasks, inheritedTasks)
+	}
+}

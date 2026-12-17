@@ -265,10 +265,25 @@ func (s *Store) Get(ctx context.Context, appID, id string) (Metadata, string, er
 // Live is Get for serving or using a file: an expired file is gone even before cleanup removes it.
 func (s *Store) Live(ctx context.Context, appID, id string) (Metadata, string, error) {
 	m, path, err := s.Get(ctx, appID, id)
-	if err == nil && !m.ExpiresAt.After(time.Now()) {
+	if err != nil {
+		return m, path, err
+	}
+	var override *int
+	if err := s.db.QueryRow(ctx, `SELECT file_retention_hours FROM applications WHERE id=$1`, appID).Scan(&override); err == nil {
+		if override != nil {
+			if *override == 0 {
+				return m, path, nil // keep forever
+			}
+			if !m.CreatedAt.Add(time.Duration(*override) * time.Hour).After(time.Now()) {
+				return Metadata{}, "", ErrNotFound
+			}
+			return m, path, nil
+		}
+	}
+	if !m.ExpiresAt.After(time.Now()) {
 		return Metadata{}, "", ErrNotFound
 	}
-	return m, path, err
+	return m, path, nil
 }
 
 func (s *Store) Delete(ctx context.Context, appID, id string) error {
@@ -420,7 +435,14 @@ func (s *Store) ListArtifacts(ctx context.Context, appID, taskID string) ([]Meta
 
 // Cleanup removes expired metadata then blobs with no remaining metadata refs.
 func (s *Store) Cleanup(ctx context.Context, now time.Time) error {
-	if _, err := s.db.Exec(ctx, `DELETE FROM files WHERE expires_at <= $1`, now); err != nil {
+	// A per-app file retention overrides the global default for both existing and new files.
+	// A zero override keeps the app's files forever. NULL inherits the stored global expiry.
+	if _, err := s.db.Exec(ctx, `DELETE FROM files f USING applications a
+		WHERE f.application_id=a.id AND (
+			(a.file_retention_hours IS NOT NULL AND a.file_retention_hours > 0
+			 AND f.created_at + make_interval(hours => a.file_retention_hours) <= $1)
+			OR (a.file_retention_hours IS NULL AND f.expires_at <= $1)
+		)`, now); err != nil {
 		return err
 	}
 	root := s.cfg.Dir
