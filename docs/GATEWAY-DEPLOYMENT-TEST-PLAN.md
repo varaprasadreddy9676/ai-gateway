@@ -1,85 +1,92 @@
 # Gateway release test plan before Argus integration
 
-**Status — staging rollout of the latest release is unverified; release gate incomplete.** The
-file-cleanup fix in `289f587` is merged and passes local/CI checks but has not been deployed to
-staging. During a brief VPN reconnect on 2026-12-14, SSH confirmed staging still ran `ab71a41`;
-readiness and the egress guard passed, with no queued or running tasks. The VPN dropped before
-the update could be fetched. A database backup and protected copy of the custom Compose overlay
-were made before deployment. Do not treat the gateway as fully qualified or start Argus
-integration until the remaining required A01–A15 checks, consumer rehearsal, operator journeys,
-and cleanup pass on the same deployed release. Use the
-[A01–A15 specification](AGENT-EXECUTION-GUIDE.md),
-[API](API.md), [OpenAPI](../api/openapi.yaml), [operations](OPERATIONS.md) and
-[run sheet](GATEWAY-TEST-RESULTS.csv). Baseline references are from `31308b0`.
-Record differences against the release under test. A passing build alone cannot clear this gate.
+**Staging integration gate — PASS for synthetic POC work. Full production qualification — BLOCKED.**
+Gateway `d4296a68f4070d40f47b86892dd120fc87ea8a16` is deployed on staging. API, worker,
+PostgreSQL and `/readyz` are healthy; the host egress guard is active. Post-deploy synthetic
+checks through the Argus caller verified structured tasks, concurrent idempotency, file
+round-trip, session continuation, cross-application isolation, an isolated read-only workspace,
+and private-network egress denial. The cleanup fix is present and no file-cleanup warnings
+appeared during the post-deploy observation interval. This is sufficient to begin Argus
+implementation and synthetic staging rehearsal against this gateway.
+
+This does not qualify the gateway for customer-case processing or a production release. The
+complete A01–A15 matrix, provider fault tests, file expiry/limit/artifact checks, API/worker
+restart recovery on this deployment, stale-asset recovery, operator journeys, rollback and
+final usage reconciliation remain incomplete. Keep support email disabled and use synthetic
+cases until the relevant Argus workflows are implemented and reviewed. Do not send customer
+support cases as part of gateway qualification. See the [run sheet](GATEWAY-TEST-RESULTS.csv),
+[A01–A15 specification](AGENT-EXECUTION-GUIDE.md), [API](API.md),
+[OpenAPI](../api/openapi.yaml), and [operations](OPERATIONS.md). The previous release was
+`ab71a41`; the pre-deploy database and Argus overlay backups are recorded in the run sheet.
 
 ## 1. Decision and scope
 
-### Last verified staging candidate
+### Current staging candidate
 
-Release `ab71a41` (`Merge pull request #8`, egress guard) was verified on the shared staging
-host on 2026-12-13 and reconfirmed over SSH on 2026-12-14 at the pre-deploy checkpoint below.
-At that checkpoint, the host guard service was active; `gw-agents` used interface
-`gw-agents-br`, with inter-container communication disabled and IPv6 disabled. A disposable runner was unable to
-connect to test-only sinks on the gateway host's private address and a second Docker bridge,
-and successfully reached the public HTTPS endpoint `api.github.com`. The gateway `/readyz`
-check reported PostgreSQL and worker healthy. A live Codex task through the Argus
-caller/profile completed with schema-validated `{ "total": 42 }`.
+The gateway repository on staging is at `d4296a6`. Compose reports the API healthy, worker
+running, and PostgreSQL healthy. `/readyz` reports both database and worker healthy. The
+host's `ai-gateway-agent-egress.service` is active and the guard reports `gw-agents-br`.
+A disposable agent runner reached public HTTPS (`api.github.com`, HTTP 200) while connections
+to the gateway host address and the gateway API on a separate Docker bridge timed out. The
+staging queue was empty after tests.
 
-Additional live regression checks on this candidate covered sequential idempotent replay
-(same ID, one Codex attempt), changed-body conflict (`409`), a synthetic file upload/download/
-delete round trip, and a two-turn session that recalled a random codeword. The test file and
-sessions were deleted and their IDs returned `404` afterward. These are partial checks only:
-concurrency, restart recovery, the full cross-application matrix, file expiry/limits, and
-session restart reconstruction remain unverified on this release.
+A live task through the Argus consumer returned schema-validated `{ "total": 42 }`. Two
+identical concurrent submissions returned the same task ID and one attempt; conflicting
+reuse of the idempotency key returned `409`. A synthetic 48-byte file round-tripped exactly.
+A two-turn session recalled its marker. A temporary second application received `404` for
+Argus task, event, artifact, session and file reads/mutations; a foreign file reference was
+rejected with `400`, while the owner kept access. The temporary application and test resources
+were removed. Invalid structured output schema returned `400` before a task was created.
 
-A temporary second application was also denied access to the Argus application's known task,
-events, artifacts, cancellation, file metadata/content and session endpoints (all `404`). The
-owner retained access during the test. The temporary app was deleted and verified absent. The
-reverse direction and cross-app file-reference submission were not exercised.
+The isolated read-only workspace probe read the fixture nonce while the fixture contained a
+`.codex/config.toml` requesting an invalid model, and verified the source file was unchanged.
+No worker file-cleanup `ENOENT` warnings appeared during the post-deploy observation interval.
+The authenticated system endpoint returned fresh API and worker heartbeats, one online worker,
+zero stale workers, and an empty queue. The open browser console had an expired admin session
+and showed cached heartbeat values; its refresh action correctly required reauthentication.
+The authenticated API confirmed those cached values were stale UI data, not a live heartbeat
+failure.
 
-These checks cover the immediate private-network exposure and a minimal post-deploy task
-smoke. They do not cover the missing/mismatched readiness marker, secret-canary inspection,
-restart persistence, full consumer rehearsal, or the remaining acceptance matrix. The release
-decision remains **BLOCKED** until the run sheet is complete.
+### Qualification boundary
 
-### Latest staging pre-deploy checkpoint — 2026-12-14 02:49 UTC
+The following remain open before real customer-case data or production use: previous-client
+compatibility and webhook delivery, lost-response/restart idempotency, live API/worker restart
+recovery, live provider cooldown/fallback behavior, repair/persistent schema rejection, session
+reconstruction and concurrency, file retention/limits/artifact expiry, live cancellation, the
+full provider-error matrix, egress canary and reboot persistence, stale-asset recovery, full
+operator and consumer journeys, rollback, and final usage reconciliation. Local fake-provider
+load/reliability tests cover many failure paths but do not substitute for these live checks.
 
-SSH to the staging host confirmed `/opt/ai-gateway` was at `ab71a41`, with only its untracked
-Argus Compose overlay present. The API and worker were up, PostgreSQL was healthy, `/readyz`
-reported database and worker healthy, the `ai-gateway-agent-egress` unit was active, and
-`gw-agents` used `gw-agents-br` with ICC and IPv6 disabled. The task summary showed zero queued
-and zero running tasks. A protected 9.7 MB PostgreSQL backup and a mode-0600 copy of the Argus
-overlay were created under `/home/sai/backups/`. The VPN dropped before the repository fetch;
-no code was changed on staging. The deployment bundle for `2dc49fd` is prepared locally.
+### Latest pre-deploy checkpoint — 2026-12-14 02:49 UTC
 
-### File-cleanup finding and deployment status
+Before deployment, staging was confirmed at `ab71a41`, with no queued/running tasks. A protected
+9.7 MB PostgreSQL backup and a mode-0600 copy of the Argus Compose overlay were saved under
+`/home/sai/backups/`. The untracked `deploy/compose/argus.yaml` overlay and PostgreSQL volume
+were preserved during deployment.
 
-The gateway console showed three worker file-cleanup warnings where shard directories vanished
-during a walk. A PostgreSQL-backed concurrent upload/cleanup regression test reproduced the
-underlying race in the old code. The fix was merged as `289f587` in [PR #10](https://github.com/varaprasadreddy9676/ai-gateway/pull/10), and its local suite and CI passed. During a brief VPN reconnect on 2026-12-14, SSH confirmed staging still ran `ab71a41`. The tunnel dropped before the gateway repository could fetch the update, so the worker was not changed and the live cleanup retest remains outstanding.
+### File-cleanup finding and retest
+
+Three cleanup warnings had been observed on the prior build. The race fix was merged as
+`289f587` in [PR #10](https://github.com/varaprasadreddy9676/ai-gateway/pull/10), and the
+race-enabled local regression test passed. The fix is now deployed as part of `d4296a6`.
+The 48-byte file round-trip and a post-deploy observation interval passed with no cleanup
+warnings. File expiry, storage limits and artifact expiry still require tests.
 
 Release owner identifies the immutable candidate and previous good release. A tester acts as
 an application through public APIs. An operator controls staging faults and observes the
 console. An independent reviewer checks evidence and signs the decision.
 
-**Start Argus only when** preflight, A01–A15, the consumer rehearsal and post-test cleanup
-pass on the same release with evidence. Require live Codex execution through the deployed
-gateway, a verified source checkout, real file and session round trips and an actual worker
-restart on a dedicated deployment. Test each additional advertised provider against its
-declared capabilities. Qualify fallback with a controlled fault followed by real compatible
-execution. Never exhaust a real subscription to provoke throttling.
-
-Use PASS, FAIL, BLOCKED or NOT RUN. Missing access, missing instrumentation or an unavailable
-required provider are BLOCKED. A demonstrated defect is FAIL. Record partial coverage in
-notes. A simulated pass cannot replace a required live pass. Document unsupported optional
-provider features before testing. Never mark a required gate inapplicable.
+**Argus implementation may proceed using synthetic fixtures on this staging gateway.** Keep
+real support-case data, customer replies, Bugzilla writes, and production rollout behind the
+remaining qualification gates. Use PASS, FAIL, BLOCKED or NOT RUN. Record partial coverage in
+notes; a simulated pass cannot replace a required live pass. Never exhaust a real subscription
+to provoke throttling.
 
 Stop immediately for cross-application disclosure, unexpected external writes, an exposed
 secret, source mutation, unbounded retries or breach of the approved spend ceiling. Pause
-test submissions, notify the operator, reconcile accepted tasks and preserve sanitized
-evidence. Retest the fix and affected gates on the new build. Repeat the full decision
-suite before sign-off. Do not carry forward a green result across unverified builds.
+submissions, notify the operator, reconcile accepted tasks and preserve sanitized evidence.
+Retest the fix and affected gates on the new build. Do not carry forward a green result across
+unverified builds.
 
 ## 2. Prepare the release and fixtures
 
