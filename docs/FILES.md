@@ -91,3 +91,5 @@ Not implemented yet (issues #61–#64 stay open): attaching a workspace to a tas
 ### Mount verification
 
 `internal/tasks/workspace_mounts_test.go` runs real runner containers (the deterministic fake CLI, no credentials) and checks that a mounted workspace is readable at `/mounts/<alias>`, cannot be written, that the task sees only the aliases it was given, that two jobs sharing one manual see only their own private workspace, that a failed mount preparation leaves no runner and no `.views` directory behind, and that a revision change before dispatch stops the task. Writable mounts are not supported: a task cannot change a workspace, and results leave through `/out` artifacts.
+
+The resolved manifest is returned with the task as `input.workspace_mounts` (id, alias, pinned revision, `mode: "read"`, `manifest_digest`, `mount_path`, file and byte counts). Clients that still send the single `input.workspace` field are unchanged (covered by `TestTaskReadsMountedWorkspace` and the `TestWorkspace*` tests); mixing the two is rejected with `invalid_task`.
