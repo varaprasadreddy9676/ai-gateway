@@ -33,7 +33,7 @@ func NormalizeParams(adapter string, raw map[string]any) (map[string]any, error)
 	case "csv":
 		spec = map[string]string{"delimiter": "char"}
 	case "docx":
-		spec = map[string]string{"include_tables": "bool"}
+		spec = map[string]string{"include_tables": "bool", "include_headers_footers": "bool"}
 	case "log":
 		spec = map[string]string{"max_lines": "int"}
 	case "ocr", "audio-transcript":
@@ -225,6 +225,66 @@ func extractDOCX(ctx context.Context, data []byte, lim Limits, params map[string
 			return ErrTooLarge
 		}
 	}
+	// Headers and footers come after the body so the body's line numbers never move.
+	var hfUnits []Unit
+	includeHF := true
+	if v, ok := params["include_headers_footers"].(bool); ok {
+		includeHF = v
+	}
+	if includeHF {
+		var names []string
+		for _, f := range zr.File {
+			if (strings.HasPrefix(f.Name, "word/header") || strings.HasPrefix(f.Name, "word/footer")) && strings.HasSuffix(f.Name, ".xml") {
+				names = append(names, f.Name)
+			}
+		}
+		// headers first, then footers, each in name order
+		sort.Slice(names, func(i, j int) bool {
+			hi, hj := strings.HasPrefix(names[i], "word/header"), strings.HasPrefix(names[j], "word/header")
+			if hi != hj {
+				return hi
+			}
+			return names[i] < names[j]
+		})
+		for _, name := range names {
+			var zf *zip.File
+			for _, f := range zr.File {
+				if f.Name == name {
+					zf = f
+				}
+			}
+			kind := "header"
+			if strings.HasPrefix(name, "word/footer") {
+				kind = "footer"
+			}
+			part := kind + ":" + strings.TrimSuffix(strings.TrimPrefix(name, "word/"+kind), ".xml")
+			if strings.HasSuffix(part, ":") {
+				part += "1"
+			}
+			hb, err := readZipFile(zf)
+			var hroot docxNode
+			if err != nil || xml.Unmarshal(hb, &hroot) != nil {
+				hfUnits = append(hfUnits, Unit{Part: part, Status: "failed", Reason: "part_unreadable"})
+				continue
+			}
+			start := len(buf.lines) + 1
+			for i := range hroot.Nodes {
+				if hroot.Nodes[i].XMLName.Local == "p" {
+					if t := strings.TrimSpace(docxText(&hroot.Nodes[i])); t != "" {
+						for _, l := range strings.Split(t, "\n") {
+							buf.add(l)
+						}
+					}
+				}
+			}
+			if len(buf.lines) >= start {
+				a.Map = append(a.Map, Segment{Part: part, StartLine: start, EndLine: len(buf.lines)})
+				hfUnits = append(hfUnits, Unit{Part: part, Status: "ok"})
+			} else {
+				hfUnits = append(hfUnits, Unit{Part: part, Status: "empty", Reason: "no_text"})
+			}
+		}
+	}
 	// the body map is every line outside a table
 	covered := make([]bool, len(buf.lines)+2)
 	for _, s := range a.Map {
@@ -258,6 +318,7 @@ func extractDOCX(ctx context.Context, data []byte, lim Limits, params map[string
 	}
 	a.Units = append(a.Units, bu)
 	a.Units = append(a.Units, tables...)
+	a.Units = append(a.Units, hfUnits...)
 	if media > 0 && bodyLines > 0 {
 		a.Units = append(a.Units, Unit{Part: "images", Status: "empty", Reason: "embedded_images_not_read"})
 	}

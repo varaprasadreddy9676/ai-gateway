@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/varaprasadreddy9676/ai-gateway/internal/docadapt"
 )
 
 func TestEvidenceVerification(t *testing.T) {
@@ -65,3 +67,52 @@ func TestEvidenceVerification(t *testing.T) {
 }
 
 func ctxBackground() context.Context { return context.Background() }
+
+func TestEvidenceAnchorsForDocxPartsAndLines(t *testing.T) {
+	t.Setenv("GW_WORKSPACES_DIR", t.TempDir())
+	f := newMediaFixture(t)
+	id := newWS(t, f, `{}`)
+	base := "/v1/workspaces/" + id
+	wsDo(t, f, f.key, "PUT", base+"/files/memo.docx", string(docadapt.BuildDOCXWithParts([]string{"Fee is 100", "Term is 12 months"}, []string{"CONFIDENTIAL"}, []string{"Page 1"})), nil)
+	wsDo(t, f, f.key, "PUT", base+"/files/run.log", "start\nfail 7\nend\n", nil)
+	verify := func(path, anchor, extra string) (string, string) {
+		_, _, body := wsDo(t, f, f.key, "POST", "/v1/evidence/verify", `{"evidence":[{"workspace_id":"`+id+`","path":"`+path+`","anchor":`+anchor+extra+`}]}`, nil)
+		var out struct {
+			Results []struct{ Status, Reason string } `json:"results"`
+		}
+		_ = json.Unmarshal([]byte(body), &out)
+		if len(out.Results) != 1 {
+			t.Fatalf("%s: %s", path, body)
+		}
+		return out.Results[0].Status, out.Results[0].Reason
+	}
+	// a docx has no canonical text until it is derived
+	if st, why := verify("memo.docx", `{"type":"part","part":"header:1"}`, ``); st != "unverifiable" || !strings.Contains(why, "not_derived") {
+		t.Fatalf("before derive: %s %s", st, why)
+	}
+	if code, _, body := wsDo(t, f, f.key, "POST", base+"/derive", `{"path":"memo.docx"}`, nil); code != 201 {
+		t.Fatalf("derive: %d %s", code, body)
+	}
+	cases := []struct{ name, anchor, extra, status, reason string }{
+		{"header part", `{"type":"part","part":"header:1"}`, `,"excerpt":"CONFIDENTIAL"`, "verified", "excerpt_matches"},
+		{"footer part", `{"type":"part","part":"footer:1"}`, ``, "verified", "anchor_in_bounds"},
+		{"body part", `{"type":"part","part":"body"}`, `,"excerpt":"Term is 12 months"`, "verified", "excerpt_matches"},
+		{"excerpt in the wrong part", `{"type":"part","part":"footer:1"}`, `,"excerpt":"CONFIDENTIAL"`, "invalid", "excerpt_mismatch"},
+		{"no such part", `{"type":"part","part":"table:9"}`, ``, "invalid", "no such part"},
+		{"part name missing", `{"type":"part"}`, ``, "invalid", "anchor_out_of_bounds"},
+		{"line in derived text", `{"type":"line","start":2,"end":2}`, `,"excerpt":"Term is 12 months"`, "verified", "excerpt_matches"},
+		{"line past the text", `{"type":"line","start":1,"end":9}`, ``, "invalid", "anchor_out_of_bounds"},
+	}
+	for _, c := range cases {
+		if st, why := verify("memo.docx", c.anchor, c.extra); st != c.status || !strings.Contains(why, c.reason) {
+			t.Errorf("%s: %s %s", c.name, st, why)
+		}
+	}
+	// logs are checked line by line against the file itself
+	if st, why := verify("run.log", `{"type":"line","start":2,"end":2}`, `,"excerpt":"fail 7"`); st != "verified" || !strings.Contains(why, "excerpt_matches") {
+		t.Errorf("log line: %s %s", st, why)
+	}
+	if st, why := verify("run.log", `{"type":"line","start":4,"end":4}`, ``); st != "invalid" || !strings.Contains(why, "anchor_out_of_bounds") {
+		t.Errorf("log past end: %s %s", st, why)
+	}
+}

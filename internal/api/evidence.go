@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/varaprasadreddy9676/ai-gateway/internal/docadapt"
 )
 
 // Evidence verification. The caller (or its agent) cites sources as typed anchors; the gateway checks
@@ -21,12 +23,13 @@ import (
 // timestamps) the answer is "unverifiable" with the reason, never a silent pass.
 
 type evAnchor struct {
-	Type    string `json:"type"` // line | cell | page | timestamp
+	Type    string `json:"type"` // line | cell | page | timestamp | part
 	Start   int    `json:"start,omitempty"`
 	End     int    `json:"end,omitempty"`
 	Cell    string `json:"cell,omitempty"`
 	Sheet   string `json:"sheet,omitempty"`
 	Page    int    `json:"page,omitempty"`
+	Part    string `json:"part,omitempty"`
 	StartMS int64  `json:"start_ms,omitempty"`
 	EndMS   int64  `json:"end_ms,omitempty"`
 }
@@ -120,9 +123,17 @@ func (s *Server) verifyOne(r *http.Request, it evItem) (string, string) {
 			return "invalid", "anchor_out_of_bounds"
 		}
 		return s.verifyDerived(r, it, p, sum, "pdf-text")
+	case "part":
+		if a.Part == "" {
+			return "invalid", "anchor_out_of_bounds"
+		}
+		return s.verifyDerived(r, it, p, sum, "docx")
 	case "line", "cell":
 	default:
 		return "invalid", "unsupported_anchor_type"
+	}
+	if a.Type == "line" && strings.HasSuffix(strings.ToLower(p), ".docx") {
+		return s.verifyDerived(r, it, p, sum, "docx")
 	}
 	if a.Type == "cell" && strings.HasSuffix(strings.ToLower(p), ".xlsx") {
 		return s.verifyDerived(r, it, p, sum, "xlsx")
@@ -233,6 +244,9 @@ func (s *Server) verifyDerived(r *http.Request, it evItem, p, sum, adapter strin
 		}
 		return "invalid", "anchor_out_of_bounds"
 	}
+	if a.Type == "part" || a.Type == "line" {
+		return verifyDerivedText(art, it)
+	}
 	ref := strings.ToUpper(a.Cell)
 	for _, c := range art.Cells {
 		if c.Ref == ref && (a.Sheet == "" || c.Sheet == a.Sheet) {
@@ -243,4 +257,42 @@ func (s *Server) verifyDerived(r *http.Request, it evItem, p, sum, adapter strin
 		}
 	}
 	return "invalid", "anchor_out_of_bounds: no such non-empty cell"
+}
+
+// verifyDerivedText checks a docx anchor against the derived canonical text: a "part" anchor names a
+// part of the part map (body, table:N, header:N, footer:N) and a "line" anchor is a line range of that
+// text. The excerpt, when given, must appear inside the anchored lines.
+func verifyDerivedText(art docadapt.Artifact, it evItem) (string, string) {
+	a := it.Anchor
+	lines := strings.Split(art.Text, "\n")
+	start, end := a.Start, a.End
+	if a.Type == "part" {
+		start, end = 0, 0
+		for _, sg := range art.Map {
+			if sg.Part != a.Part {
+				continue
+			}
+			if start == 0 || sg.StartLine < start {
+				start = sg.StartLine
+			}
+			if sg.EndLine > end {
+				end = sg.EndLine
+			}
+		}
+		if start == 0 {
+			for _, u := range art.Units {
+				if u.Part == a.Part && u.Status != "ok" {
+					return "unverifiable", "part_has_no_text: " + u.Reason
+				}
+			}
+			return "invalid", "anchor_out_of_bounds: no such part"
+		}
+	}
+	if art.Text == "" || start < 1 || end < start || end > len(lines) {
+		return "invalid", "anchor_out_of_bounds"
+	}
+	if it.Excerpt != "" && !strings.Contains(strings.Join(lines[start-1:end], "\n"), it.Excerpt) {
+		return "invalid", "excerpt_mismatch"
+	}
+	return "verified", "anchor_in_bounds" + map[bool]string{true: "_and_excerpt_matches", false: ""}[it.Excerpt != ""]
 }

@@ -102,7 +102,10 @@ func TestDeriveDocxLogAndParametersAreKeyedAndValidated(t *testing.T) {
 	put("memo.docx", docadapt.BuildDOCX([]string{"Fee is 100"}, [][][]string{{{"item", "fee"}, {"setup", "120"}}}, false))
 	put("run.log", []byte("start\nfail 7\n"))
 	put("book.xlsx", docadapt.BuildXLSX([]string{"A", "B"}, map[string][][]any{"A": {{"x"}}, "B": {{"y"}}}))
-	derive := func(body string) (int, string) { st, _, b := wsDo(t, f, f.key, "POST", base+"/derive", body, nil); return st, b }
+	derive := func(body string) (int, string) {
+		st, _, b := wsDo(t, f, f.key, "POST", base+"/derive", body, nil)
+		return st, b
+	}
 
 	st, d := derive(`{"path":"memo.docx"}`)
 	if st != 201 || !strings.Contains(d, `"complete":true`) || !strings.Contains(d, `"adapter":"docx"`) || !strings.Contains(d, `"usage"`) || !strings.Contains(d, `"local":true`) {

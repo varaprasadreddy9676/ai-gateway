@@ -125,3 +125,31 @@ func BuildDOCX(paragraphs []string, tables [][][]string, withImage bool) []byte 
 	_ = zw.Close()
 	return buf.Bytes()
 }
+
+// BuildDOCXWithParts builds a docx whose package also carries header and footer parts.
+func BuildDOCXWithParts(paragraphs, headers, footers []string) []byte {
+	esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	const ns = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
+	para := func(ps []string) string {
+		var sb strings.Builder
+		for _, p := range ps {
+			fmt.Fprintf(&sb, `<w:p><w:r><w:t>%s</w:t></w:r></w:p>`, esc.Replace(p))
+		}
+		return sb.String()
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	put := func(name, body string) {
+		w, _ := zw.Create(name)
+		_, _ = w.Write([]byte(body))
+	}
+	put("word/document.xml", `<w:document `+ns+`><w:body>`+para(paragraphs)+`</w:body></w:document>`)
+	for i, h := range headers {
+		put(fmt.Sprintf("word/header%d.xml", i+1), `<w:hdr `+ns+`>`+para([]string{h})+`</w:hdr>`)
+	}
+	for i, f := range footers {
+		put(fmt.Sprintf("word/footer%d.xml", i+1), `<w:ftr `+ns+`>`+para([]string{f})+`</w:ftr>`)
+	}
+	_ = zw.Close()
+	return buf.Bytes()
+}

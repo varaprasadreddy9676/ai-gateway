@@ -266,3 +266,33 @@ func TestRemoteAdaptersNeedAnApprovedEndpointAndNeverPassPartialOutputAsComplete
 		t.Fatal("an unreachable endpoint must fail the derivation")
 	}
 }
+
+func TestDOCXHeadersAndFootersAreMappedAndOptional(t *testing.T) {
+	ctx := context.Background()
+	d := BuildDOCXWithParts([]string{"Body one", "Body two"}, []string{"CONFIDENTIAL"}, []string{"Page footer", "Second footer"})
+	a, err := Extract(ctx, "docx", d, DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(a.Text, "\n")
+	if len(lines) != 5 || lines[0] != "Body one" || lines[2] != "CONFIDENTIAL" || lines[4] != "Second footer" || !a.Complete {
+		t.Fatalf("text %q complete=%v", a.Text, a.Complete)
+	}
+	got := map[string][2]int{}
+	for _, s := range a.Map {
+		got[s.Part] = [2]int{s.StartLine, s.EndLine}
+	}
+	if got["body"] != [2]int{1, 2} || got["header:1"] != [2]int{3, 3} || got["footer:1"] != [2]int{4, 4} || got["footer:2"] != [2]int{5, 5} {
+		t.Fatalf("map: %+v", a.Map)
+	}
+	// the body's line numbers do not move when parts are left out
+	b, _ := ExtractWith(ctx, "docx", d, DefaultLimits(), map[string]any{"include_headers_footers": false})
+	if strings.Contains(b.Text, "CONFIDENTIAL") || !strings.HasPrefix(a.Text, b.Text) {
+		t.Fatalf("without parts: %q", b.Text)
+	}
+	// a document with no header or footer parts is unchanged
+	plain, _ := Extract(ctx, "docx", BuildDOCX([]string{"x"}, nil, false), DefaultLimits())
+	if len(plain.Map) != 1 || plain.Map[0].Part != "body" {
+		t.Fatalf("plain: %+v", plain.Map)
+	}
+}
