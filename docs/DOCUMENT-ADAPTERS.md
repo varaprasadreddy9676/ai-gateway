@@ -17,11 +17,11 @@ Reuse and invalidation: derivations are keyed by workspace, path, source digest,
 
 Bounds: input `GW_ADAPTER_MAX_BYTES` (32 MiB), 500 pages, 200000 cells, and a `GW_ADAPTER_TIMEOUT_SECONDS` (30) deadline; a parse that ignores the deadline is abandoned and nothing is stored.
 
-Evidence: with a derived artifact, `POST /v1/evidence/verify` can check `page` and xlsx `cell` anchors and excerpts (see [EVIDENCE.md](EVIDENCE.md)). Without one they stay `unverifiable`.
+Evidence: with a derived artifact, `POST /v1/evidence/verify` can check `page` and xlsx `cell` anchors, and for a docx a `part` anchor (`{"type":"part","part":"body"|"table:N"|"header:N"|"footer:N"}`) or a `line` anchor over the derived text, each with an optional excerpt (see [EVIDENCE.md](EVIDENCE.md)). A log is checked by `line` against the file itself. Without a derived artifact they stay `unverifiable`.
 
 ## Parameters
 
-A derive request may carry `parameters`, validated per adapter (an unknown or mistyped one is 400 `invalid_parameters`; nothing is ignored silently): `pdf-text` `first_page`/`last_page`; `xlsx` `sheets` (a requested sheet that does not exist is reported `sheet_not_found`, so the artifact is incomplete); `csv` `delimiter`; `docx` `include_tables`; `log` `max_lines`; `ocr`/`audio-transcript` `language`. The normalized parameters are stored in the artifact and hashed into the reuse key (order-insensitive for lists), so different parameters never share an artifact.
+A derive request may carry `parameters`, validated per adapter (an unknown or mistyped one is 400 `invalid_parameters`; nothing is ignored silently): `pdf-text` `first_page`/`last_page`; `xlsx` `sheets` (a requested sheet that does not exist is reported `sheet_not_found`, so the artifact is incomplete); `csv` `delimiter`; `docx` `include_tables` and `include_headers_footers` (both default true; headers and footers are mapped as `header:N`/`footer:N` parts after the body, so body line numbers never move; docx adapter revision is now 2, so older docx artifacts are re-derived); `log` `max_lines`; `ocr`/`audio-transcript` `language`. The normalized parameters are stored in the artifact and hashed into the reuse key (order-insensitive for lists), so different parameters never share an artifact.
 
 ## Remote adapters (OCR, audio)
 
@@ -35,4 +35,4 @@ A new derivation returns a `usage` object (`bytes_in`, `duration_ms`, `local`, `
 
 Implement an extractor with the signature `Extract(ctx, data, limits) (Artifact, error)` in `internal/docadapt`, add it to `Registry()` with a revision (bump the revision whenever output could change; it is part of the reuse key), honour `ctx`, enforce limits, report unreadable units instead of skipping them, and add a synthetic fixture test. A remote adapter must additionally be operator-approved and must say so in its `local: false` registry entry.
 
-Not done: a bundled OCR or speech engine (only the operator-approved endpoint hook, tested against a fake); docx headers, footers, comments and images; billing records or metrics for derivations; fixtures other than synthetic ones built in tests (`BuildPDF`, `BuildXLSX`, `BuildDOCX`); evidence anchors for docx parts and log lines (only `page` and `cell` anchors verify).
+Not done: a bundled OCR or speech engine (only the operator-approved endpoint hook, tested against a fake); docx comments, footnotes and reading the text inside images (images are reported `embedded_images_not_read`; OCR needs the operator endpoint); billing records or metrics for derivations; fixtures other than synthetic ones built in tests (`BuildPDF`, `BuildXLSX`, `BuildDOCX`).
